@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'mesa_history.dart';
+import 'mesa_zero_life.dart';
+import 'mesa_layout.dart';
 
 const _storeKey = 'miaugic.mesao.v1';
 const _maxHistory = 40;
@@ -88,6 +90,8 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _undo = <_Table>[];
   final _undoEvents = <MesaHistoryEntry?>[];
   final _history = MesaHistory();
+  String _layoutId = 'default';
+  MesaFacing _facing = MesaFacing.across;
   final _lifeStreaks = <int, int>{};
   final _lifeStreakTimers = <int, Timer>{};
   static const _lifeStreakDuration = Duration(milliseconds: 1400);
@@ -149,6 +153,14 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       if (prefs.getString(_storeKey) case final raw?) {
         final data = jsonDecode(raw) as Map<String, dynamic>;
         table = _Table.fromJson(data['table']);
+        _layoutId = mesaLayoutFor(
+          table.players.length,
+          data['layout'] is String ? data['layout'] as String : null,
+        ).id;
+        _facing = MesaFacing.values.firstWhere(
+          (option) => option.name == data['facing'],
+          orElse: () => MesaFacing.across,
+        );
         // A damaged undo entry should not discard a valid live table.
         try {
           undo = (data['undo'] as List)
@@ -187,6 +199,8 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
   void _persist() {
     final snapshot = jsonEncode({
       'table': _table.toJson(),
+      'layout': _layoutId,
+      'facing': _facing.name,
       'undo': _undo.map((table) => table.toJson()).toList(),
       'undoEvents': _undoEvents.map((event) => event?.toJson()).toList(),
       'history': _history.toJson(),
@@ -353,18 +367,34 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     _change(_Table(life, players), event);
   }
 
+  void _applyAppearance(String layout, MesaFacing facing) {
+    if (_layoutId == layout && _facing == facing) return;
+    setState(() {
+      _layoutId = layout;
+      _facing = facing;
+    });
+    // Presentation choices are not gameplay events and are not undone by life.
+    _persist();
+  }
+
   Future<void> _openSettings() async {
     if (_lifeStreaks.isNotEmpty) setState(_clearLifeStreaks);
-    final result = await showDialog<({int count, int life, bool reset})>(
-      context: context,
-      builder: (_) => _MesaSettings(
-        count: _table.players.length,
-        life: _table.startingLife,
-      ),
-    );
+    final result =
+        await showDialog<
+          ({int count, int life, bool reset, String layout, MesaFacing facing})
+        >(
+          context: context,
+          builder: (_) => _MesaSettings(
+            count: _table.players.length,
+            life: _table.startingLife,
+            layout: _layoutId,
+            facing: _facing,
+          ),
+        );
     if (!mounted || result == null) return;
     if (!result.reset) {
       _applySettings(result.count, result.life);
+      _applyAppearance(result.layout, result.facing);
       return;
     }
     final confirmed = await showDialog<bool>(
@@ -393,6 +423,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
         _Table.fresh(result.count, result.life),
         _setupEvent(MesaHistoryKind.newGame, result.count, result.life),
       );
+      _applyAppearance(result.layout, result.facing);
     }
   }
 
@@ -472,28 +503,68 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       children: [
         for (var index = from; index < to; index++) ...[
           if (index > from) const SizedBox(width: 5),
-          Expanded(
-            child: RotatedBox(
-              key: ValueKey('seat-orientation-${index + 1}'),
-              quarterTurns: across ? 2 : 0,
-              child: _Seat(
-                number: index + 1,
-                color: _seats[index],
-                player: _table.players[index],
-                fullTable: widget.fullTable,
-                lifeStreak: _lifeStreaks[index],
-                change: (delta) => _life(index, delta),
-                openDetails: () => _openDetails(index),
-                openPoison: () => _openDetails(index, _SeatDetails.poison),
-                openCommander: () =>
-                    _openDetails(index, _SeatDetails.commander),
-              ),
-            ),
-          ),
+          Expanded(child: _seat(index, across ? 2 : 0)),
         ],
       ],
     ),
   );
+
+  Widget _seat(int index, int automaticTurns) => RotatedBox(
+    key: ValueKey('seat-orientation-${index + 1}'),
+    quarterTurns: _facing.turns ?? automaticTurns,
+    child: _Seat(
+      number: index + 1,
+      color: _seats[index],
+      player: _table.players[index],
+      fullTable: widget.fullTable,
+      lifeStreak: _lifeStreaks[index],
+      change: (delta) => _life(index, delta),
+      openDetails: () => _openDetails(index),
+      openPoison: () => _openDetails(index, _SeatDetails.poison),
+      openCommander: () => _openDetails(index, _SeatDetails.commander),
+    ),
+  );
+
+  Widget _board(int across, int count, double gap) {
+    final layout = mesaLayoutFor(count, _layoutId);
+    if (layout.id == 'default') {
+      return Column(
+        children: [
+          _side(0, across, across: true),
+          SizedBox(height: gap),
+          _side(across, count, across: false),
+        ],
+      );
+    }
+    final seats = layout.seats.toList();
+    return LayoutBuilder(
+      builder: (context, bounds) => Stack(
+        fit: StackFit.expand,
+        children: [
+          for (var i = 0; i < seats.length; i++)
+            Positioned(
+              left: bounds.maxWidth * seats[i].x + gap / 2,
+              top: bounds.maxHeight * seats[i].y + gap / 2,
+              width: math.max(0, bounds.maxWidth * seats[i].width - gap),
+              height: math.max(0, bounds.maxHeight * seats[i].height - gap),
+              child: _seat(i, _automaticTurns(seats[i])),
+            ),
+        ],
+      ),
+    );
+  }
+
+  int _automaticTurns(
+    ({double x, double y, double width, double height}) seat,
+  ) {
+    final centerY = seat.y + seat.height / 2;
+    if (centerY < .5) return 2;
+    if (centerY > .5) return 0;
+    final centerX = seat.x + seat.width / 2;
+    if (centerX < .5) return 1;
+    if (centerX > .5) return 3;
+    return 0;
+  }
 
   Widget _fullTable(int across, int count) {
     return Stack(
@@ -501,13 +572,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       children: [
         Padding(
           padding: const EdgeInsets.all(4),
-          child: Column(
-            children: [
-              _side(0, across, across: true),
-              const SizedBox(height: 4),
-              _side(across, count, across: false),
-            ],
-          ),
+          child: _board(across, count, 4),
         ),
         Center(
           child: PopupMenuButton<_TableAction>(
@@ -617,13 +682,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(5, 0, 5, 5),
-                        child: Column(
-                          children: [
-                            _side(0, across, across: true),
-                            const SizedBox(height: 5),
-                            _side(across, count, across: false),
-                          ],
-                        ),
+                        child: _board(across, count, 5),
                       ),
                     ),
                 ],
@@ -658,10 +717,13 @@ class _Seat extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = scheme.brightness == Brightness.dark;
-    final surface = Color.alphaBlend(
+    final normalSurface = Color.alphaBlend(
       color.withValues(alpha: dark ? .54 : .84),
       scheme.surface,
     );
+    final surface = player.life <= 0
+        ? Color.alphaBlend(const Color(0xaa000000), normalSurface)
+        : normalSurface;
     // Choose between black and white at the WCAG contrast crossover.
     final ink = surface.computeLuminance() > .179
         ? const Color(0xff000000)
@@ -729,24 +791,27 @@ class _Seat extends StatelessWidget {
                     IgnorePointer(
                       child: Center(
                         child: FractionallySizedBox(
-                          widthFactor: .55,
-                          child: Semantics(
-                            label: 'Vida do jogador $number: ${player.life}',
-                            excludeSemantics: true,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                '${player.life}',
-                                key: ValueKey('player-life-$number'),
-                                style: TextStyle(
-                                  color: ink,
-                                  fontSize: 150,
-                                  height: 1,
-                                  fontWeight: FontWeight.w900,
+                          widthFactor: player.life <= 0 ? .66 : .55,
+                          child: player.life <= 0
+                              ? MesaZeroLifeCue(seat: number, life: player.life)
+                              : Semantics(
+                                  label:
+                                      'Vida do jogador $number: ${player.life}',
+                                  excludeSemantics: true,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      '${player.life}',
+                                      key: ValueKey('player-life-$number'),
+                                      style: TextStyle(
+                                        color: ink,
+                                        fontSize: 150,
+                                        height: 1,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
                         ),
                       ),
                     ),
@@ -793,7 +858,10 @@ class _Seat extends StatelessWidget {
   Widget _lifeStage(BoxConstraints bounds, Color ink, int highest) {
     final edgeHeight = math.min(44.0, bounds.maxHeight * .24);
     final compact = bounds.maxWidth < 190 || bounds.maxHeight < 150;
-    final markerWidth = math.min(104.0, math.max(44.0, bounds.maxWidth * .21));
+    final markerWidth = math.min(
+      math.max(0.0, (bounds.maxWidth - 12) / 2),
+      math.min(104.0, math.max(44.0, bounds.maxWidth * .21)),
+    );
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -807,25 +875,27 @@ class _Seat extends StatelessWidget {
         IgnorePointer(
           child: Center(
             child: SizedBox(
-              width: bounds.maxWidth * .55,
-              height: bounds.maxHeight * .87,
-              child: Semantics(
-                label: 'Vida do jogador $number: ${player.life}',
-                excludeSemantics: true,
-                child: FittedBox(
-                  child: Text(
-                    '${player.life}',
-                    key: ValueKey('player-life-$number'),
-                    style: TextStyle(
-                      color: ink,
-                      fontSize: 160,
-                      height: 1,
-                      letterSpacing: -6,
-                      fontWeight: FontWeight.w900,
+              width: bounds.maxWidth * (player.life <= 0 ? .69 : .55),
+              height: bounds.maxHeight * (player.life <= 0 ? .70 : .87),
+              child: player.life <= 0
+                  ? MesaZeroLifeCue(seat: number, life: player.life)
+                  : Semantics(
+                      label: 'Vida do jogador $number: ${player.life}',
+                      excludeSemantics: true,
+                      child: FittedBox(
+                        child: Text(
+                          '${player.life}',
+                          key: ValueKey('player-life-$number'),
+                          style: TextStyle(
+                            color: ink,
+                            fontSize: 160,
+                            height: 1,
+                            letterSpacing: -6,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ),
             ),
           ),
         ),
@@ -1031,9 +1101,16 @@ class _DetailCounter extends StatelessWidget {
 }
 
 class _MesaSettings extends StatefulWidget {
-  const _MesaSettings({required this.count, required this.life});
+  const _MesaSettings({
+    required this.count,
+    required this.life,
+    required this.layout,
+    required this.facing,
+  });
   final int count;
   final int life;
+  final String layout;
+  final MesaFacing facing;
 
   @override
   State<_MesaSettings> createState() => _MesaSettingsState();
@@ -1041,6 +1118,8 @@ class _MesaSettings extends StatefulWidget {
 
 class _MesaSettingsState extends State<_MesaSettings> {
   late int _count = widget.count;
+  late String _layout = widget.layout;
+  late MesaFacing _facing = widget.facing;
   late final _life = TextEditingController(text: '${widget.life}');
 
   int? get _lifeValue {
@@ -1054,8 +1133,29 @@ class _MesaSettingsState extends State<_MesaSettings> {
     super.dispose();
   }
 
-  void _finish(bool reset) =>
-      Navigator.pop(context, (count: _count, life: _lifeValue!, reset: reset));
+  void _finish(bool reset) => Navigator.pop(context, (
+    count: _count,
+    life: _lifeValue!,
+    reset: reset,
+    layout: mesaLayoutFor(_count, _layout).id,
+    facing: _facing,
+  ));
+
+  Future<void> _pickLayout() async {
+    final result = await showDialog<({String layout, MesaFacing facing})>(
+      context: context,
+      builder: (_) => _MesaLayoutPicker(
+        count: _count,
+        initialLayout: mesaLayoutFor(_count, _layout).id,
+        initialFacing: _facing,
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _layout = result.layout;
+      _facing = result.facing;
+    });
+  }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -1088,7 +1188,16 @@ class _MesaSettingsState extends State<_MesaSettings> {
             errorText: _lifeValue == null ? 'Digite de 1 a 999.' : null,
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: _LayoutPreview(layout: mesaLayoutFor(_count, _layout)),
+          title: const Text('Disposição dos jogadores'),
+          subtitle: Text(mesaLayoutFor(_count, _layout).label),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _pickLayout,
+        ),
+        const SizedBox(height: 4),
         const Text(
           'No meio da partida, a vida inicial vale para novas cadeiras '
           'ou ao reiniciar. Cadeiras removidas saem da mesa.',
@@ -1110,4 +1219,113 @@ class _MesaSettingsState extends State<_MesaSettings> {
       ),
     ],
   );
+}
+
+class _MesaLayoutPicker extends StatefulWidget {
+  const _MesaLayoutPicker({
+    required this.count,
+    required this.initialLayout,
+    required this.initialFacing,
+  });
+  final int count;
+  final String initialLayout;
+  final MesaFacing initialFacing;
+
+  @override
+  State<_MesaLayoutPicker> createState() => _MesaLayoutPickerState();
+}
+
+class _MesaLayoutPickerState extends State<_MesaLayoutPicker> {
+  late String _layout = widget.initialLayout;
+  late MesaFacing _facing = widget.initialFacing;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: Text('Disposição · ${widget.count} jogadores'),
+    content: SizedBox(
+      width: 400,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Escolha o formato sem mudar a partida.'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final layout in mesaLayouts[widget.count]!)
+                ChoiceChip(
+                  key: ValueKey('mesa-layout-${layout.id}'),
+                  selected: _layout == layout.id,
+                  onSelected: (_) => setState(() => _layout = layout.id),
+                  avatar: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _LayoutPreview(layout: layout),
+                  ),
+                  label: Text(layout.label),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<MesaFacing>(
+            initialValue: _facing,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Orientação dos números',
+            ),
+            items: [
+              for (final option in MesaFacing.values)
+                DropdownMenuItem(value: option, child: Text(option.label)),
+            ],
+            onChanged: (option) {
+              if (option != null) setState(() => _facing = option);
+            },
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: () =>
+            Navigator.pop(context, (layout: _layout, facing: _facing)),
+        child: const Text('Escolher disposição'),
+      ),
+    ],
+  );
+}
+
+class _LayoutPreview extends StatelessWidget {
+  const _LayoutPreview({required this.layout});
+  final MesaLayout layout;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    return SizedBox(
+      width: 33,
+      height: 26,
+      child: Stack(
+        children: [
+          for (final seat in layout.seats)
+            Positioned(
+              left: seat.x * 33 + 1,
+              top: seat.y * 26 + 1,
+              width: seat.width * 33 - 2,
+              height: seat.height * 26 - 2,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
