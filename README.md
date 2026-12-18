@@ -1,19 +1,54 @@
-# Miaugic · primeira versão
+<div align="center">
+  <img src="docs/readme/miaugic.png" width="112" alt="Ícone do Miaugic: um gatinho mágico" />
 
-Piloto do Miau SDK para Android e web. A base está fixada no commit testado do SDK. Não há conta, sincronização, anúncios ou coleta de uso nesta versão.
+  <h1>Miaugic</h1>
 
-- **Mesão**: ajustes de vida, contadores por jogador e consulta de regras sem descartar a mesa. As alterações ficam no aparelho.
-- **Regras**: consulta rápida com resumos em português, termos em português/inglês e busca por número. A tela de regras completas busca no TXT oficial em inglês, que o jogador baixa ou importa e pode consultar offline. No web, importe o TXT se o navegador bloquear o download direto do servidor da Wizards.
-- **Atualizações no Android**: a compilação oficial consulta o manifesto do GitHub e oferece o APK novo. A instalação é confirmada no Android. Veja [release.md](docs/release.md) para habilitar publicação assinada.
-- **Fora desta entrega**: decks, cotações da LigaMagic, ícone final, release assinada e publicação para terceiros.
+  <p><strong>Uma mesa de Magic para dividir com os amigos.</strong></p>
+  <p>Marque a vida, tire uma dúvida nas regras e volte pra partida.</p>
 
-Para rodar com Flutter 3.50.3:
+  <p><strong>Desenvolvido por: Clara Cavalcante</strong></p>
+</div>
 
-```sh
+![Mesão do Miaugic em paisagem, com quatro jogadores e os marcadores de vida, veneno e comandante](docs/readme/mesao-paisagem.webp)
+
+*Renderização do app Flutter com dados de demonstração. Não é uma captura de aparelho físico.*
+
+## Mesão
+
+O celular fica no meio da mesa. Cada pessoa tem seu próprio placar: toque em **+** ou **−** para ajustar um ponto ou segure para ajustar cinco. Em paisagem, o Android aproveita a tela cheia para a mesa, com as ferramentas no menu central. Em **Configurar mesa**, escolha de **2 a 6 jogadores**, a vida inicial, a disposição dos placares e para que lado eles ficam virados.
+
+- **Veneno e comandante:** acompanhe os marcadores tocando neles no placar. O dano de combate de um comandante também ajusta a vida; comandante principal e parceiro contam separadamente.
+- **Histórico e desfazer:** confira o jogador afetado, o antes e depois e de onde veio o dano de comandante. Desfazer registra a correção sem apagar a jogada original. Reiniciar marca uma nova partida no histórico. A mesa é salva no dispositivo; o histórico não identifica quem tocou na tela.
+- **Fundo de carta:** deslize para cima no seu placar para abrir **Fundo** e repita o gesto para recolher as ferramentas. Também dá para abrir pela configuração de arte no menu da mesa ou pelos detalhes do jogador. Busque um comandante ou planeswalker em português ou inglês e, se quiser, escolha uma segunda arte para o parceiro. A busca é feita no [Scryfall](https://scryfall.com/); a cor original continua disponível sem imagem.
+- **Um miau aos 0:** só o placar daquele jogador escurece e mostra uma frase felinária. Os pontos de vida reais e os botões ficam disponíveis para corrigir qualquer engano.
+
+## Regras
+
+A aba **Regras** tem resumos rápidos em português e uma busca por termos em português, em inglês ou pelo número da regra. Experimente **atropelar**, **trample**, **702.19** ou **903**. Na opção **Buscar nas regras completas**, baixe ou importe o TXT oficial em inglês para guardar o índice e consultar offline. Se o navegador bloquear o download direto, use a importação do arquivo. O [site da Wizards](https://magic.wizards.com/en/rules) tem sempre a edição oficial vigente. Consultar uma regra não reinicia a mesa.
+
+<div align="center">
+  <img src="docs/readme/regras-retrato.webp" width="300" alt="Aba Regras mostrando o resultado Atropelar para a busca 702.19" />
+  <p><em>Renderização do app Flutter: busca por uma regra em retrato.</em></p>
+</div>
+
+## Instalação e desenvolvimento
+
+O Miaugic está em desenvolvimento em um repositório privado. Os APKs atuais são **builds de teste**; ainda não há versão oficial publicada em [Releases](https://github.com/claralimasilva/miaugic/releases). A versão oficial para Android terá aviso de atualização pelo GitHub quando houver uma versão publicada. O app só abre o download a pedido e não instala nada sozinho.
+
+Com acesso ao repositório e ao Flutter 3.50.3 ou compatível com o `pubspec.yaml`:
+
+```bash
 flutter pub get
 flutter analyze --no-pub
 flutter test --no-pub
-flutter run -d chrome
+flutter run             # Android, com aparelho ou emulador
+flutter run -d chrome   # Web, para desenvolvimento
 ```
 
-Projeto independente de fãs. Magic: The Gathering e suas regras pertencem à Wizards of the Coast. O texto de referência oficial é disponibilizado diretamente pela Wizards. Desenvolvido por: Clara Cavalcante.
+Para detalhes sobre distribuição e publicação assinada, veja [o guia de release](docs/release.md).
+
+## Créditos
+
+Miaugic é conteúdo de fã não oficial, permitido pela [Política de Conteúdo de Fãs](https://company.wizards.com/en/legal/fancontentpolicy). Não é aprovado nem endossado pela Wizards. Partes dos materiais utilizados são propriedade da Wizards of the Coast. ©Wizards of the Coast LLC.
+
+O catálogo e as imagens são consultados no [Scryfall](https://scryfall.com/). As ilustrações são opcionais, não vêm no APK e têm o crédito de seus artistas no app.

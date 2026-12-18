@@ -886,15 +886,6 @@ class _Seat extends StatelessWidget {
               ),
             ),
           ),
-        if (artTools)
-          Center(
-            child: FilledButton.tonalIcon(
-              key: ValueKey('mesa-seat-background-$number'),
-              onPressed: openArt,
-              icon: const Icon(Icons.wallpaper_outlined),
-              label: const Text('Fundo'),
-            ),
-          ),
       ],
     );
     final card = art ?? partnerArt;
@@ -903,7 +894,56 @@ class _Seat extends StatelessWidget {
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: MesaArtSwipe(
+        open: artTools,
         onSwipe: toggleArtTools,
+        panel: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: [
+                        BoxShadow(
+                          color: scheme.shadow.withValues(alpha: .24),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 8, 3),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IgnorePointer(
+                      child: Container(
+                        width: 26,
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: scheme.onSurfaceVariant.withValues(alpha: .45),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      key: ValueKey('mesa-seat-background-$number'),
+                      onPressed: openArt,
+                      icon: const Icon(Icons.wallpaper_outlined),
+                      label: const Text('Fundo'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
         child: card == null
             ? layers(context, null)
             : MesaArtBackdrop(

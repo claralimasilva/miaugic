@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -290,28 +291,149 @@ class MesaArtBackdrop extends StatelessWidget {
   }
 }
 
+/// The drag is in the seat's own coordinates: RotatedBox above this
+/// widget transforms both the finger movement and the animated panel.
 class MesaArtSwipe extends StatefulWidget {
-  const MesaArtSwipe({super.key, required this.child, required this.onSwipe});
+  const MesaArtSwipe({
+    super.key,
+    required this.child,
+    required this.panel,
+    required this.open,
+    required this.onSwipe,
+  });
 
-  final Widget child;
+  final Widget child, panel;
+  final bool open;
   final VoidCallback onSwipe;
 
   @override
   State<MesaArtSwipe> createState() => _MesaArtSwipeState();
 }
 
-class _MesaArtSwipeState extends State<MesaArtSwipe> {
+class _MesaArtSwipeState extends State<MesaArtSwipe>
+    with SingleTickerProviderStateMixin {
+  // 0 is centered, +1 just outside the bottom edge, -1 above the top edge.
+  late final _slide = AnimationController(
+    vsync: this,
+    lowerBound: -1,
+    upperBound: 1,
+    value: widget.open ? 0 : 1,
+    animationBehavior: AnimationBehavior.preserve,
+  );
+  double _travel = 1;
   double _distance = 0;
+  double _origin = 1;
+  double? _target;
+  bool _pointerCanceled = false;
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.translucent,
-    onVerticalDragStart: (_) => _distance = 0,
-    onVerticalDragUpdate: (details) => _distance += details.delta.dy,
-    onVerticalDragEnd: (_) {
-      if (_distance < -20) widget.onSwipe();
+  void didUpdateWidget(covariant MesaArtSwipe oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.open != widget.open) {
+      final dismissUp = _target == -1 || _slide.value < 0;
+      _snap(widget.open ? 0 : (dismissUp ? -1 : 1));
+    }
+  }
+
+  @override
+  void dispose() {
+    _slide.dispose();
+    super.dispose();
+  }
+
+  void _snap(double target) {
+    if (_target == target && _slide.isAnimating) return;
+    _target = target;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _slide.value = target;
+      return;
+    }
+    _slide.animateTo(
+      target,
+      duration: const Duration(milliseconds: 210),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _start(DragStartDetails details) {
+    _pointerCanceled = false;
+    _slide.stop();
+    final comingFromAbove = _target == -1 || _slide.value < 0;
+    _target = null;
+    _distance = 0;
+    if (!widget.open && comingFromAbove) _slide.value = 1;
+    _origin = _slide.value;
+  }
+
+  void _update(DragUpdateDetails details) {
+    _distance += details.delta.dy;
+    // Downward movement cannot open the panel; it does let a player reverse
+    // the preview and cancel an upward drag without activating other controls.
+    final offset = _origin + math.min(0.0, _distance) / _travel;
+    _slide.value = offset.clamp(widget.open ? -1.0 : 0.0, 1.0).toDouble();
+  }
+
+  void _end(DragEndDetails details) {
+    if (!_pointerCanceled && _distance < -20) {
+      _snap(widget.open ? -1 : 0);
+      widget.onSwipe();
+    } else {
+      _cancel();
+    }
+  }
+
+  void _cancel() => _snap(widget.open ? 0 : 1);
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      _travel = bounds.maxHeight / 2 + 52;
+      return Listener(
+        onPointerCancel: (_) {
+          // Flutter's drag recognizer can emit drag-end for an accepted
+          // pointer cancellation. Never commit such a gesture.
+          _pointerCanceled = true;
+          _cancel();
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          dragStartBehavior: DragStartBehavior.down,
+          onVerticalDragStart: _start,
+          onVerticalDragUpdate: _update,
+          onVerticalDragEnd: _end,
+          onVerticalDragCancel: _cancel,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.child,
+              AnimatedBuilder(
+                animation: _slide,
+                child: widget.panel,
+                builder: (context, panel) {
+                  final offset = _slide.value;
+                  if (!widget.open && offset.abs() >= 1) {
+                    return const SizedBox.shrink();
+                  }
+                  final interactive = widget.open && offset.abs() < .03;
+                  return IgnorePointer(
+                    ignoring: !interactive,
+                    child: ExcludeSemantics(
+                      excluding: !interactive,
+                      child: Center(
+                        child: Transform.translate(
+                          offset: Offset(0, _travel * offset),
+                          child: panel,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      );
     },
-    child: widget.child,
   );
 }
 

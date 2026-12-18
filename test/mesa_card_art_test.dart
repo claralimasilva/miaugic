@@ -53,9 +53,17 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _show(WidgetTester tester, MesaArtSearch search) async {
+Future<void> _show(
+  WidgetTester tester,
+  MesaArtSearch search, {
+  bool reduceMotion = false,
+}) async {
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
+        child: child!,
+      ),
       home: Scaffold(
         body: MiaugicMesaPage(
           onOpenRules: () {},
@@ -128,6 +136,85 @@ void main() {
       expect(requests, 2);
     },
   );
+
+  testWidgets(
+    'Fundo tracks the pointer and a canceled drag restores the seat',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(900, 600);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await _show(tester, MesaArtSearch(get: (_, _) async => _results()));
+
+      final seat = find.byKey(const ValueKey('seat-orientation-4'));
+      final panel = find.byKey(const ValueKey('mesa-seat-background-4'));
+      final life = find.byKey(const ValueKey('player-life-4'));
+      final center = tester.getCenter(seat);
+      expect(panel, findsNothing);
+
+      final canceled = await tester.startGesture(center);
+      await canceled.moveBy(const Offset(0, -30));
+      await tester.pump();
+      expect(panel, findsOneWidget);
+      final entered = tester.getCenter(panel).dy;
+      expect(entered, greaterThan(center.dy));
+      await canceled.moveBy(const Offset(0, -36));
+      await tester.pump();
+      expect(tester.getCenter(panel).dy, closeTo(entered - 36, 1));
+      await canceled.cancel();
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(tester.widget<Text>(life).data, '40');
+
+      final completed = await tester.startGesture(center);
+      await completed.moveBy(const Offset(0, -65));
+      await tester.pump();
+      expect(tester.getCenter(panel).dy, greaterThan(center.dy));
+      await completed.up();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(panel).dy, closeTo(center.dy, 8));
+      final canceledDismiss = await tester.startGesture(center);
+      await canceledDismiss.moveBy(const Offset(0, -40));
+      await tester.pump();
+      expect(tester.getCenter(panel).dy, lessThan(center.dy));
+      await canceledDismiss.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(panel).dy, closeTo(center.dy, 8));
+
+      final dismiss = await tester.startGesture(center);
+      await dismiss.moveBy(const Offset(0, -45));
+      await tester.pump();
+      expect(tester.getCenter(panel).dy, lessThan(center.dy));
+      await dismiss.up();
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(tester.widget<Text>(life).data, '40');
+
+      await tester.tap(find.byKey(const ValueKey('player-plus-4')));
+      await tester.pump();
+      expect(tester.widget<Text>(life).data, '41');
+    },
+  );
+
+  testWidgets('Fundo snaps immediately when reduced motion is requested', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await _show(
+      tester,
+      MesaArtSearch(get: (_, _) async => _results()),
+      reduceMotion: true,
+    );
+    final seat = find.byKey(const ValueKey('seat-orientation-4'));
+    final panel = find.byKey(const ValueKey('mesa-seat-background-4'));
+    await tester.drag(seat, const Offset(0, -65));
+    await tester.pump();
+    expect(tester.getCenter(panel).dy, closeTo(tester.getCenter(seat).dy, 8));
+    await tester.drag(seat, const Offset(0, -65));
+    await tester.pump();
+    expect(panel, findsNothing);
+  });
 
   testWidgets(
     'seat-relative swipe toggles Fundo; second art is local to the seat',
