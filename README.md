@@ -17,6 +17,7 @@
 
 O celular fica no meio da mesa. Cada pessoa tem seu próprio placar: toque em **+** ou **−** para ajustar um ponto ou segure para ajustar cinco. Em paisagem, o Android aproveita a tela cheia para a mesa, com as ferramentas no menu central. Em **Configurar mesa**, escolha de **2 a 6 jogadores**, a vida inicial, a disposição dos placares e para que lado eles ficam virados.
 
+- **Tela ligada:** no Android, o Mesão visível impede o desligamento da tela por inatividade. A aba Regras e outros apps seguem o tempo de tela do celular. O botão de bloqueio continua funcionando.
 - **Veneno e comandante:** acompanhe os marcadores tocando neles no placar. O dano de combate de um comandante também ajusta a vida; comandante principal e parceiro contam separadamente.
 - **Histórico e desfazer:** confira o jogador afetado, o antes e depois e de onde veio o dano de comandante. Desfazer registra a correção sem apagar a jogada original. Reiniciar limpa as jogadas da mesa atual; não apaga os resultados já confirmados. A mesa é salva no dispositivo; o histórico não identifica quem tocou na tela.
 - **Resultados das partidas:** abra pelo troféu no topo ou pelo menu do Mesão deitado. Quando só um jogador resta com vida acima de zero, o app identifica o vencedor e pede confirmação. O registro guarda os nomes, o comandante escolhido como fundo (e o parceiro, se houver), data e hora. É possível apagar um resultado por vez, com confirmação.
