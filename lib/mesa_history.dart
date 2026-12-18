@@ -9,6 +9,8 @@ class MesaHistoryEntry {
     required this.at,
     this.player,
     this.attacker,
+    this.playerName,
+    this.attackerName,
     this.commanderPartner = false,
     this.before,
     this.after,
@@ -24,6 +26,8 @@ class MesaHistoryEntry {
       at: DateTime.parse(map['at'] as String),
       player: map['player'] as int?,
       attacker: map['attacker'] as int?,
+      playerName: map['playerName'] as String?,
+      attackerName: map['attackerName'] as String?,
       commanderPartner: map['commanderPartner'] == true,
       before: map['before'] as int?,
       after: map['after'] as int?,
@@ -37,12 +41,15 @@ class MesaHistoryEntry {
   final DateTime at;
   final int? player, attacker, before, after, lifeBefore, lifeAfter;
   final bool commanderPartner, reversal;
+  final String? playerName, attackerName;
 
   Map<String, Object> toJson() => {
     'kind': kind.name,
     'at': at.toUtc().toIso8601String(),
     if (player != null) 'player': player!,
     if (attacker != null) 'attacker': attacker!,
+    if (playerName != null) 'playerName': playerName!,
+    if (attackerName != null) 'attackerName': attackerName!,
     if (commanderPartner) 'commanderPartner': true,
     if (before != null) 'before': before!,
     if (after != null) 'after': after!,
@@ -56,6 +63,8 @@ class MesaHistoryEntry {
     at: time,
     player: player,
     attacker: attacker,
+    playerName: playerName,
+    attackerName: attackerName,
     commanderPartner: commanderPartner,
     before: after,
     after: before,
@@ -65,13 +74,17 @@ class MesaHistoryEntry {
   );
 
   String get title {
+    final playerLabel = playerName ?? 'Jogador $player';
+    final from = attackerName == null
+        ? 'do jogador $attacker'
+        : 'de $attackerName';
     final label = switch (kind) {
-      MesaHistoryKind.life => 'Jogador $player · Vida',
-      MesaHistoryKind.poison => 'Jogador $player · Veneno',
+      MesaHistoryKind.life => '$playerLabel · Vida',
+      MesaHistoryKind.poison => '$playerLabel · Veneno',
       MesaHistoryKind.commander =>
         commanderPartner
-            ? 'Jogador $player · Parceiro do jogador $attacker'
-            : 'Jogador $player · Comandante do jogador $attacker',
+            ? '$playerLabel · Parceiro $from'
+            : '$playerLabel · Comandante $from',
       MesaHistoryKind.settings => 'Configuração da mesa',
       MesaHistoryKind.newGame => 'Nova partida',
       MesaHistoryKind.restored => 'Jogada anterior restaurada',
