@@ -5,15 +5,24 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'mesa_history.dart';
+
 const _storeKey = 'miaugic.mesao.v1';
 const _maxHistory = 40;
 
 enum _SeatDetails { all, poison, commander }
 
+enum _TableAction { undo, settings, history }
+
 class MiaugicMesaPage extends StatefulWidget {
-  const MiaugicMesaPage({super.key, required this.onOpenRules});
+  const MiaugicMesaPage({
+    super.key,
+    required this.onOpenRules,
+    this.fullTable = false,
+  });
 
   final VoidCallback onOpenRules;
+  final bool fullTable;
 
   @override
   State<MiaugicMesaPage> createState() => _MiaugicMesaPageState();
@@ -77,6 +86,8 @@ class _Table {
 class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
   _Table _table = _Table.fresh(4, 40);
   final _undo = <_Table>[];
+  final _undoEvents = <MesaHistoryEntry?>[];
+  final _history = MesaHistory();
   SharedPreferences? _preferences;
   bool _ready = false;
   bool _storageError = false;
@@ -99,7 +110,8 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
 
   Future<void> _restore() async {
     var table = _table;
-    var history = <_Table>[];
+    var undo = <_Table>[];
+    var undoEvents = <MesaHistoryEntry?>[];
     try {
       final prefs = await SharedPreferences.getInstance();
       _preferences = prefs;
@@ -108,13 +120,26 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
         table = _Table.fromJson(data['table']);
         // A damaged undo entry should not discard a valid live table.
         try {
-          history = (data['undo'] as List)
+          undo = (data['undo'] as List)
               .map(_Table.fromJson)
               .take(_maxHistory)
               .toList();
         } on Object {
-          history = [];
+          undo = [];
         }
+        final rawEvents = data['undoEvents'];
+        undoEvents = List.generate(undo.length, (index) {
+          if (rawEvents is! List || index >= rawEvents.length) return null;
+          try {
+            return MesaHistoryEntry.fromJson(rawEvents[index]);
+          } on Object {
+            return null;
+          }
+        });
+        _history.restore(
+          data['history'],
+          truncated: data['historyTruncated'] == true,
+        );
       }
     } catch (_) {
       _storageError = true;
@@ -122,7 +147,8 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     if (!mounted) return;
     setState(() {
       _table = table;
-      _undo.addAll(history);
+      _undo.addAll(undo);
+      _undoEvents.addAll(undoEvents);
       _ready = true;
     });
   }
@@ -131,6 +157,9 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     final snapshot = jsonEncode({
       'table': _table.toJson(),
       'undo': _undo.map((table) => table.toJson()).toList(),
+      'undoEvents': _undoEvents.map((event) => event?.toJson()).toList(),
+      'history': _history.toJson(),
+      'historyTruncated': _history.truncated,
     });
     _writes = _writes.then((_) async {
       try {
@@ -145,36 +174,70 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     });
   }
 
-  void _change(_Table table) {
+  void _change(_Table table, MesaHistoryEntry event) {
     setState(() {
-      if (_undo.length == _maxHistory) _undo.removeAt(0);
+      if (_undo.length == _maxHistory) {
+        _undo.removeAt(0);
+        _undoEvents.removeAt(0);
+      }
       _undo.add(_table);
+      _undoEvents.add(event);
       _table = table;
+      _history.add(event);
     });
     _persist();
   }
 
   void _undoMove() {
     if (_undo.isEmpty) return;
-    setState(() => _table = _undo.removeLast());
+    setState(() {
+      _table = _undo.removeLast();
+      final at = DateTime.now();
+      _history.add(
+        _undoEvents.removeLast()?.reversedAt(at) ??
+            MesaHistoryEntry(kind: MesaHistoryKind.restored, at: at),
+      );
+    });
     _persist();
   }
 
-  void _replacePlayer(int index, _Player player) {
+  void _replacePlayer(int index, _Player player, MesaHistoryEntry event) {
     final players = [..._table.players]..[index] = player;
-    _change(_Table(_table.startingLife, players));
+    _change(_Table(_table.startingLife, players), event);
   }
 
   void _life(int index, int delta) {
+    if (delta == 0) return;
     final player = _table.players[index];
-    _replacePlayer(index, player.copyWith(life: player.life + delta));
+    final life = player.life + delta;
+    _replacePlayer(
+      index,
+      player.copyWith(life: life),
+      MesaHistoryEntry(
+        kind: MesaHistoryKind.life,
+        at: DateTime.now(),
+        player: index + 1,
+        before: player.life,
+        after: life,
+      ),
+    );
   }
 
   void _poison(int index, int delta) {
     final player = _table.players[index];
     final value = math.max(0, player.poison + delta);
     if (value != player.poison) {
-      _replacePlayer(index, player.copyWith(poison: value));
+      _replacePlayer(
+        index,
+        player.copyWith(poison: value),
+        MesaHistoryEntry(
+          kind: MesaHistoryKind.poison,
+          at: DateTime.now(),
+          player: index + 1,
+          before: player.poison,
+          after: value,
+        ),
+      );
     }
   }
 
@@ -191,11 +254,43 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       damage[key] = after;
     }
     // The damage total and corresponding life correction are one undo step.
+    final life = player.life - (after - before);
     _replacePlayer(
       target,
-      player.copyWith(life: player.life - (after - before), damage: damage),
+      player.copyWith(life: life, damage: damage),
+      MesaHistoryEntry(
+        kind: MesaHistoryKind.commander,
+        at: DateTime.now(),
+        player: target + 1,
+        attacker: attacker + 1,
+        before: before,
+        after: after,
+        lifeBefore: player.life,
+        lifeAfter: life,
+      ),
     );
   }
+
+  MesaHistoryEntry _setupEvent(MesaHistoryKind kind, int count, int life) =>
+      MesaHistoryEntry(
+        kind: kind,
+        at: DateTime.now(),
+        before: _table.players.length,
+        after: count,
+        lifeBefore: _table.startingLife,
+        lifeAfter: life,
+      );
+
+  Future<void> _openHistory() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (_) => MiaugicMesaHistorySheet(
+      entries: _history.newestFirst,
+      truncated: _history.truncated,
+    ),
+  );
 
   void _applySettings(int count, int life) {
     if (count == _table.players.length && life == _table.startingLife) return;
@@ -207,8 +302,9 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
               player.poison == 0 &&
               player.damage.isEmpty,
         );
+    final event = _setupEvent(MesaHistoryKind.settings, count, life);
     if (untouched) {
-      _change(_Table.fresh(count, life));
+      _change(_Table.fresh(count, life), event);
       return;
     }
     final players = List.generate(count, (index) {
@@ -221,7 +317,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
         },
       );
     });
-    _change(_Table(life, players));
+    _change(_Table(life, players), event);
   }
 
   Future<void> _openSettings() async {
@@ -243,7 +339,8 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
         title: const Text('Reiniciar a mesa?'),
         content: Text(
           'Os ${result.count} jogadores terão ${result.life} de vida. '
-          'Veneno e dano de comandante voltarão a zero. Dá para desfazer.',
+          'Veneno e dano de comandante voltarão a zero. '
+          'O histórico fica guardado, com uma marca de nova partida. Dá para desfazer.',
         ),
         actions: [
           TextButton(
@@ -258,7 +355,10 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       ),
     );
     if (mounted && confirmed == true) {
-      _change(_Table.fresh(result.count, result.life));
+      _change(
+        _Table.fresh(result.count, result.life),
+        _setupEvent(MesaHistoryKind.newGame, result.count, result.life),
+      );
     }
   }
 
@@ -346,6 +446,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 number: index + 1,
                 color: _seats[index],
                 player: _table.players[index],
+                fullTable: widget.fullTable,
                 change: (delta) => _life(index, delta),
                 openDetails: () => _openDetails(index),
                 openPoison: () => _openDetails(index, _SeatDetails.poison),
@@ -359,6 +460,64 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     ),
   );
 
+  Widget _fullTable(int across, int count) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(4),
+          child: Column(
+            children: [
+              _side(0, across, across: true),
+              const SizedBox(height: 4),
+              _side(across, count, across: false),
+            ],
+          ),
+        ),
+        Center(
+          child: PopupMenuButton<_TableAction>(
+            tooltip: 'Opções da mesa',
+            onSelected: (action) {
+              switch (action) {
+                case _TableAction.undo:
+                  _undoMove();
+                case _TableAction.settings:
+                  unawaited(_openSettings());
+                case _TableAction.history:
+                  unawaited(_openHistory());
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: _TableAction.undo,
+                enabled: _undo.isNotEmpty,
+                child: const Text('Desfazer'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.history,
+                child: Text('Histórico da mesa'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.settings,
+                child: Text('Configurar mesa'),
+              ),
+            ],
+            child: Material(
+              color: Theme.of(context).colorScheme.surface,
+              shape: const CircleBorder(),
+              elevation: 2,
+              child: const SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(Icons.more_horiz_rounded, size: 23),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -367,62 +526,73 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     return ColoredBox(
       color: theme.colorScheme.surface,
       child: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
-              child: Row(
+        child: widget.fullTable
+            ? (_ready
+                  ? _fullTable(across, count)
+                  : const Center(child: CircularProgressIndicator()))
+            : Column(
                 children: [
-                  Expanded(
-                    child: Text(
-                      'Mesão',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleLarge,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Mesão',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleLarge,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Desfazer',
+                          onPressed: _undo.isEmpty ? null : _undoMove,
+                          icon: const Icon(Icons.undo_rounded),
+                        ),
+                        IconButton(
+                          tooltip: 'Histórico da mesa',
+                          onPressed: _ready ? _openHistory : null,
+                          icon: const Icon(Icons.history_rounded),
+                        ),
+                        IconButton(
+                          tooltip: 'Configurar mesa',
+                          onPressed: _ready ? _openSettings : null,
+                          icon: const Icon(Icons.tune_rounded),
+                        ),
+                        IconButton(
+                          tooltip: 'Consultar regras',
+                          onPressed: widget.onOpenRules,
+                          icon: const Icon(Icons.menu_book_rounded),
+                        ),
+                      ],
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Desfazer',
-                    onPressed: _undo.isEmpty ? null : _undoMove,
-                    icon: const Icon(Icons.undo_rounded),
-                  ),
-                  IconButton(
-                    tooltip: 'Configurar mesa',
-                    onPressed: _ready ? _openSettings : null,
-                    icon: const Icon(Icons.tune_rounded),
-                  ),
-                  IconButton(
-                    tooltip: 'Consultar regras',
-                    onPressed: widget.onOpenRules,
-                    icon: const Icon(Icons.menu_book_rounded),
-                  ),
+                  if (_storageError)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        'Não foi possível recuperar ou salvar a mesa neste dispositivo.',
+                      ),
+                    ),
+                  if (!_ready)
+                    const Expanded(
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(5, 0, 5, 5),
+                        child: Column(
+                          children: [
+                            _side(0, across, across: true),
+                            const SizedBox(height: 5),
+                            _side(across, count, across: false),
+                          ],
+                        ),
+                      ),
+                    ),
                 ],
               ),
-            ),
-            if (_storageError)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 10),
-                child: Text(
-                  'Não foi possível recuperar ou salvar a mesa neste dispositivo.',
-                ),
-              ),
-            if (!_ready)
-              const Expanded(child: Center(child: CircularProgressIndicator()))
-            else
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(5, 0, 5, 5),
-                  child: Column(
-                    children: [
-                      _side(0, across, across: true),
-                      const SizedBox(height: 5),
-                      _side(across, count, across: false),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
       ),
     );
   }
@@ -433,6 +603,7 @@ class _Seat extends StatelessWidget {
     required this.number,
     required this.color,
     required this.player,
+    required this.fullTable,
     required this.change,
     required this.openDetails,
     required this.openPoison,
@@ -442,6 +613,7 @@ class _Seat extends StatelessWidget {
   final int number;
   final Color color;
   final _Player player;
+  final bool fullTable;
   final ValueChanged<int> change;
   final VoidCallback openDetails, openPoison, openCommander;
 
@@ -466,6 +638,7 @@ class _Seat extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
         builder: (context, bounds) {
+          if (fullTable) return _lifeStage(bounds, ink, highest);
           final compact = bounds.maxWidth < 130 || bounds.maxHeight < 148;
           final detailHeight = math.min(45.0, bounds.maxHeight * .27);
           final markerHeight = math.min(44.0, bounds.maxHeight * .34);
@@ -580,6 +753,84 @@ class _Seat extends StatelessWidget {
     );
   }
 
+  Widget _lifeStage(BoxConstraints bounds, Color ink, int highest) {
+    final edgeHeight = math.min(44.0, bounds.maxHeight * .24);
+    final compact = bounds.maxWidth < 190 || bounds.maxHeight < 150;
+    final markerWidth = math.min(104.0, math.max(44.0, bounds.maxWidth * .21));
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: _step(-1, ink, compact)),
+            Expanded(child: _step(1, ink, compact)),
+          ],
+        ),
+        IgnorePointer(
+          child: Center(
+            child: SizedBox(
+              width: bounds.maxWidth * .55,
+              height: bounds.maxHeight * .87,
+              child: Semantics(
+                label: 'Vida do jogador $number: ${player.life}',
+                excludeSemantics: true,
+                child: FittedBox(
+                  child: Text(
+                    '${player.life}',
+                    key: ValueKey('player-life-$number'),
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 160,
+                      height: 1,
+                      letterSpacing: -6,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 6,
+          right: 6,
+          bottom: 3,
+          height: edgeHeight,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: markerWidth,
+                child: _marker(
+                  id: 'poison',
+                  label: 'Veneno',
+                  tooltip: 'Veneno do jogador $number',
+                  value: player.poison,
+                  ink: ink,
+                  open: openPoison,
+                ),
+              ),
+              const Spacer(),
+              SizedBox(
+                width: markerWidth,
+                child: _marker(
+                  id: 'commander',
+                  label: compact ? 'Cmd.' : 'Comandante',
+                  tooltip: 'Dano de comandante recebido pelo jogador $number',
+                  value: highest,
+                  valueLabel: '$highest de uma mesma origem',
+                  ink: ink,
+                  open: openCommander,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _marker({
     required String id,
     required String label,
@@ -650,8 +901,8 @@ class _Seat extends StatelessWidget {
               fit: BoxFit.scaleDown,
               child: Icon(
                 increase ? Icons.add_rounded : Icons.remove_rounded,
-                size: compact ? 29 : 45,
-                color: color,
+                size: fullTable ? (compact ? 22 : 30) : (compact ? 29 : 45),
+                color: fullTable ? color.withValues(alpha: .74) : color,
               ),
             ),
           ),

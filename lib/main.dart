@@ -85,8 +85,14 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
+    final mobile =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    final fullTable =
+        mobile && MediaQuery.orientationOf(context) == Orientation.landscape;
     return PopScope(
-      canPop: _tab == 0,
+      canPop: _tab == 0 || fullTable,
       onPopInvokedWithResult: (popped, result) {
         if (!popped && _tab != 0) _select(0);
       },
@@ -94,36 +100,48 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
         key: _updateCheck,
         updater: _updater,
         child: Scaffold(
-          appBar: AppBar(
-            titleSpacing: 16,
-            title: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.pets_rounded, color: theme.colorScheme.primary),
-                const SizedBox(width: 9),
-                const Text('Miaugic'),
-              ],
-            ),
-            actions: [
-              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-                IconButton(
-                  tooltip: 'Verificar atualização',
-                  onPressed: () => _updateCheck.currentState?.checkManually(),
-                  icon: const Icon(Icons.system_update_outlined),
+          appBar: fullTable
+              ? null
+              : AppBar(
+                  titleSpacing: 16,
+                  title: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.pets_rounded,
+                        color: theme.colorScheme.primary,
+                      ),
+                      const SizedBox(width: 9),
+                      const Text('Miaugic'),
+                    ],
+                  ),
+                  actions: [
+                    if (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      IconButton(
+                        tooltip: 'Verificar atualização',
+                        onPressed: () =>
+                            _updateCheck.currentState?.checkManually(),
+                        icon: const Icon(Icons.system_update_outlined),
+                      ),
+                    IconButton(
+                      tooltip: dark ? 'Tema claro' : 'Tema escuro',
+                      onPressed: () => widget.toggleTheme(theme.brightness),
+                      icon: Icon(
+                        dark
+                            ? Icons.light_mode_outlined
+                            : Icons.dark_mode_outlined,
+                      ),
+                    ),
+                  ],
                 ),
-              IconButton(
-                tooltip: dark ? 'Tema claro' : 'Tema escuro',
-                onPressed: () => widget.toggleTheme(theme.brightness),
-                icon: Icon(
-                  dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-                ),
-              ),
-            ],
-          ),
           body: IndexedStack(
-            index: _tab,
+            index: fullTable ? 0 : _tab,
             children: [
-              MiaugicMesaPage(onOpenRules: () => _select(1)),
+              MiaugicMesaPage(
+                onOpenRules: () => _select(1),
+                fullTable: fullTable,
+              ),
               MiaugicRulesPage(
                 onOpenOfficialRules: _openSource,
                 onOpenFullIndex: () => Navigator.push<void>(
@@ -136,23 +154,25 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
               ),
             ],
           ),
-          bottomNavigationBar: NavigationBar(
-            height: 66,
-            selectedIndex: _tab,
-            onDestinationSelected: _select,
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.casino_outlined),
-                selectedIcon: Icon(Icons.casino_rounded),
-                label: 'Mesão',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.menu_book_outlined),
-                selectedIcon: Icon(Icons.menu_book_rounded),
-                label: 'Regras',
-              ),
-            ],
-          ),
+          bottomNavigationBar: fullTable
+              ? null
+              : NavigationBar(
+                  height: 66,
+                  selectedIndex: _tab,
+                  onDestinationSelected: _select,
+                  destinations: const [
+                    NavigationDestination(
+                      icon: Icon(Icons.casino_outlined),
+                      selectedIcon: Icon(Icons.casino_rounded),
+                      label: 'Mesão',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.menu_book_outlined),
+                      selectedIcon: Icon(Icons.menu_book_rounded),
+                      label: 'Regras',
+                    ),
+                  ],
+                ),
         ),
       ),
     );
