@@ -1,0 +1,168 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/mesa_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Finder _plus(int player) => find.byKey(ValueKey('player-plus-$player'));
+Finder _minus(int player) => find.byKey(ValueKey('player-minus-$player'));
+Finder _details(int player) => find.byKey(ValueKey('player-details-$player'));
+Finder _life(int player) => find.byKey(ValueKey('player-life-$player'));
+Finder _orientation(int player) =>
+    find.byKey(ValueKey('seat-orientation-$player'));
+
+String? _shownLife(WidgetTester tester, int player) =>
+    tester.widget<Text>(_life(player)).data;
+
+Future<void> _show(WidgetTester tester) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => MiaugicMesaPage(
+            onOpenRules: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('Tela de regras')),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets(
+    'starts at 40, modifies and undoes life, persists across routes',
+    (tester) async {
+      await _show(tester);
+      for (var player = 1; player <= 4; player++) {
+        expect(_shownLife(tester, player), '40');
+        expect(
+          tester.widget<RotatedBox>(_orientation(player)).quarterTurns,
+          player <= 2 ? 2 : 0,
+        );
+      }
+      await _tap(tester, _plus(1));
+      expect(_shownLife(tester, 1), '41');
+      await tester.longPress(_minus(1));
+      await tester.pumpAndSettle();
+      expect(_shownLife(tester, 1), '36');
+      await _tap(tester, find.byTooltip('Desfazer'));
+      expect(_shownLife(tester, 1), '41');
+      await _tap(tester, find.byTooltip('Consultar regras'));
+      expect(find.text('Tela de regras'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Tela de regras'))).pop();
+      await tester.pumpAndSettle();
+      expect(_shownLife(tester, 1), '41');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await _show(tester);
+      expect(_shownLife(tester, 1), '41');
+      await _tap(tester, find.byTooltip('Desfazer'));
+      expect(_shownLife(tester, 1), '40');
+    },
+  );
+
+  testWidgets('tracks poison and distinct attackers and undoes atomic damage', (
+    tester,
+  ) async {
+    await _show(tester);
+    await _tap(tester, _details(3));
+    await _tap(tester, find.byTooltip('Aumentar Veneno'));
+    expect(find.text('Vida: 40'), findsOneWidget);
+    await _tap(
+      tester,
+      find.byTooltip('Aumentar dano de comandante · Do jogador 1'),
+    );
+    expect(find.text('Vida: 39'), findsOneWidget);
+    await _tap(
+      tester,
+      find.byTooltip('Aumentar dano de comandante · Do jogador 2'),
+    );
+    expect(find.text('Vida: 38'), findsOneWidget);
+    await _tap(
+      tester,
+      find.byTooltip('Diminuir dano de comandante · Do jogador 1'),
+    );
+    expect(find.text('Vida: 39'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Vida: 39'))).pop();
+    await tester.pumpAndSettle();
+    expect(_shownLife(tester, 3), '39');
+    expect(_shownLife(tester, 1), '40');
+    await _tap(tester, find.byTooltip('Desfazer'));
+    expect(_shownLife(tester, 3), '38');
+    await _tap(tester, _details(3));
+    final attackerOne = find.ancestor(
+      of: find.text('Do jogador 1'),
+      matching: find.byType(Row),
+    );
+    final attackerTwo = find.ancestor(
+      of: find.text('Do jogador 2'),
+      matching: find.byType(Row),
+    );
+    expect(
+      find.descendant(of: attackerOne, matching: find.text('1')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: attackerTwo, matching: find.text('1')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('six seats fit a narrow phone; reset is explicitly undoable', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await _show(tester);
+    await _tap(tester, find.byTooltip('Configurar mesa'));
+    await _tap(tester, find.widgetWithText(ChoiceChip, '6'));
+    await tester.enterText(find.byType(TextField), '30');
+    await _tap(tester, find.text('Aplicar'));
+    expect(_shownLife(tester, 6), '30');
+    expect(_shownLife(tester, 1), '30');
+    expect(tester.getSize(_plus(6)).width, greaterThanOrEqualTo(44));
+    expect(tester.takeException(), isNull);
+    await _tap(tester, _plus(6));
+    expect(_shownLife(tester, 6), '31');
+
+    tester.view.physicalSize = const Size(568, 320);
+    await tester.pumpAndSettle();
+    expect(_shownLife(tester, 6), '31');
+    expect(tester.takeException(), isNull);
+    await _tap(tester, find.byTooltip('Configurar mesa'));
+    final reset = find.text('Reiniciar mesa');
+    await tester.ensureVisible(reset);
+    await _tap(tester, reset);
+    await _tap(tester, find.widgetWithText(FilledButton, 'Reiniciar'));
+    expect(_shownLife(tester, 6), '30');
+    await _tap(tester, find.byTooltip('Desfazer'));
+    expect(_shownLife(tester, 6), '31');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('invalid persisted entry falls back to playable local table', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'miaugic.mesao.v1': 'invalid'});
+    await _show(tester);
+    expect(_shownLife(tester, 2), '40');
+    await _tap(tester, _minus(2));
+    expect(_shownLife(tester, 2), '39');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('miaugic.mesao.v1'), contains('"life":39'));
+  });
+}

@@ -1,0 +1,160 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:material_ui/material_ui.dart';
+import 'package:miau_sdk/miau_sdk.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'app_update.dart';
+import 'mesa_page.dart';
+import 'official_rules_page.dart';
+import 'rules_page.dart';
+
+final _officialRules = Uri.https('magic.wizards.com', '/en/rules');
+
+void main() => runApp(const MiaugicApp());
+
+class MiaugicApp extends StatefulWidget {
+  const MiaugicApp({super.key, this.openOfficialRules});
+
+  /// Defaults to opening the official source. Tests supply a fake launcher.
+  final Future<bool> Function(Uri)? openOfficialRules;
+
+  @override
+  State<MiaugicApp> createState() => _MiaugicAppState();
+}
+
+class _MiaugicAppState extends State<MiaugicApp> {
+  ThemeMode _mode = ThemeMode.system;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Miaugic',
+    debugShowCheckedModeBanner: false,
+    theme: miauTheme(Brightness.light, palette: MiauPalette.lavender),
+    darkTheme: miauTheme(Brightness.dark, palette: MiauPalette.lavender),
+    themeMode: _mode,
+    supportedLocales: const [Locale('pt', 'BR'), Locale('en')],
+    locale: const Locale('pt', 'BR'),
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    home: _MiaugicHome(
+      toggleTheme: (brightness) => setState(
+        () => _mode = brightness == Brightness.dark
+            ? ThemeMode.light
+            : ThemeMode.dark,
+      ),
+      launchRules: widget.openOfficialRules ?? _launchRules,
+    ),
+  );
+
+  static Future<bool> _launchRules(Uri uri) =>
+      launchUrl(uri, mode: LaunchMode.externalApplication);
+}
+
+class _MiaugicHome extends StatefulWidget {
+  const _MiaugicHome({required this.toggleTheme, required this.launchRules});
+
+  final ValueChanged<Brightness> toggleTheme;
+  final Future<bool> Function(Uri) launchRules;
+
+  @override
+  State<_MiaugicHome> createState() => _MiaugicHomeState();
+}
+
+class _MiaugicHomeState extends State<_MiaugicHome> {
+  int _tab = 0;
+  final _updater = MiaugicAppUpdater();
+  final _updateCheck = GlobalKey<MiaugicUpdateCheckState>();
+
+  void _select(int target) {
+    if (_tab != target) setState(() => _tab = target);
+  }
+
+  Future<void> _openSource() async {
+    var opened = false;
+    try {
+      opened = await widget.launchRules(_officialRules);
+    } catch (_) {
+      // The offline index remains available if there is no external browser.
+    }
+    if (!mounted || opened) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Não foi possível abrir a fonte oficial.')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    return PopScope(
+      canPop: _tab == 0,
+      onPopInvokedWithResult: (popped, result) {
+        if (!popped && _tab != 0) _select(0);
+      },
+      child: MiaugicUpdateCheck(
+        key: _updateCheck,
+        updater: _updater,
+        child: Scaffold(
+          appBar: AppBar(
+            titleSpacing: 16,
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.pets_rounded, color: theme.colorScheme.primary),
+                const SizedBox(width: 9),
+                const Text('Miaugic'),
+              ],
+            ),
+            actions: [
+              if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+                IconButton(
+                  tooltip: 'Verificar atualização',
+                  onPressed: () => _updateCheck.currentState?.checkManually(),
+                  icon: const Icon(Icons.system_update_outlined),
+                ),
+              IconButton(
+                tooltip: dark ? 'Tema claro' : 'Tema escuro',
+                onPressed: () => widget.toggleTheme(theme.brightness),
+                icon: Icon(
+                  dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                ),
+              ),
+            ],
+          ),
+          body: IndexedStack(
+            index: _tab,
+            children: [
+              MiaugicMesaPage(onOpenRules: () => _select(1)),
+              MiaugicRulesPage(
+                onOpenOfficialRules: _openSource,
+                onOpenFullIndex: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (context) =>
+                        MiaugicOfficialRulesPage(openSource: _openSource),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          bottomNavigationBar: NavigationBar(
+            height: 66,
+            selectedIndex: _tab,
+            onDestinationSelected: _select,
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.casino_outlined),
+                selectedIcon: Icon(Icons.casino_rounded),
+                label: 'Mesão',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.menu_book_outlined),
+                selectedIcon: Icon(Icons.menu_book_rounded),
+                label: 'Regras',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
