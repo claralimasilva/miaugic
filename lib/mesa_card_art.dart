@@ -149,7 +149,8 @@ class MesaArtSearch {
     }
 
     final uri = Uri.https('api.scryfall.com', '/cards/search', {
-      'q': 'name:"$name" (is:commander OR t:planeswalker) -is:universesbeyond',
+      'q':
+          'name:"$name" (is:commander OR t:planeswalker) -is:universesbeyond lang:any',
       'unique': 'cards',
     });
     _nextRequest = now.add(const Duration(milliseconds: 150));
@@ -200,7 +201,12 @@ class MesaArtSearch {
         for (final part in parts) {
           if (part is! Map || part['image_uris'] is! Map) continue;
           final art = MesaCardArt.fromJson({
-            'name': part['name'] ?? row['name'],
+            'name': row['lang'] == 'pt'
+                ? part['printed_name'] ??
+                      row['printed_name'] ??
+                      part['name'] ??
+                      row['name']
+                : part['name'] ?? row['name'],
             'artist': part['artist'] ?? row['artist'],
             'image': (part['image_uris'] as Map)['art_crop'],
             'source': row['scryfall_uri'],
@@ -510,7 +516,9 @@ class _MesaArtSheetState extends State<MesaArtSheet> {
               if (_busy) const LinearProgressIndicator(),
               if (_error case final error?) Text(error),
               if (_didSearch && !_busy && _error == null && _cards.isEmpty)
-                const Text('Nenhuma arte encontrada. Tente o nome em inglês.'),
+                const Text(
+                  'Nenhuma arte encontrada. Tente outro nome em português ou inglês.',
+                ),
               for (final card in _cards)
                 ListTile(
                   contentPadding: EdgeInsets.zero,

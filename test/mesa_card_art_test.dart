@@ -17,6 +17,8 @@ http.Response _results() => http.Response(
     'data': [
       {
         'name': 'Krenko, Mob Boss',
+        'printed_name': 'Krenko, Chefe da Turba',
+        'lang': 'pt',
         'scryfall_uri': _source,
         'image_uris': {'art_crop': _crop},
         'artist': 'Lie Setiawan',
@@ -67,30 +69,36 @@ Future<void> _show(WidgetTester tester, MesaArtSearch search) async {
 }
 
 void main() {
-  test('Scryfall submission is scoped and cached; faces keep their credit', () async {
-    var requests = 0;
-    final search = MesaArtSearch(
-      get: (uri, headers) async {
-        requests++;
-        expect(uri.host, 'api.scryfall.com');
-        expect(uri.path, '/cards/search');
-        expect(
-          uri.queryParameters['q'],
-          'name:"Krenko" (is:commander OR t:planeswalker) -is:universesbeyond',
-        );
-        expect(headers['User-Agent'], contains('Miaugic'));
-        expect(headers['Accept'], contains('application/json'));
-        return _results();
-      },
-    );
-    final a = await search.search(' Krenko ');
-    final b = await search.search('krenko');
-    expect(requests, 1);
-    expect(a, b);
-    expect(a.map((art) => art.name), ['Krenko, Mob Boss', 'Jace, Fixture']);
-    expect(a.last.artist, 'Artista de teste');
-    expect(a.last.image.path, contains('/back/'));
-  });
+  test(
+    'Scryfall submission is scoped and cached; faces keep their credit',
+    () async {
+      var requests = 0;
+      final search = MesaArtSearch(
+        get: (uri, headers) async {
+          requests++;
+          expect(uri.host, 'api.scryfall.com');
+          expect(uri.path, '/cards/search');
+          expect(
+            uri.queryParameters['q'],
+            'name:"Krenko" (is:commander OR t:planeswalker) -is:universesbeyond lang:any',
+          );
+          expect(headers['User-Agent'], contains('Miaugic'));
+          expect(headers['Accept'], contains('application/json'));
+          return _results();
+        },
+      );
+      final a = await search.search(' Krenko ');
+      final b = await search.search('krenko');
+      expect(requests, 1);
+      expect(a, b);
+      expect(a.map((art) => art.name), [
+        'Krenko, Chefe da Turba',
+        'Jace, Fixture',
+      ]);
+      expect(a.last.artist, 'Artista de teste');
+      expect(a.last.image.path, contains('/back/'));
+    },
+  );
 
   test(
     '429 blocks retries until cooldown, then allows an explicit retry',
@@ -171,7 +179,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(requests, 0);
       await _tap(tester, find.text('Buscar carta'));
-      await _tap(tester, find.text('Krenko, Mob Boss').last);
+      await _tap(tester, find.text('Krenko, Chefe da Turba').last);
       await _tap(tester, find.byType(SwitchListTile));
       await _tap(tester, find.widgetWithText(ChoiceChip, 'Parceiro'));
       await _tap(tester, find.text('Jace, Fixture').last);
@@ -179,7 +187,7 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final data = jsonDecode(prefs.getString('miaugic.mesao.v1')!) as Map;
       expect(data['seatArt'].keys, ['0']);
-      expect(data['seatArt']['0']['name'], 'Krenko, Mob Boss');
+      expect(data['seatArt']['0']['name'], 'Krenko, Chefe da Turba');
       expect(data['partnerArt']['0']['name'], 'Jace, Fixture');
       expect(data['partnerSeats'], [0]);
 
