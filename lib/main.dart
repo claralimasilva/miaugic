@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:miau_sdk/miau_sdk.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,6 +12,7 @@ import 'official_rules_page.dart';
 import 'rules_page.dart';
 
 final _officialRules = Uri.https('magic.wizards.com', '/en/rules');
+const _mesaWindow = MethodChannel('com.clara.miaugic/mesao_window');
 
 void main() => runApp(const MiaugicApp());
 
@@ -63,6 +67,34 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   int _tab = 0;
   final _updater = MiaugicAppUpdater();
   final _updateCheck = GlobalKey<MiaugicUpdateCheckState>();
+  bool _immersiveRequested = false;
+  bool _immersiveSent = false;
+
+  void _syncImmersive(bool enabled) {
+    if (_immersiveRequested == enabled) return;
+    _immersiveRequested = enabled;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _immersiveSent == _immersiveRequested) return;
+      _immersiveSent = _immersiveRequested;
+      unawaited(_setImmersive(_immersiveSent));
+    });
+  }
+
+  Future<void> _setImmersive(bool enabled) async {
+    try {
+      await _mesaWindow.invokeMethod<void>('setImmersive', enabled);
+    } on MissingPluginException {
+      // Widget tests and non-native hosts can still show the full-table layout.
+    } on PlatformException catch (error) {
+      debugPrint('Não foi possível alterar as barras da mesa: ${error.code}');
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_immersiveSent) unawaited(_setImmersive(false));
+    super.dispose();
+  }
 
   void _select(int target) {
     if (_tab != target) setState(() => _tab = target);
@@ -91,6 +123,13 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
             defaultTargetPlatform == TargetPlatform.iOS);
     final fullTable =
         mobile && MediaQuery.orientationOf(context) == Orientation.landscape;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      _syncImmersive(
+        fullTable &&
+            (ModalRoute.isCurrentOf(context) ?? true) &&
+            MediaQuery.viewInsetsOf(context).bottom == 0,
+      );
+    }
     return PopScope(
       canPop: _tab == 0 || fullTable,
       onPopInvokedWithResult: (popped, result) {

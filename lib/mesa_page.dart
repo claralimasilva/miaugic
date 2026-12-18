@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'mesa_card_art.dart';
+import 'mesa_commander_sources.dart';
 import 'mesa_history.dart';
 import 'mesa_zero_life.dart';
 import 'mesa_layout.dart';
@@ -14,17 +16,19 @@ const _maxHistory = 40;
 
 enum _SeatDetails { all, poison, commander }
 
-enum _TableAction { undo, settings, history }
+enum _TableAction { undo, settings, history, art }
 
 class MiaugicMesaPage extends StatefulWidget {
   const MiaugicMesaPage({
     super.key,
     required this.onOpenRules,
     this.fullTable = false,
+    this.artSearch,
   });
 
   final VoidCallback onOpenRules;
   final bool fullTable;
+  final MesaArtSearch? artSearch;
 
   @override
   State<MiaugicMesaPage> createState() => _MiaugicMesaPageState();
@@ -90,6 +94,11 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _undo = <_Table>[];
   final _undoEvents = <MesaHistoryEntry?>[];
   final _history = MesaHistory();
+  final _seatArt = <int, MesaCardArt>{};
+  final _partnerArt = <int, MesaCardArt>{};
+  final _partnerSeats = <int>{};
+  late final _artSearch = widget.artSearch ?? MesaArtSearch();
+  int? _artToolsSeat;
   String _layoutId = 'default';
   MesaFacing _facing = MesaFacing.across;
   final _lifeStreaks = <int, int>{};
@@ -179,6 +188,25 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
             return null;
           }
         });
+        for (final (key, target) in [
+          ('seatArt', _seatArt),
+          ('partnerArt', _partnerArt),
+        ]) {
+          if (data[key] case final Map rawArt) {
+            for (final entry in rawArt.entries) {
+              final seat = int.tryParse(entry.key.toString());
+              final art = MesaCardArt.fromJson(entry.value);
+              if (seat != null && seat >= 0 && seat < 6 && art != null) {
+                target[seat] = art;
+              }
+            }
+          }
+        }
+        if (data['partnerSeats'] case final List seats) {
+          _partnerSeats.addAll(
+            seats.whereType<int>().where((n) => n >= 0 && n < 6),
+          );
+        }
         _history.restore(
           data['history'],
           truncated: data['historyTruncated'] == true,
@@ -200,6 +228,15 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     final snapshot = jsonEncode({
       'table': _table.toJson(),
       'layout': _layoutId,
+      'seatArt': {
+        for (final entry in _seatArt.entries)
+          entry.key.toString(): entry.value.toJson(),
+      },
+      'partnerArt': {
+        for (final entry in _partnerArt.entries)
+          entry.key.toString(): entry.value.toJson(),
+      },
+      'partnerSeats': _partnerSeats.toList(),
       'facing': _facing.name,
       'undo': _undo.map((table) => table.toJson()).toList(),
       'undoEvents': _undoEvents.map((event) => event?.toJson()).toList(),
@@ -288,32 +325,28 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     }
   }
 
-  void _commander(int target, int attacker, int delta) {
+  void _commander(int target, MesaCommanderSource source, int delta) {
     final player = _table.players[target];
-    final key = '$attacker';
-    final before = player.damage[key] ?? 0;
-    final after = math.max(0, before + delta);
-    if (after == before) return;
-    final damage = {...player.damage};
-    if (after == 0) {
-      damage.remove(key);
-    } else {
-      damage[key] = after;
-    }
-    // The damage total and corresponding life correction are one undo step.
-    final life = player.life - (after - before);
+    final edit = adjustMesaCommanderDamage(
+      damage: player.damage,
+      source: source,
+      life: player.life,
+      delta: delta,
+    );
+    if (edit == null) return;
     _replacePlayer(
       target,
-      player.copyWith(life: life, damage: damage),
+      player.copyWith(life: edit.life, damage: edit.damage),
       MesaHistoryEntry(
         kind: MesaHistoryKind.commander,
         at: DateTime.now(),
         player: target + 1,
-        attacker: attacker + 1,
-        before: before,
-        after: after,
+        attacker: source.seat + 1,
+        commanderPartner: source.isPartner,
+        before: edit.before,
+        after: edit.after,
         lifeBefore: player.life,
-        lifeAfter: life,
+        lifeAfter: edit.life,
       ),
     );
   }
@@ -358,10 +391,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       if (index >= _table.players.length) return _Player(life);
       final player = _table.players[index];
       return player.copyWith(
-        damage: {
-          for (final entry in player.damage.entries)
-            if (int.parse(entry.key) < count) entry.key: entry.value,
-        },
+        damage: filterMesaCommanderDamage(player.damage, count),
       );
     });
     _change(_Table(life, players), event);
@@ -427,6 +457,47 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     }
   }
 
+  Future<void> _openArt([int index = 0]) async {
+    if (_artToolsSeat != null) setState(() => _artToolsSeat = null);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (_) => MesaArtSheet(
+        search: _artSearch,
+        seats: _table.players.length,
+        selected: _seatArt,
+        partners: _partnerArt,
+        partnerSeats: _partnerSeats,
+        onPartnerToggle: (seat, active) {
+          if (!mounted || seat >= _table.players.length) return;
+          setState(() {
+            if (active) {
+              _partnerSeats.add(seat);
+            } else {
+              _partnerSeats.remove(seat);
+            }
+          });
+          _persist();
+        },
+        initialSeat: index,
+        onSelection: (seat, partner, art) {
+          final target = partner ? _partnerArt : _seatArt;
+          if (!mounted || seat >= _table.players.length) return;
+          setState(() {
+            if (art == null) {
+              target.remove(seat);
+            } else {
+              target[seat] = art;
+            }
+          });
+          _persist();
+        },
+      ),
+    );
+  }
+
   Future<void> _openDetails(
     int index, [
     _SeatDetails section = _SeatDetails.all,
@@ -452,6 +523,18 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 ),
                 Text('Vida: ${player.life}'),
                 const SizedBox(height: 10),
+                if (section == _SeatDetails.all)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        unawaited(_openArt(index));
+                      },
+                      icon: const Icon(Icons.wallpaper_outlined),
+                      label: const Text('Fundo do jogador'),
+                    ),
+                  ),
                 if (showPoison) ...[
                   _DetailCounter(
                     label: 'Veneno',
@@ -478,16 +561,24 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                     attacker < _table.players.length;
                     attacker++
                   )
-                    if (attacker != index)
-                      _DetailCounter(
-                        label: 'Do jogador ${attacker + 1}',
-                        detail: 'dano de comandante',
-                        value: player.damage['$attacker'] ?? 0,
-                        decrease: () =>
-                            refreshSheet(() => _commander(index, attacker, -1)),
-                        increase: () =>
-                            refreshSheet(() => _commander(index, attacker, 1)),
+                    if (attacker != index) ...[
+                      _commanderCounter(
+                        index,
+                        MesaCommanderSource(attacker),
+                        player,
+                        refreshSheet,
                       ),
+                      if (_partnerSeats.contains(attacker) ||
+                          player.damage.containsKey(
+                            MesaCommanderSource(attacker, isPartner: true).key,
+                          ))
+                        _commanderCounter(
+                          index,
+                          MesaCommanderSource(attacker, isPartner: true),
+                          player,
+                          refreshSheet,
+                        ),
+                    ],
                 ],
               ],
             ),
@@ -496,6 +587,21 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       ),
     );
   }
+
+  Widget _commanderCounter(
+    int target,
+    MesaCommanderSource source,
+    _Player player,
+    StateSetter refreshSheet,
+  ) => _DetailCounter(
+    label: source.isPartner
+        ? 'Parceiro do jogador ${source.seat + 1}'
+        : 'Do jogador ${source.seat + 1}',
+    detail: 'dano de comandante',
+    value: player.damage[source.key] ?? 0,
+    decrease: () => refreshSheet(() => _commander(target, source, -1)),
+    increase: () => refreshSheet(() => _commander(target, source, 1)),
+  );
 
   Widget _side(int from, int to, {required bool across}) => Expanded(
     child: Row(
@@ -520,6 +626,13 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       lifeStreak: _lifeStreaks[index],
       change: (delta) => _life(index, delta),
       openDetails: () => _openDetails(index),
+      art: _seatArt[index],
+      partnerArt: _partnerSeats.contains(index) ? _partnerArt[index] : null,
+      artTools: _artToolsSeat == index,
+      openArt: () => _openArt(index),
+      toggleArtTools: () => setState(() {
+        _artToolsSeat = _artToolsSeat == index ? null : index;
+      }),
       openPoison: () => _openDetails(index, _SeatDetails.poison),
       openCommander: () => _openDetails(index, _SeatDetails.commander),
     ),
@@ -585,6 +698,8 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   unawaited(_openSettings());
                 case _TableAction.history:
                   unawaited(_openHistory());
+                case _TableAction.art:
+                  unawaited(_openArt());
               }
             },
             itemBuilder: (context) => [
@@ -596,6 +711,10 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
               const PopupMenuItem(
                 value: _TableAction.history,
                 child: Text('Histórico da mesa'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.art,
+                child: Text('Arte dos jogadores'),
               ),
               const PopupMenuItem(
                 value: _TableAction.settings,
@@ -703,6 +822,11 @@ class _Seat extends StatelessWidget {
     required this.openDetails,
     required this.openPoison,
     required this.openCommander,
+    required this.art,
+    required this.partnerArt,
+    required this.artTools,
+    required this.openArt,
+    required this.toggleArtTools,
   });
 
   final int number;
@@ -712,6 +836,9 @@ class _Seat extends StatelessWidget {
   final int? lifeStreak;
   final ValueChanged<int> change;
   final VoidCallback openDetails, openPoison, openCommander;
+  final MesaCardArt? art, partnerArt;
+  final bool artTools;
+  final VoidCallback openArt, toggleArtTools;
 
   @override
   Widget build(BuildContext context) {
@@ -730,130 +857,180 @@ class _Seat extends StatelessWidget {
         : const Color(0xffffffff);
     // Commander damage is not cumulative across different opponents. Show
     // the highest single source on the card, with every source one tap away.
-    final highest = player.damage.values.fold<int>(0, math.max);
+    final highest = maxMesaCommanderDamage(player.damage);
+    Widget layers(BuildContext context, Widget? background) => Stack(
+      fit: StackFit.expand,
+      children: [
+        if (background != null) background,
+        _controls(background == null ? ink : Colors.white, highest),
+        if ((art ?? partnerArt) case final card?)
+          Positioned(
+            top: fullTable ? 2 : null,
+            bottom: fullTable ? null : 2,
+            left: fullTable ? 6 : 5,
+            right: fullTable ? 6 : 5,
+            child: IgnorePointer(
+              child: Center(
+                child: Text(
+                  'Arte: ${card.artist}'
+                  '${art != null && partnerArt != null ? ' / ${partnerArt!.artist}' : ''}'
+                  ' · ©Wizards',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9,
+                    height: 1,
+                    color: background == null ? ink : Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (artTools)
+          Center(
+            child: FilledButton.tonalIcon(
+              key: ValueKey('mesa-seat-background-$number'),
+              onPressed: openArt,
+              icon: const Icon(Icons.wallpaper_outlined),
+              label: const Text('Fundo'),
+            ),
+          ),
+      ],
+    );
+    final card = art ?? partnerArt;
     return Material(
       color: surface,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(
-        builder: (context, bounds) {
-          if (fullTable) return _lifeStage(bounds, ink, highest);
-          final compact = bounds.maxWidth < 130 || bounds.maxHeight < 148;
-          final detailHeight = math.min(45.0, bounds.maxHeight * .27);
-          final markerHeight = math.min(44.0, bounds.maxHeight * .34);
-          return Column(
-            children: [
-              SizedBox(
-                height: detailHeight,
-                child: SizedBox.expand(
-                  child: Tooltip(
-                    message: 'Detalhes do jogador $number',
-                    child: InkWell(
-                      key: ValueKey('player-details-$number'),
-                      onTap: openDetails,
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 3),
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Row(
-                              children: [
-                                Text(
-                                  'Jogador $number',
-                                  style: TextStyle(
-                                    color: ink,
-                                    fontSize: compact ? 12 : 16,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                const SizedBox(width: 3),
-                                Icon(Icons.more_horiz, color: ink, size: 18),
-                              ],
+      child: MesaArtSwipe(
+        onSwipe: toggleArtTools,
+        child: card == null
+            ? layers(context, null)
+            : MesaArtBackdrop(
+                art: card,
+                partner: art == null ? null : partnerArt,
+                extraDim: player.life <= 0,
+                builder: layers,
+              ),
+      ),
+    );
+  }
+
+  Widget _controls(Color ink, int highest) => LayoutBuilder(
+    builder: (context, bounds) {
+      if (fullTable) return _lifeStage(bounds, ink, highest);
+      final compact = bounds.maxWidth < 130 || bounds.maxHeight < 148;
+      final detailHeight = math.min(45.0, bounds.maxHeight * .27);
+      final markerHeight = math.min(44.0, bounds.maxHeight * .34);
+      return Column(
+        children: [
+          SizedBox(
+            height: detailHeight,
+            child: SizedBox.expand(
+              child: Tooltip(
+                message: 'Detalhes do jogador $number',
+                child: InkWell(
+                  key: ValueKey('player-details-$number'),
+                  onTap: openDetails,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          children: [
+                            Text(
+                              'Jogador $number',
+                              style: TextStyle(
+                                color: ink,
+                                fontSize: compact ? 12 : 16,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 3),
+                            Icon(Icons.more_horiz, color: ink, size: 18),
+                          ],
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-              Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: _step(-1, ink, compact)),
-                        Expanded(child: _step(1, ink, compact)),
-                      ],
-                    ),
-                    IgnorePointer(
-                      child: Center(
-                        child: FractionallySizedBox(
-                          widthFactor: player.life <= 0 ? .66 : .55,
-                          child: player.life <= 0
-                              ? MesaZeroLifeCue(seat: number, life: player.life)
-                              : Semantics(
-                                  label:
-                                      'Vida do jogador $number: ${player.life}',
-                                  excludeSemantics: true,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      '${player.life}',
-                                      key: ValueKey('player-life-$number'),
-                                      style: TextStyle(
-                                        color: ink,
-                                        fontSize: 150,
-                                        height: 1,
-                                        fontWeight: FontWeight.w900,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(
-                height: markerHeight,
-                child: Row(
+            ),
+          ),
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: _marker(
-                        id: 'poison',
-                        label: 'Veneno',
-                        tooltip: 'Veneno do jogador $number',
-                        value: player.poison,
-                        ink: ink,
-                        open: openPoison,
-                      ),
-                    ),
-                    Expanded(
-                      child: _marker(
-                        id: 'commander',
-                        label: bounds.maxWidth < 160 ? 'Cmd.' : 'Comandante',
-                        tooltip:
-                            'Dano de comandante recebido pelo jogador $number',
-                        value: highest,
-                        valueLabel: '$highest de uma mesma origem',
-                        ink: ink,
-                        open: openCommander,
-                      ),
-                    ),
+                    Expanded(child: _step(-1, ink, compact)),
+                    Expanded(child: _step(1, ink, compact)),
                   ],
                 ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
+                IgnorePointer(
+                  child: Center(
+                    child: FractionallySizedBox(
+                      widthFactor: player.life <= 0 ? .66 : .55,
+                      child: player.life <= 0
+                          ? MesaZeroLifeCue(seat: number, life: player.life)
+                          : Semantics(
+                              label: 'Vida do jogador $number: ${player.life}',
+                              excludeSemantics: true,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '${player.life}',
+                                  key: ValueKey('player-life-$number'),
+                                  style: TextStyle(
+                                    color: ink,
+                                    fontSize: 150,
+                                    height: 1,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: markerHeight,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _marker(
+                    id: 'poison',
+                    label: 'Veneno',
+                    tooltip: 'Veneno do jogador $number',
+                    value: player.poison,
+                    ink: ink,
+                    open: openPoison,
+                  ),
+                ),
+                Expanded(
+                  child: _marker(
+                    id: 'commander',
+                    label: bounds.maxWidth < 160 ? 'Cmd.' : 'Comandante',
+                    tooltip: 'Dano de comandante recebido pelo jogador $number',
+                    value: highest,
+                    valueLabel: '$highest de uma mesma origem',
+                    ink: ink,
+                    open: openCommander,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
 
   Widget _lifeStage(BoxConstraints bounds, Color ink, int highest) {
     final edgeHeight = math.min(44.0, bounds.maxHeight * .24);

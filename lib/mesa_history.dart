@@ -9,6 +9,7 @@ class MesaHistoryEntry {
     required this.at,
     this.player,
     this.attacker,
+    this.commanderPartner = false,
     this.before,
     this.after,
     this.lifeBefore,
@@ -23,6 +24,7 @@ class MesaHistoryEntry {
       at: DateTime.parse(map['at'] as String),
       player: map['player'] as int?,
       attacker: map['attacker'] as int?,
+      commanderPartner: map['commanderPartner'] == true,
       before: map['before'] as int?,
       after: map['after'] as int?,
       lifeBefore: map['lifeBefore'] as int?,
@@ -34,13 +36,14 @@ class MesaHistoryEntry {
   final MesaHistoryKind kind;
   final DateTime at;
   final int? player, attacker, before, after, lifeBefore, lifeAfter;
-  final bool reversal;
+  final bool commanderPartner, reversal;
 
   Map<String, Object> toJson() => {
     'kind': kind.name,
     'at': at.toUtc().toIso8601String(),
     if (player != null) 'player': player!,
     if (attacker != null) 'attacker': attacker!,
+    if (commanderPartner) 'commanderPartner': true,
     if (before != null) 'before': before!,
     if (after != null) 'after': after!,
     if (lifeBefore != null) 'lifeBefore': lifeBefore!,
@@ -53,6 +56,7 @@ class MesaHistoryEntry {
     at: time,
     player: player,
     attacker: attacker,
+    commanderPartner: commanderPartner,
     before: after,
     after: before,
     lifeBefore: lifeAfter,
@@ -65,7 +69,9 @@ class MesaHistoryEntry {
       MesaHistoryKind.life => 'Jogador $player · Vida',
       MesaHistoryKind.poison => 'Jogador $player · Veneno',
       MesaHistoryKind.commander =>
-        'Jogador $player · Comandante do jogador $attacker',
+        commanderPartner
+            ? 'Jogador $player · Parceiro do jogador $attacker'
+            : 'Jogador $player · Comandante do jogador $attacker',
       MesaHistoryKind.settings => 'Configuração da mesa',
       MesaHistoryKind.newGame => 'Nova partida',
       MesaHistoryKind.restored => 'Jogada anterior restaurada',

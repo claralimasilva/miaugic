@@ -59,6 +59,44 @@ void main() {
     expect(reopened.newestFirst.last.before, 1);
   });
 
+  test(
+    'partner labels survive saved history and reversal, including old entries',
+    () {
+      final now = DateTime.utc(2026, 12, 19);
+      final partner = MesaHistoryEntry(
+        kind: MesaHistoryKind.commander,
+        at: now,
+        player: 3,
+        attacker: 2,
+        commanderPartner: true,
+        before: 8,
+        after: 9,
+        lifeBefore: 21,
+        lifeAfter: 20,
+      );
+      final restored = MesaHistoryEntry.fromJson(partner.toJson());
+      expect(restored.title, 'Jogador 3 · Parceiro do jogador 2');
+      final reversed = restored.reversedAt(now);
+      expect(reversed.title, 'Desfeito: Jogador 3 · Parceiro do jogador 2');
+      expect(reversed.commanderPartner, isTrue);
+      expect(
+        (
+          reversed.before,
+          reversed.after,
+          reversed.lifeBefore,
+          reversed.lifeAfter,
+        ),
+        (9, 8, 20, 21),
+      );
+
+      final legacy = partner.toJson()..remove('commanderPartner');
+      final primary = MesaHistoryEntry.fromJson(legacy);
+      expect(primary.title, 'Jogador 3 · Comandante do jogador 2');
+      expect(primary.commanderPartner, isFalse);
+      expect(primary.toJson().containsKey('commanderPartner'), isFalse);
+    },
+  );
+
   testWidgets('direct life, poison, commander and undo persist in history', (
     tester,
   ) async {
