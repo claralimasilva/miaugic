@@ -1,0 +1,121 @@
+name: Miaugic private beta v0.1.0-beta.1
+
+on:
+  push:
+    branches: ['ops/private-beta-v0.1.0-beta.1']
+    paths: ['.github/workflows/publish-private-beta-1.yml']
+
+permissions: {}
+
+concurrency:
+  group: miaugic-private-beta-1
+  cancel-in-progress: false
+
+env:
+  BETA_TAG: v0.1.0-beta.1
+  SOURCE_SHA: af9bc0fad36bbb23754be87eea60bb0af6f481c4
+  QUALITY_RUN: '50395549594'
+  BETA_PACKAGE: com.clara.miaugic.beta
+
+jobs:
+  build:
+    if: github.repository == 'claralimasilva/miaugic' && github.event.repository.private && github.ref == 'refs/heads/ops/private-beta-v0.1.0-beta.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check private repository and exact source quality
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" == true ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALITY_RUN" |
+            jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .head_sha == $sha and .name == "Miaugic Flutter quality" and
+              .event == "pull_request" and .status == "completed" and
+              .conclusion == "success" and .head_repository.full_name == $repo
+            ' >/dev/null
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Build isolated Android beta from tested source
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          grep -Fq 'applicationId = "com.clara.miaugic"' android/app/build.gradle.kts
+          sed -i "s/applicationId = \"com.clara.miaugic\"/applicationId = \"$BETA_PACKAGE\"/" android/app/build.gradle.kts
+          grep -Fq 'android:label="Miaugic"' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="Miaugic"/android:label="Miaugic Beta"/' android/app/src/main/AndroidManifest.xml
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --no-pub --target-platform android-arm64 --build-name=0.1.0 --build-number=7
+          mkdir -p private-beta
+          cp build/app/outputs/flutter-apk/app-release.apk private-beta/Miaugic-Beta-0.1.0.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs private-beta/Miaugic-Beta-0.1.0.apk
+          "$tools/aapt" dump badging private-beta/Miaugic-Beta-0.1.0.apk > private-beta-package.txt
+          grep -E "^package: name='com\.clara\.miaugic\.beta' versionCode='7'" private-beta-package.txt
+          grep -F "application: label='Miaugic Beta'" private-beta-package.txt
+          (cd private-beta && sha256sum Miaugic-Beta-0.1.0.apk > Miaugic-Beta-0.1.0.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miaugic-private-beta-1
+          path: private-beta/*
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  publish:
+    if: github.repository == 'claralimasilva/miaugic' && github.event.repository.private && github.ref == 'refs/heads/ops/private-beta-v0.1.0-beta.1'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaugic-private-beta-1
+          path: private-beta
+      - name: Publish only this private pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" == true ]]
+          (cd private-beta && sha256sum --check Miaugic-Beta-0.1.0.apk.sha256)
+          if gh release view "$BETA_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Tag já tem release; não vou sobrescrever." >&2
+            exit 1
+          fi
+          gh release create "$BETA_TAG" --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" --title "Miaugic Beta 0.1.0 · teste privado" \
+            --draft --prerelease --latest=false --notes-file - \
+            private-beta/Miaugic-Beta-0.1.0.apk private-beta/Miaugic-Beta-0.1.0.apk.sha256 <<'NOTES'
+          Pré-release Android ARM64, para teste no repositório privado. Inclui Mesão, regras, fundos, parceiro, nomes e histórico de resultados.
+
+          O APK aparece como **Miaugic Beta** e pode ficar ao lado do **Miaugic Teste**. Os dados da instalação anterior permanecem lá e não migram para o Beta. Não desinstale o Teste para experimentar esta versão.
+
+          A checagem de atualização da versão oficial permanece no código. Este build privado usa assinatura de teste e não participa do atualizador oficial.
+          NOTES
+          gh release view "$BETA_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,targetCommitish |
+            jq -e --arg sha "$SOURCE_SHA" '
+              .isDraft and .isPrerelease and .targetCommitish == $sha and
+              ([.assets[].name] | sort) == ["Miaugic-Beta-0.1.0.apk","Miaugic-Beta-0.1.0.apk.sha256"]
+            ' >/dev/null
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" == true ]]
+          gh release edit "$BETA_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release view "$BETA_TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets |
+            jq -e '(.isDraft | not) and .isPrerelease and (.assets | length == 2)'
