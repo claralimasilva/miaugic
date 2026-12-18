@@ -1,0 +1,60 @@
+name: Miaugic Android preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: miaugic-preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    if: >-
+      github.repository == 'claralimasilva/miaugic' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event.pull_request.head.repo.full_name == github.repository &&
+          github.head_ref == 'feat/batch-01-mesao-regras'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Set isolated preview identifier
+        run: |
+          set -euo pipefail
+          grep -Fq 'applicationId = "com.clara.miaugic"' android/app/build.gradle.kts
+          sed -i 's/applicationId = "com.clara.miaugic"/applicationId = "com.clara.miaugic.preview"/' android/app/build.gradle.kts
+          sed -i 's/android:label="Miaugic"/android:label="Miaugic Teste"/' android/app/src/main/AndroidManifest.xml
+      - name: Build a private ARM64 test APK
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --no-pub --target-platform android-arm64
+          mkdir -p preview-apk
+          cp build/app/outputs/flutter-apk/app-release.apk preview-apk/Miaugic-Android-teste.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify --print-certs preview-apk/Miaugic-Android-teste.apk
+          "$tools/aapt" dump badging preview-apk/Miaugic-Android-teste.apk | grep -m 1 -F "name='com.clara.miaugic.preview'"
+          (cd preview-apk && sha256sum Miaugic-Android-teste.apk > Miaugic-Android-teste.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Miaugic-Android-teste
+          path: preview-apk/*
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0

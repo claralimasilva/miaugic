@@ -1,0 +1,674 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+const mesaArtNotice =
+    'Miaugic é conteúdo de fã não oficial, permitido pela Política de Conteúdo '
+    'de Fãs. Não aprovado nem endossado pela Wizards. Partes dos materiais '
+    'utilizados são propriedade da Wizards of the Coast. ©Wizards of the Coast LLC.';
+
+final _artPath = RegExp(
+  r'^/art_crop/(?:front|back)/[0-9a-f]/[0-9a-f]/[0-9a-f-]{36}\.jpg$',
+);
+
+bool _trustedArt(Uri? uri) =>
+    uri != null &&
+    uri.scheme == 'https' &&
+    uri.authority == 'cards.scryfall.io' &&
+    !uri.hasFragment &&
+    (uri.query.isEmpty || RegExp(r'^\d{1,16}$').hasMatch(uri.query)) &&
+    _artPath.hasMatch(uri.path);
+
+bool _trustedSource(Uri uri) =>
+    uri.scheme == 'https' &&
+    uri.authority == 'scryfall.com' &&
+    !uri.hasFragment &&
+    uri.path.startsWith('/card/');
+
+class MesaCardArt {
+  const MesaCardArt._(this.name, this.artist, this.image, this.source);
+
+  static MesaCardArt? fromJson(Object? value) {
+    if (value case {
+      'name': final String name,
+      'artist': final String artist,
+      'image': final String image,
+      'source': final String source,
+    }) {
+      final art = Uri.tryParse(image);
+      final card = Uri.tryParse(source);
+      if (_trustedArt(art) &&
+          card != null &&
+          _trustedSource(card) &&
+          name.trim().isNotEmpty &&
+          name.length <= 180 &&
+          artist.trim().isNotEmpty &&
+          artist.length <= 180) {
+        return MesaCardArt._(name.trim(), artist.trim(), art!, card);
+      }
+    }
+    return null;
+  }
+
+  final String name, artist;
+  final Uri image, source;
+
+  Map<String, String> toJson() => {
+    'name': name,
+    'artist': artist,
+    'image': image.toString(),
+    'source': source.toString(),
+  };
+}
+
+class MesaArtSearchProblem implements Exception {
+  const MesaArtSearchProblem(this.message);
+  final String message;
+}
+
+class MesaArtSearch {
+  MesaArtSearch({
+    Future<http.Response> Function(Uri, Map<String, String>)? get,
+    DateTime Function()? now,
+  }) : _get = get ?? _fetch,
+       _now = now ?? DateTime.now;
+
+  final Future<http.Response> Function(Uri, Map<String, String>) _get;
+  final DateTime Function() _now;
+  final _cache = <String, ({DateTime at, List<MesaCardArt> cards})>{};
+  Future<List<MesaCardArt>>? _pending;
+  String? _pendingKey;
+  DateTime? _nextRequest;
+
+  static Future<http.Response> _fetch(
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
+    final client = http.Client();
+    try {
+      final response = await client
+          .send(
+            http.Request('GET', uri)
+              ..followRedirects = false
+              ..headers.addAll(headers),
+          )
+          .timeout(const Duration(seconds: 8));
+      final bytes = <int>[];
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 8),
+      )) {
+        if (bytes.length + chunk.length > 2 * 1024 * 1024) {
+          throw const MesaArtSearchProblem(
+            'Resposta do catálogo muito grande.',
+          );
+        }
+        bytes.addAll(chunk);
+      }
+      return http.Response.bytes(
+        bytes,
+        response.statusCode,
+        headers: response.headers,
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<List<MesaCardArt>> search(String text) async {
+    final name = text
+        .trim()
+        .replaceAll(RegExp(r'[\x00-\x1f"\\]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (name.runes.length < 2 || name.runes.length > 80) {
+      throw const MesaArtSearchProblem('Digite de 2 a 80 caracteres do nome.');
+    }
+    final key = name.toLowerCase();
+    final now = _now();
+    final cached = _cache.remove(key);
+    if (cached != null &&
+        now.difference(cached.at).abs() < const Duration(minutes: 20)) {
+      _cache[key] = cached;
+      return cached.cards;
+    }
+    final pending = _pending;
+    if (pending != null) {
+      if (_pendingKey == key) return pending;
+      throw const MesaArtSearchProblem('Já há uma busca em andamento.');
+    }
+    if (_nextRequest case final next? when now.isBefore(next)) {
+      final wait = math.max(
+        1,
+        (next.difference(now).inMilliseconds / 1000).ceil(),
+      );
+      throw MesaArtSearchProblem('Aguarde $wait s antes de buscar novamente.');
+    }
+
+    final uri = Uri.https('api.scryfall.com', '/cards/search', {
+      'q':
+          'name:"$name" (is:commander OR t:planeswalker) -is:universesbeyond lang:any',
+      'unique': 'cards',
+    });
+    _nextRequest = now.add(const Duration(milliseconds: 150));
+    final future = _search(uri);
+    _pending = future;
+    _pendingKey = key;
+    try {
+      final cards = await future;
+      _cache[key] = (at: _now(), cards: cards);
+      if (_cache.length > 12) _cache.remove(_cache.keys.first);
+      return cards;
+    } finally {
+      _pending = null;
+      _pendingKey = null;
+    }
+  }
+
+  Future<List<MesaCardArt>> _search(Uri uri) async {
+    final response = await _get(uri, const {
+      'User-Agent':
+          'Miaugic/0.1 (Magic life counter; github.com/claralimasilva/miaugic)',
+      'Accept': 'application/json;q=0.9,*/*;q=0.8',
+    }).timeout(const Duration(seconds: 12));
+    if (response.statusCode == 429) {
+      final wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 60;
+      _nextRequest = _now().add(Duration(seconds: math.max(60, wait)));
+      throw const MesaArtSearchProblem(
+        'Scryfall pediu uma pausa. Tente mais tarde.',
+      );
+    }
+    if (response.statusCode == 404) return const [];
+    if (response.statusCode != 200) {
+      throw const MesaArtSearchProblem(
+        'Não foi possível consultar o Scryfall.',
+      );
+    }
+    final json = jsonDecode(utf8.decode(response.bodyBytes));
+    if (json case {'object': 'list', 'data': final List rows}) {
+      final result = <MesaCardArt>[];
+      for (final row in rows) {
+        if (row is! Map || row['scryfall_uri'] is! String) continue;
+        final faces = row['card_faces'];
+        final parts = row['image_uris'] is Map
+            ? <Object?>[row]
+            : faces is List
+            ? faces
+            : const [];
+        for (final part in parts) {
+          if (part is! Map || part['image_uris'] is! Map) continue;
+          final art = MesaCardArt.fromJson({
+            'name': row['lang'] == 'pt'
+                ? part['printed_name'] ??
+                      row['printed_name'] ??
+                      part['name'] ??
+                      row['name']
+                : part['name'] ?? row['name'],
+            'artist': part['artist'] ?? row['artist'],
+            'image': (part['image_uris'] as Map)['art_crop'],
+            'source': row['scryfall_uri'],
+          });
+          if (art != null) result.add(art);
+          if (result.length == 8) return List.unmodifiable(result);
+        }
+      }
+      return List.unmodifiable(result);
+    }
+    throw const MesaArtSearchProblem('Resposta inválida do Scryfall.');
+  }
+}
+
+class MesaArtBackdrop extends StatelessWidget {
+  const MesaArtBackdrop({
+    super.key,
+    required this.art,
+    required this.builder,
+    this.partner,
+    this.extraDim = false,
+  });
+
+  final MesaCardArt art;
+  final MesaCardArt? partner;
+  final bool extraDim;
+  final Widget Function(BuildContext, Widget?) builder;
+
+  Widget _frame(
+    MesaCardArt card,
+    Widget Function(BuildContext, Widget?) render,
+  ) => Image.network(
+    card.image.toString(),
+    fit: BoxFit.cover,
+    cacheWidth: 640,
+    excludeFromSemantics: true,
+    errorBuilder: (context, _, _) => render(context, null),
+    frameBuilder: (context, child, frame, synchronous) =>
+        render(context, frame == null && !synchronous ? null : child),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    Widget render(BuildContext context, Widget? primary, Widget? secondary) =>
+        builder(
+          context,
+          primary == null && secondary == null
+              ? null
+              : IgnorePointer(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (primary != null && secondary != null)
+                        Row(
+                          children: [
+                            Expanded(child: SizedBox.expand(child: primary)),
+                            Expanded(child: SizedBox.expand(child: secondary)),
+                          ],
+                        )
+                      else
+                        primary ?? secondary!,
+                      ColoredBox(
+                        color: extraDim
+                            ? const Color(0xea000000)
+                            : const Color(0xb8000000),
+                      ),
+                    ],
+                  ),
+                ),
+        );
+    final second = partner;
+    return _frame(
+      art,
+      (context, primary) => second == null
+          ? render(context, primary, null)
+          : _frame(
+              second,
+              (context, secondary) => render(context, primary, secondary),
+            ),
+    );
+  }
+}
+
+/// The drag is in the seat's own coordinates: RotatedBox above this
+/// widget transforms both the finger movement and the animated panel.
+class MesaArtSwipe extends StatefulWidget {
+  const MesaArtSwipe({
+    super.key,
+    required this.child,
+    required this.panel,
+    required this.open,
+    required this.onSwipe,
+  });
+
+  final Widget child, panel;
+  final bool open;
+  final VoidCallback onSwipe;
+
+  @override
+  State<MesaArtSwipe> createState() => _MesaArtSwipeState();
+}
+
+class _MesaArtSwipeState extends State<MesaArtSwipe>
+    with SingleTickerProviderStateMixin {
+  // 0 is centered, +1 just outside the bottom edge, -1 above the top edge.
+  late final _slide = AnimationController(
+    vsync: this,
+    lowerBound: -1,
+    upperBound: 1,
+    value: widget.open ? 0 : 1,
+    animationBehavior: AnimationBehavior.preserve,
+  );
+  double _travel = 1;
+  double _distance = 0;
+  double _origin = 1;
+  double? _target;
+  bool _pointerCanceled = false;
+
+  @override
+  void didUpdateWidget(covariant MesaArtSwipe oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.open != widget.open) {
+      final dismissUp = _target == -1 || _slide.value < 0;
+      _snap(widget.open ? 0 : (dismissUp ? -1 : 1));
+    }
+  }
+
+  @override
+  void dispose() {
+    _slide.dispose();
+    super.dispose();
+  }
+
+  void _snap(double target) {
+    if (_target == target && _slide.isAnimating) return;
+    _target = target;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _slide.value = target;
+      return;
+    }
+    _slide.animateTo(
+      target,
+      duration: const Duration(milliseconds: 210),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _start(DragStartDetails details) {
+    _pointerCanceled = false;
+    _slide.stop();
+    final comingFromAbove = _target == -1 || _slide.value < 0;
+    _target = null;
+    _distance = 0;
+    if (!widget.open && comingFromAbove) _slide.value = 1;
+    _origin = _slide.value;
+  }
+
+  void _update(DragUpdateDetails details) {
+    _distance += details.delta.dy;
+    // Downward movement cannot open the panel; it does let a player reverse
+    // the preview and cancel an upward drag without activating other controls.
+    final offset = _origin + math.min(0.0, _distance) / _travel;
+    _slide.value = offset.clamp(widget.open ? -1.0 : 0.0, 1.0).toDouble();
+  }
+
+  void _end(DragEndDetails details) {
+    if (!_pointerCanceled && _distance < -20) {
+      _snap(widget.open ? -1 : 0);
+      widget.onSwipe();
+    } else {
+      _cancel();
+    }
+  }
+
+  void _cancel() => _snap(widget.open ? 0 : 1);
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      _travel = bounds.maxHeight / 2 + 52;
+      return Listener(
+        onPointerCancel: (_) {
+          // Flutter's drag recognizer can emit drag-end for an accepted
+          // pointer cancellation. Never commit such a gesture.
+          _pointerCanceled = true;
+          _cancel();
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          dragStartBehavior: DragStartBehavior.down,
+          onVerticalDragStart: _start,
+          onVerticalDragUpdate: _update,
+          onVerticalDragEnd: _end,
+          onVerticalDragCancel: _cancel,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.child,
+              AnimatedBuilder(
+                animation: _slide,
+                child: widget.panel,
+                builder: (context, panel) {
+                  final offset = _slide.value;
+                  if (!widget.open && offset.abs() >= 1) {
+                    return const SizedBox.shrink();
+                  }
+                  final interactive = widget.open && offset.abs() < .03;
+                  return IgnorePointer(
+                    ignoring: !interactive,
+                    child: ExcludeSemantics(
+                      excluding: !interactive,
+                      child: Center(
+                        child: Transform.translate(
+                          offset: Offset(0, _travel * offset),
+                          child: panel,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class MesaArtSheet extends StatefulWidget {
+  const MesaArtSheet({
+    super.key,
+    required this.search,
+    required this.seats,
+    required this.selected,
+    required this.onSelection,
+    required this.partners,
+    required this.partnerSeats,
+    required this.onPartnerToggle,
+    this.initialSeat = 0,
+  });
+
+  final MesaArtSearch search;
+  final int seats, initialSeat;
+  final Map<int, MesaCardArt> selected;
+  final Map<int, MesaCardArt> partners;
+  final Set<int> partnerSeats;
+  final void Function(int, bool) onPartnerToggle;
+  final void Function(int, bool, MesaCardArt?) onSelection;
+
+  @override
+  State<MesaArtSheet> createState() => _MesaArtSheetState();
+}
+
+class _MesaArtSheetState extends State<MesaArtSheet> {
+  final _query = TextEditingController();
+  late final _selected = {...widget.selected};
+  late final _partners = {...widget.partners};
+  late final _partnerSeats = {...widget.partnerSeats};
+  bool _editingPartner = false;
+  late var _seat = widget.initialSeat;
+  bool _busy = false, _didSearch = false;
+  String? _error;
+  List<MesaCardArt> _cards = const [];
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _didSearch = true;
+      _cards = const [];
+    });
+    try {
+      final cards = await widget.search.search(_query.text);
+      if (mounted) setState(() => _cards = cards);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _error = error is MesaArtSearchProblem
+              ? error.message
+              : 'Sem acesso ao Scryfall. Confira a conexão e tente novamente.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _apply(MesaCardArt? art) {
+    final seat = _seat;
+    widget.onSelection(seat, _editingPartner, art);
+    final target = _editingPartner ? _partners : _selected;
+    setState(() {
+      if (art == null) {
+        target.remove(seat);
+      } else {
+        target[seat] = art;
+      }
+    });
+  }
+
+  Future<void> _open(Uri uri) async {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(content: Text('Não foi possível abrir o link.')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPartner = _partnerSeats.contains(_seat);
+    final current = (_editingPartner ? _partners : _selected)[_seat];
+    final insets = MediaQuery.viewInsetsOf(context);
+    return FractionallySizedBox(
+      heightFactor: .92,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: insets.bottom),
+        child: SafeArea(
+          top: false,
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            children: [
+              Text(
+                'Arte dos jogadores',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (var seat = 0; seat < widget.seats; seat++)
+                    ChoiceChip(
+                      label: Text('Jogador ${seat + 1}'),
+                      selected: _seat == seat,
+                      onSelected: (_) => setState(() {
+                        _seat = seat;
+                        _editingPartner = false;
+                      }),
+                    ),
+                ],
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Usar parceiro'),
+                subtitle: const Text(
+                  'Ativa uma segunda origem de dano de comandante.',
+                ),
+                value: hasPartner,
+                onChanged: (active) {
+                  widget.onPartnerToggle(_seat, active);
+                  setState(() {
+                    if (active) {
+                      _partnerSeats.add(_seat);
+                    } else {
+                      _partnerSeats.remove(_seat);
+                      _editingPartner = false;
+                    }
+                  });
+                },
+              ),
+              if (hasPartner)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Principal'),
+                      selected: !_editingPartner,
+                      onSelected: (_) =>
+                          setState(() => _editingPartner = false),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Parceiro'),
+                      selected: _editingPartner,
+                      onSelected: (_) => setState(() => _editingPartner = true),
+                    ),
+                  ],
+                ),
+              if (current != null) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(current.name),
+                  subtitle: Text('Arte: ${current.artist} · Scryfall'),
+                  trailing: IconButton(
+                    tooltip: 'Remover arte',
+                    onPressed: () => _apply(null),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                  onTap: () => unawaited(_open(current.source)),
+                ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('mesa-art-query'),
+                controller: _query,
+                maxLength: 80,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => unawaited(_search()),
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: 'Nome da carta',
+                  hintText: 'Krenko ou Jace',
+                  helperText: 'A busca envia o nome digitado ao Scryfall.',
+                  helperMaxLines: 2,
+                  counterText: '',
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  onPressed: _busy ? null : _search,
+                  icon: const Icon(Icons.search),
+                  label: const Text('Buscar carta'),
+                ),
+              ),
+              if (_busy) const LinearProgressIndicator(),
+              if (_error case final error?) Text(error),
+              if (_didSearch && !_busy && _error == null && _cards.isEmpty)
+                const Text(
+                  'Nenhuma arte encontrada. Tente outro nome em português ou inglês.',
+                ),
+              for (final card in _cards)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(card.name),
+                  subtitle: Text('Arte: ${card.artist} · Scryfall'),
+                  trailing: const Icon(Icons.wallpaper_outlined),
+                  onTap: () => _apply(card),
+                ),
+              const Divider(),
+              const Text(mesaArtNotice),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => unawaited(
+                    _open(
+                      Uri.https(
+                        'company.wizards.com',
+                        '/en/legal/fancontentpolicy',
+                      ),
+                    ),
+                  ),
+                  child: const Text('Política de conteúdo de fãs'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

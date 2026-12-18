@@ -1,0 +1,215 @@
+name: Miaugic Android release
+
+on:
+  workflow_run:
+    workflows: [Miaugic Flutter quality]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: miaugic-android-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      vars.MIAUGIC_RELEASE_ENABLED == 'true' &&
+      github.repository == 'claralimasilva/miaugic' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.prepare.outputs.version }}
+      version_code: ${{ steps.prepare.outputs.version_code }}
+    env:
+      TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check quality workflow identity and main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: |
+          set -euo pipefail
+          [[ "$TESTED_SHA" =~ ^[[:xdigit:]]{40}$ ]]
+          expected="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/quality.yml" --jq .id)"
+          [[ "$SOURCE_WORKFLOW_ID" == "$expected" ]]
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          [[ "$current" == "$TESTED_SHA" ]] || { echo "::error::The tested revision is no longer main."; exit 1; }
+
+      - name: Require release configuration
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MIAUGIC_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MIAUGIC_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MIAUGIC_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MIAUGIC_ANDROID_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.MIAUGIC_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD CERT_SHA256; do
+            [[ -n "${!name}" ]] || { echo "::error::Missing release signing configuration ($name)."; exit 1; }
+          done
+          cert="${CERT_SHA256//:/}"
+          [[ "$cert" =~ ^[[:xdigit:]]{64}$ ]] || { echo "::error::Invalid certificate fingerprint."; exit 1; }
+
+      - name: Check out exactly the tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Read the tracked release version
+        id: prepare
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$TESTED_SHA" ]]
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          versions = re.findall(r'^version:\s+(\S+)[ \t]*$', Path('pubspec.yaml').read_text(), re.MULTILINE)
+          match = re.fullmatch(r'((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\+([1-9][0-9]*)', versions[0]) if len(versions) == 1 else None
+          if not match or not (1 <= int(match[2]) <= 2_100_000_000):
+              raise SystemExit('Expected an explicit stable pubspec version like 0.1.1+2.')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              print(f'version={match[1]}', f'version_code={match[2]}', sep='\n', file=out)
+          PY
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: false
+      - run: flutter pub get --enforce-lockfile
+      - name: Build release APK without release-key access
+        run: flutter build apk --release --no-pub
+
+      - name: Sign and verify the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MIAUGIC_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MIAUGIC_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MIAUGIC_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MIAUGIC_ANDROID_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.MIAUGIC_ANDROID_CERT_SHA256 }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          VERSION_CODE: ${{ steps.prepare.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          umask 077
+          files="$(mktemp -d)"
+          trap 'rm -rf "$files"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$files/miaugic.jks"
+          expected="${CERT_SHA256//:/}"
+          expected="${expected,,}"
+          actual="$(keytool -exportcert -keystore "$files/miaugic.jks" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d' ' -f1)"
+          [[ "$actual" == "$expected" ]] || { echo "::error::Signing key does not match the configured certificate."; exit 1; }
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          [[ -x "$apksigner" ]]
+          mkdir -p dist
+          "$apksigner" sign --v4-signing-enabled false --ks "$files/miaugic.jks" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out dist/miaugic.apk build/app/outputs/flutter-apk/app-release.apk
+          "$apksigner" verify --verbose --print-certs dist/miaugic.apk > "$files/verified"
+          mapfile -t signers < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$files/verified")
+          [[ ${#signers[@]} -eq 1 && "${signers[0],,}" == "$expected" ]] || { echo "::error::Unexpected APK signer."; exit 1; }
+          "${apksigner%/*}/aapt" dump badging dist/miaugic.apk > "$files/badging"
+          grep -Fq "package: name='com.clara.miaugic' versionCode='$VERSION_CODE' versionName='$VERSION'" "$files/badging"
+          (cd dist && sha256sum miaugic.apk > miaugic.apk.sha256)
+          jq -n --arg version "$VERSION" --argjson code "$VERSION_CODE" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/miaugic.apk" \
+            --arg cert "$expected" --arg commit "$TESTED_SHA" \
+            '{version:$version,versionCode:$code,apkUrl:$url,signingCertificateSha256:$cert,sourceCommit:$commit}' > dist/version.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miaugic-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: vars.MIAUGIC_RELEASE_ENABLED == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+      VERSION: ${{ needs.build.outputs.version }}
+      VERSION_CODE: ${{ needs.build.outputs.version_code }}
+      CERT_SHA256: ${{ vars.MIAUGIC_ANDROID_CERT_SHA256 }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaugic-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist
+      - name: Verify assets and publish once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TESTED_SHA" =~ ^[[:xdigit:]]{40}$ && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]
+          tag="v$VERSION"
+          cert="${CERT_SHA256//:/}"
+          cert="${cert,,}"
+          (cd dist && sha256sum --check --strict miaugic.apk.sha256)
+          jq -e --arg version "$VERSION" --argjson code "$VERSION_CODE" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/miaugic.apk" \
+            --arg cert "$cert" --arg commit "$TESTED_SHA" \
+            '.version == $version and .versionCode == $code and .apkUrl == $url and .signingCertificateSha256 == $cert and .sourceCommit == $commit' dist/version.json >/dev/null
+
+          release_list="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          existing="$(jq -c --arg tag "$tag" 'add // [] | map(select(.tag_name == $tag)) | first // empty' <<< "$release_list")"
+          if [[ -n "$existing" ]]; then
+            if jq -e '.draft == false and .prerelease == false and (
+              [.assets[].name] | sort) == ["miaugic.apk","miaugic.apk.sha256","version.json"]' <<< "$existing" >/dev/null; then
+              tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)"
+              if [[ "$tagged" == "$TESTED_SHA" ]]; then
+                echo "::notice::The tested revision already has this release."
+                exit 0
+              fi
+            fi
+            echo "::error::$tag already exists. Do not overwrite it; bump the version and build code, or resolve an incomplete draft."
+            exit 1
+          fi
+          latest="$(jq -r 'add // [] | map(select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))) | sort_by(.tag_name[1:] | split(".") | map(tonumber)) | last | .tag_name // empty' <<< "$release_list")"
+          if [[ -n "$latest" ]]; then
+            previous="$(gh release download "$latest" --repo "$GITHUB_REPOSITORY" --pattern version.json --output -)"
+            jq -e --arg cert "$cert" '.signingCertificateSha256 == $cert' <<< "$previous" >/dev/null || { echo "::error::APK signer differs from the preceding release."; exit 1; }
+            old_code="$(jq -er '.versionCode | numbers | select(. == floor and . > 0)' <<< "$previous")"
+            if [[ "$tag" == "$latest" || "$(printf '%s\n' "$latest" "$tag" | sort -V | tail -1)" != "$tag" ]] || (( VERSION_CODE <= old_code )); then
+              echo "::error::Bump both the version and the Android build code in pubspec.yaml."
+              exit 1
+            fi
+          fi
+
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          [[ "$current" == "$TESTED_SHA" ]] || { echo "::error::Main moved after the tested build. No release created."; exit 1; }
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
+          if [[ -z "$tag_sha" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$TESTED_SHA" >/dev/null
+          elif [[ "$tag_sha" != "$TESTED_SHA" ]]; then
+            echo "::error::Tag $tag belongs to another commit."
+            exit 1
+          fi
+          gh release create "$tag" dist/miaugic.apk dist/miaugic.apk.sha256 dist/version.json \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Miaugic $VERSION" --generate-notes
+          actual="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft)"
+          jq -e '.isDraft and ([.assets[].name] | sort) == ["miaugic.apk","miaugic.apk.sha256","version.json"]' <<< "$actual" >/dev/null
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          [[ "$current" == "$TESTED_SHA" ]] || { echo "::error::Main moved; leaving the completed draft unpublished."; exit 1; }
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest

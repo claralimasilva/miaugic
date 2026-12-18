@@ -1,0 +1,1910 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'mesa_card_art.dart';
+import 'mesa_commander_sources.dart';
+import 'mesa_history.dart';
+import 'mesa_zero_life.dart';
+import 'mesa_layout.dart';
+import 'mesa_results.dart';
+
+const _storeKey = 'miaugic.mesao.v1';
+const _maxHistory = 40;
+
+enum _SeatDetails { all, poison, commander }
+
+enum _TableAction { undo, settings, history, art, results, names }
+
+class MiaugicMesaPage extends StatefulWidget {
+  const MiaugicMesaPage({
+    super.key,
+    required this.onOpenRules,
+    this.fullTable = false,
+    this.artSearch,
+  });
+
+  final VoidCallback onOpenRules;
+  final bool fullTable;
+  final MesaArtSearch? artSearch;
+
+  @override
+  State<MiaugicMesaPage> createState() => _MiaugicMesaPageState();
+}
+
+class _Player {
+  const _Player(this.life, {this.poison = 0, this.damage = const {}});
+
+  factory _Player.fromJson(Object? raw) {
+    final data = raw as Map<String, dynamic>;
+    return _Player(
+      data['life'] as int,
+      poison: data['poison'] as int,
+      damage: Map<String, int>.from(data['damage'] as Map),
+    );
+  }
+
+  final int life;
+  final int poison;
+  final Map<String, int> damage;
+
+  Map<String, Object> toJson() => {
+    'life': life,
+    'poison': poison,
+    'damage': damage,
+  };
+
+  _Player copyWith({int? life, int? poison, Map<String, int>? damage}) =>
+      _Player(
+        life ?? this.life,
+        poison: poison ?? this.poison,
+        damage: damage ?? this.damage,
+      );
+}
+
+class _Table {
+  const _Table(this.startingLife, this.players, {this.match = 0});
+
+  factory _Table.fresh(int count, int life, {int match = 0}) =>
+      _Table(life, List.generate(count, (_) => _Player(life)), match: match);
+
+  factory _Table.fromJson(Object? raw) {
+    final data = raw as Map<String, dynamic>;
+    final players = (data['players'] as List).map(_Player.fromJson).toList();
+    final life = data['startingLife'] as int;
+    if (players.length < 2 || players.length > 6 || life < 1 || life > 999) {
+      throw const FormatException('Mesa inválida.');
+    }
+    final match = data['match'];
+    return _Table(life, players, match: match is int && match >= 0 ? match : 0);
+  }
+
+  final int startingLife, match;
+  final List<_Player> players;
+
+  Map<String, Object> toJson() => {
+    'startingLife': startingLife,
+    'match': match,
+    'players': players.map((player) => player.toJson()).toList(),
+  };
+}
+
+class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
+  _Table _table = _Table.fresh(4, 40);
+  final _undo = <_Table>[];
+  final _undoEvents = <MesaHistoryEntry?>[];
+  final _history = MesaHistory();
+  final _results = MesaMatchResults();
+  final _playerNames = List<String?>.filled(6, null);
+  int _matchSequence = 0;
+  String get _matchId => 'mesa-${_table.match}';
+  bool get _hasResult =>
+      _results.newestFirst.any((result) => result.id == _matchId);
+  String _displayName(int seat) =>
+      mesaPlayerDisplayName(_playerNames[seat], seat);
+  final _seatArt = <int, MesaCardArt>{};
+  final _partnerArt = <int, MesaCardArt>{};
+  final _partnerSeats = <int>{};
+  late final _artSearch = widget.artSearch ?? MesaArtSearch();
+  int? _artToolsSeat;
+  String _layoutId = 'default';
+  MesaFacing _facing = MesaFacing.across;
+  final _lifeStreaks = <int, int>{};
+  final _lifeStreakTimers = <int, Timer>{};
+  static const _lifeStreakDuration = Duration(milliseconds: 1400);
+  SharedPreferences? _preferences;
+  bool _ready = false;
+  bool _storageError = false;
+  Future<void> _writes = Future.value();
+
+  static const _seats = [
+    Color(0xffa73f72),
+    Color(0xff5b58a2),
+    Color(0xff287565),
+    Color(0xff9a531d),
+    Color(0xff365e98),
+    Color(0xff8a4d69),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_restore());
+  }
+
+  @override
+  void dispose() {
+    _clearLifeStreaks();
+    super.dispose();
+  }
+
+  void _clearLifeStreaks() {
+    for (final timer in _lifeStreakTimers.values) {
+      timer.cancel();
+    }
+    _lifeStreakTimers.clear();
+    _lifeStreaks.clear();
+  }
+
+  void _showLifeStreak(int index, int delta) {
+    _lifeStreakTimers.remove(index)?.cancel();
+    final previous = _lifeStreaks[index];
+    _lifeStreaks[index] =
+        delta.abs() == 1 && previous != null && previous.sign == delta.sign
+        ? previous + delta
+        : delta;
+    _lifeStreakTimers[index] = Timer(_lifeStreakDuration, () {
+      if (!mounted) return;
+      _lifeStreakTimers.remove(index);
+      setState(() => _lifeStreaks.remove(index));
+    });
+  }
+
+  Future<void> _restore() async {
+    var table = _table;
+    var undo = <_Table>[];
+    var undoEvents = <MesaHistoryEntry?>[];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _preferences = prefs;
+      if (prefs.getString(_storeKey) case final raw?) {
+        final data = jsonDecode(raw) as Map<String, dynamic>;
+        table = _Table.fromJson(data['table']);
+        _results.restore(data['results']);
+        if (data['playerNames'] case final List names) {
+          for (
+            var i = 0;
+            i < math.min(names.length, _playerNames.length);
+            i++
+          ) {
+            final raw = names[i];
+            _playerNames[i] = normalizeMesaPlayerName(
+              raw is String ? raw : null,
+            );
+          }
+        }
+        final sequence = data['matchSequence'];
+        _matchSequence = math.max(table.match, sequence is int ? sequence : 0);
+        for (final result in _results.newestFirst) {
+          if (result.id.startsWith('mesa-')) {
+            _matchSequence = math.max(
+              _matchSequence,
+              int.tryParse(result.id.substring(5)) ?? 0,
+            );
+          }
+        }
+        _layoutId = mesaLayoutFor(
+          table.players.length,
+          data['layout'] is String ? data['layout'] as String : null,
+        ).id;
+        _facing = MesaFacing.values.firstWhere(
+          (option) => option.name == data['facing'],
+          orElse: () => MesaFacing.across,
+        );
+        // A damaged undo entry should not discard a valid live table.
+        try {
+          undo = (data['undo'] as List)
+              .map(_Table.fromJson)
+              .take(_maxHistory)
+              .toList();
+        } on Object {
+          undo = [];
+        }
+        final rawEvents = data['undoEvents'];
+        undoEvents = List.generate(undo.length, (index) {
+          if (rawEvents is! List || index >= rawEvents.length) return null;
+          try {
+            return MesaHistoryEntry.fromJson(rawEvents[index]);
+          } on Object {
+            return null;
+          }
+        });
+        for (final (key, target) in [
+          ('seatArt', _seatArt),
+          ('partnerArt', _partnerArt),
+        ]) {
+          if (data[key] case final Map rawArt) {
+            for (final entry in rawArt.entries) {
+              final seat = int.tryParse(entry.key.toString());
+              final art = MesaCardArt.fromJson(entry.value);
+              if (seat != null && seat >= 0 && seat < 6 && art != null) {
+                target[seat] = art;
+              }
+            }
+          }
+        }
+        if (data['partnerSeats'] case final List seats) {
+          _partnerSeats.addAll(
+            seats.whereType<int>().where((n) => n >= 0 && n < 6),
+          );
+        }
+        _history.restore(
+          data['history'],
+          truncated: data['historyTruncated'] == true,
+        );
+      }
+    } catch (_) {
+      _storageError = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _table = table;
+      _undo.addAll(undo);
+      _undoEvents.addAll(undoEvents);
+      _ready = true;
+    });
+  }
+
+  void _persist() {
+    final snapshot = jsonEncode({
+      'table': _table.toJson(),
+      'matchSequence': _matchSequence,
+      'playerNames': _playerNames,
+      'results': _results.toJson(),
+      'layout': _layoutId,
+      'seatArt': {
+        for (final entry in _seatArt.entries)
+          entry.key.toString(): entry.value.toJson(),
+      },
+      'partnerArt': {
+        for (final entry in _partnerArt.entries)
+          entry.key.toString(): entry.value.toJson(),
+      },
+      'partnerSeats': _partnerSeats.toList(),
+      'facing': _facing.name,
+      'undo': _undo.map((table) => table.toJson()).toList(),
+      'undoEvents': _undoEvents.map((event) => event?.toJson()).toList(),
+      'history': _history.toJson(),
+      'historyTruncated': _history.truncated,
+    });
+    _writes = _writes.then((_) async {
+      try {
+        final prefs = _preferences ??= await SharedPreferences.getInstance();
+        final saved = await prefs.setString(_storeKey, snapshot);
+        if (mounted && _storageError == saved) {
+          setState(() => _storageError = !saved);
+        }
+      } catch (_) {
+        if (mounted && !_storageError) setState(() => _storageError = true);
+      }
+    });
+  }
+
+  void _change(_Table table, MesaHistoryEntry event) {
+    setState(() {
+      if (_undo.length == _maxHistory) {
+        _undo.removeAt(0);
+        _undoEvents.removeAt(0);
+      }
+      _undo.add(_table);
+      _undoEvents.add(event);
+      _table = table;
+      _history.add(event);
+    });
+    _persist();
+  }
+
+  void _undoMove() {
+    if (_undo.isEmpty) return;
+    _clearLifeStreaks();
+    setState(() {
+      _table = _undo.removeLast();
+      final at = DateTime.now();
+      _history.add(
+        _undoEvents.removeLast()?.reversedAt(at) ??
+            MesaHistoryEntry(kind: MesaHistoryKind.restored, at: at),
+      );
+    });
+    _persist();
+  }
+
+  void _replacePlayer(int index, _Player player, MesaHistoryEntry event) {
+    final players = [..._table.players]..[index] = player;
+    _change(_Table(_table.startingLife, players, match: _table.match), event);
+  }
+
+  void _life(int index, int delta) {
+    if (delta == 0) return;
+    _showLifeStreak(index, delta);
+    final player = _table.players[index];
+    final life = player.life + delta;
+    _replacePlayer(
+      index,
+      player.copyWith(life: life),
+      MesaHistoryEntry(
+        kind: MesaHistoryKind.life,
+        at: DateTime.now(),
+        player: index + 1,
+        playerName: _playerNames[index],
+        before: player.life,
+        after: life,
+      ),
+    );
+  }
+
+  void _poison(int index, int delta) {
+    final player = _table.players[index];
+    final value = math.max(0, player.poison + delta);
+    if (value != player.poison) {
+      _replacePlayer(
+        index,
+        player.copyWith(poison: value),
+        MesaHistoryEntry(
+          kind: MesaHistoryKind.poison,
+          at: DateTime.now(),
+          player: index + 1,
+          playerName: _playerNames[index],
+          before: player.poison,
+          after: value,
+        ),
+      );
+    }
+  }
+
+  void _commander(int target, MesaCommanderSource source, int delta) {
+    final player = _table.players[target];
+    final edit = adjustMesaCommanderDamage(
+      damage: player.damage,
+      source: source,
+      life: player.life,
+      delta: delta,
+    );
+    if (edit == null) return;
+    _replacePlayer(
+      target,
+      player.copyWith(life: edit.life, damage: edit.damage),
+      MesaHistoryEntry(
+        kind: MesaHistoryKind.commander,
+        at: DateTime.now(),
+        player: target + 1,
+        playerName: _playerNames[target],
+        attacker: source.seat + 1,
+        attackerName: _playerNames[source.seat],
+        commanderPartner: source.isPartner,
+        before: edit.before,
+        after: edit.after,
+        lifeBefore: player.life,
+        lifeAfter: edit.life,
+      ),
+    );
+  }
+
+  MesaHistoryEntry _setupEvent(MesaHistoryKind kind, int count, int life) =>
+      MesaHistoryEntry(
+        kind: kind,
+        at: DateTime.now(),
+        before: _table.players.length,
+        after: count,
+        lifeBefore: _table.startingLife,
+        lifeAfter: life,
+      );
+
+  Future<void> _chooseSeatToRename() async {
+    final seat = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Nomes dos jogadores'),
+        children: [
+          for (var i = 0; i < _table.players.length; i++)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, i),
+              child: Text(_displayName(i)),
+            ),
+        ],
+      ),
+    );
+    if (mounted && seat != null) await _renameSeat(seat);
+  }
+
+  Future<void> _renameSeat(int seat) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => _SeatNameDialog(seat: seat, name: _playerNames[seat]),
+    );
+    if (!mounted || name == null) return;
+    final next = normalizeMesaPlayerName(name);
+    if (_playerNames[seat] == next) return;
+    setState(() => _playerNames[seat] = next);
+    _persist();
+  }
+
+  Future<void> _finishMatch() async {
+    if (_hasResult) return;
+    final match = _matchId;
+    final names = _playerNames.take(_table.players.length).toList();
+    final outcome = await showDialog<int>(
+      context: context,
+      builder: (_) => _ResultDialog(names: names),
+    );
+    if (!mounted || outcome == null || match != _matchId || _hasResult) return;
+    final result = MesaMatchResult(
+      id: match,
+      playedAt: DateTime.now(),
+      playerNames: names,
+      winnerSeat: outcome == -1 ? null : outcome,
+    );
+    setState(() => _results.record(result));
+    _persist();
+  }
+
+  Future<void> _openResults() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (context) => StatefulBuilder(
+      builder: (context, refresh) => _ResultsSheet(
+        entries: _results.newestFirst,
+        finished: _hasResult,
+        onFinish: () async {
+          await _finishMatch();
+          if (context.mounted) refresh(() {});
+        },
+      ),
+    ),
+  );
+
+  Future<void> _openHistory() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (_) => MiaugicMesaHistorySheet(
+      entries: _history.newestFirst,
+      truncated: _history.truncated,
+    ),
+  );
+
+  void _applySettings(int count, int life) {
+    if (count == _table.players.length && life == _table.startingLife) return;
+    final untouched =
+        _undo.isEmpty &&
+        _table.players.every(
+          (player) =>
+              player.life == _table.startingLife &&
+              player.poison == 0 &&
+              player.damage.isEmpty,
+        );
+    final event = _setupEvent(MesaHistoryKind.settings, count, life);
+    if (untouched) {
+      _change(_Table.fresh(count, life, match: _table.match), event);
+      return;
+    }
+    final players = List.generate(count, (index) {
+      if (index >= _table.players.length) return _Player(life);
+      final player = _table.players[index];
+      return player.copyWith(
+        damage: filterMesaCommanderDamage(player.damage, count),
+      );
+    });
+    _change(_Table(life, players, match: _table.match), event);
+  }
+
+  void _applyAppearance(String layout, MesaFacing facing) {
+    if (_layoutId == layout && _facing == facing) return;
+    setState(() {
+      _layoutId = layout;
+      _facing = facing;
+    });
+    // Presentation choices are not gameplay events and are not undone by life.
+    _persist();
+  }
+
+  Future<void> _openSettings() async {
+    if (_lifeStreaks.isNotEmpty) setState(_clearLifeStreaks);
+    final result =
+        await showDialog<
+          ({int count, int life, bool reset, String layout, MesaFacing facing})
+        >(
+          context: context,
+          builder: (_) => _MesaSettings(
+            count: _table.players.length,
+            life: _table.startingLife,
+            layout: _layoutId,
+            facing: _facing,
+          ),
+        );
+    if (!mounted || result == null) return;
+    if (!result.reset) {
+      _applySettings(result.count, result.life);
+      _applyAppearance(result.layout, result.facing);
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reiniciar a mesa?'),
+        content: Text(
+          'Os ${result.count} jogadores terão ${result.life} de vida. '
+          'Veneno e dano de comandante voltarão a zero. '
+          'O histórico fica guardado, com uma marca de nova partida. Dá para desfazer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Reiniciar'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true) {
+      _change(
+        _Table.fresh(result.count, result.life, match: ++_matchSequence),
+        _setupEvent(MesaHistoryKind.newGame, result.count, result.life),
+      );
+      _applyAppearance(result.layout, result.facing);
+    }
+  }
+
+  Future<void> _openArt([int index = 0]) async {
+    if (_artToolsSeat != null) setState(() => _artToolsSeat = null);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (_) => MesaArtSheet(
+        search: _artSearch,
+        seats: _table.players.length,
+        selected: _seatArt,
+        partners: _partnerArt,
+        partnerSeats: _partnerSeats,
+        onPartnerToggle: (seat, active) {
+          if (!mounted || seat >= _table.players.length) return;
+          setState(() {
+            if (active) {
+              _partnerSeats.add(seat);
+            } else {
+              _partnerSeats.remove(seat);
+            }
+          });
+          _persist();
+        },
+        initialSeat: index,
+        onSelection: (seat, partner, art) {
+          final target = partner ? _partnerArt : _seatArt;
+          if (!mounted || seat >= _table.players.length) return;
+          setState(() {
+            if (art == null) {
+              target.remove(seat);
+            } else {
+              target[seat] = art;
+            }
+          });
+          _persist();
+        },
+      ),
+    );
+  }
+
+  Future<void> _openDetails(
+    int index, [
+    _SeatDetails section = _SeatDetails.all,
+  ]) async {
+    final showPoison = section != _SeatDetails.commander;
+    final showCommander = section != _SeatDetails.poison;
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refreshSheet) {
+          final player = _table.players[index];
+          return FractionallySizedBox(
+            heightFactor: .78,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+              children: [
+                Text(
+                  _displayName(index),
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                Text('Vida: ${player.life}'),
+                const SizedBox(height: 10),
+                if (section == _SeatDetails.all)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        await _renameSeat(index);
+                        if (context.mounted) refreshSheet(() {});
+                      },
+                      icon: const Icon(Icons.badge_outlined),
+                      label: const Text('Editar nome'),
+                    ),
+                  ),
+                if (section == _SeatDetails.all)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        unawaited(_openArt(index));
+                      },
+                      icon: const Icon(Icons.wallpaper_outlined),
+                      label: const Text('Fundo do jogador'),
+                    ),
+                  ),
+                if (showPoison) ...[
+                  _DetailCounter(
+                    label: 'Veneno',
+                    value: player.poison,
+                    decrease: () => refreshSheet(() => _poison(index, -1)),
+                    increase: () => refreshSheet(() => _poison(index, 1)),
+                  ),
+                  if (section == _SeatDetails.poison)
+                    const Text('Veneno não altera a vida.'),
+                ],
+                if (showPoison && showCommander) const Divider(),
+                if (showCommander) ...[
+                  Text(
+                    'Dano de comandante recebido',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const Text(
+                    'Registre o dano de combate por origem. Somar dano '
+                    'desconta da vida; corrigir para menos devolve essa vida.',
+                  ),
+                  const SizedBox(height: 6),
+                  for (
+                    var attacker = 0;
+                    attacker < _table.players.length;
+                    attacker++
+                  )
+                    if (attacker != index) ...[
+                      _commanderCounter(
+                        index,
+                        MesaCommanderSource(attacker),
+                        player,
+                        refreshSheet,
+                      ),
+                      if (_partnerSeats.contains(attacker) ||
+                          player.damage.containsKey(
+                            MesaCommanderSource(attacker, isPartner: true).key,
+                          ))
+                        _commanderCounter(
+                          index,
+                          MesaCommanderSource(attacker, isPartner: true),
+                          player,
+                          refreshSheet,
+                        ),
+                    ],
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _commanderCounter(
+    int target,
+    MesaCommanderSource source,
+    _Player player,
+    StateSetter refreshSheet,
+  ) => _DetailCounter(
+    label: switch ((_playerNames[source.seat], source.isPartner)) {
+      (final String name, true) => 'Parceiro de $name',
+      (final String name, false) => 'De $name',
+      (null, true) => 'Parceiro do jogador ${source.seat + 1}',
+      (null, false) => 'Do jogador ${source.seat + 1}',
+    },
+    detail: 'dano de comandante',
+    value: player.damage[source.key] ?? 0,
+    decrease: () => refreshSheet(() => _commander(target, source, -1)),
+    increase: () => refreshSheet(() => _commander(target, source, 1)),
+  );
+
+  Widget _side(int from, int to, {required bool across}) => Expanded(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var index = from; index < to; index++) ...[
+          if (index > from) const SizedBox(width: 5),
+          Expanded(child: _seat(index, across ? 2 : 0)),
+        ],
+      ],
+    ),
+  );
+
+  Widget _seat(int index, int automaticTurns) => RotatedBox(
+    key: ValueKey('seat-orientation-${index + 1}'),
+    quarterTurns: _facing.turns ?? automaticTurns,
+    child: _Seat(
+      number: index + 1,
+      name: _playerNames[index],
+      rename: () => _renameSeat(index),
+      color: _seats[index],
+      player: _table.players[index],
+      fullTable: widget.fullTable,
+      lifeStreak: _lifeStreaks[index],
+      change: (delta) => _life(index, delta),
+      openDetails: () => _openDetails(index),
+      art: _seatArt[index],
+      partnerArt: _partnerSeats.contains(index) ? _partnerArt[index] : null,
+      artTools: _artToolsSeat == index,
+      openArt: () => _openArt(index),
+      toggleArtTools: () => setState(() {
+        _artToolsSeat = _artToolsSeat == index ? null : index;
+      }),
+      openPoison: () => _openDetails(index, _SeatDetails.poison),
+      openCommander: () => _openDetails(index, _SeatDetails.commander),
+    ),
+  );
+
+  Widget _board(int across, int count, double gap) {
+    final layout = mesaLayoutFor(count, _layoutId);
+    if (layout.id == 'default') {
+      return Column(
+        children: [
+          _side(0, across, across: true),
+          SizedBox(height: gap),
+          _side(across, count, across: false),
+        ],
+      );
+    }
+    final seats = layout.seats.toList();
+    return LayoutBuilder(
+      builder: (context, bounds) => Stack(
+        fit: StackFit.expand,
+        children: [
+          for (var i = 0; i < seats.length; i++)
+            Positioned(
+              left: bounds.maxWidth * seats[i].x + gap / 2,
+              top: bounds.maxHeight * seats[i].y + gap / 2,
+              width: math.max(0, bounds.maxWidth * seats[i].width - gap),
+              height: math.max(0, bounds.maxHeight * seats[i].height - gap),
+              child: _seat(i, _automaticTurns(seats[i])),
+            ),
+        ],
+      ),
+    );
+  }
+
+  int _automaticTurns(
+    ({double x, double y, double width, double height}) seat,
+  ) {
+    final centerY = seat.y + seat.height / 2;
+    if (centerY < .5) return 2;
+    if (centerY > .5) return 0;
+    final centerX = seat.x + seat.width / 2;
+    if (centerX < .5) return 1;
+    if (centerX > .5) return 3;
+    return 0;
+  }
+
+  Widget _fullTable(int across, int count) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(4),
+          child: _board(across, count, 4),
+        ),
+        Center(
+          child: PopupMenuButton<_TableAction>(
+            tooltip: 'Opções da mesa',
+            onSelected: (action) {
+              switch (action) {
+                case _TableAction.undo:
+                  _undoMove();
+                case _TableAction.settings:
+                  unawaited(_openSettings());
+                case _TableAction.history:
+                  unawaited(_openHistory());
+                case _TableAction.art:
+                  unawaited(_openArt());
+                case _TableAction.results:
+                  unawaited(_openResults());
+                case _TableAction.names:
+                  unawaited(_chooseSeatToRename());
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: _TableAction.undo,
+                enabled: _undo.isNotEmpty,
+                child: const Text('Desfazer'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.history,
+                child: Text('Histórico da mesa'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.results,
+                child: Text('Resultados das partidas'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.names,
+                child: Text('Nomes dos jogadores'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.art,
+                child: Text('Arte dos jogadores'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.settings,
+                child: Text('Configurar mesa'),
+              ),
+            ],
+            child: Material(
+              color: Theme.of(context).colorScheme.surface,
+              shape: const CircleBorder(),
+              elevation: 2,
+              child: const SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(Icons.more_horiz_rounded, size: 23),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final count = _table.players.length;
+    final across = count ~/ 2;
+    return ColoredBox(
+      color: theme.colorScheme.surface,
+      child: SafeArea(
+        child: widget.fullTable
+            ? (_ready
+                  ? _fullTable(across, count)
+                  : const Center(child: CircularProgressIndicator()))
+            : Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Mesão',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleLarge,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Desfazer',
+                          onPressed: _undo.isEmpty ? null : _undoMove,
+                          icon: const Icon(Icons.undo_rounded),
+                        ),
+                        IconButton(
+                          tooltip: 'Histórico da mesa',
+                          onPressed: _ready ? _openHistory : null,
+                          icon: const Icon(Icons.history_rounded),
+                        ),
+                        IconButton(
+                          tooltip: 'Resultados das partidas',
+                          onPressed: _ready ? _openResults : null,
+                          icon: const Icon(Icons.emoji_events_outlined),
+                        ),
+                        IconButton(
+                          tooltip: 'Configurar mesa',
+                          onPressed: _ready ? _openSettings : null,
+                          icon: const Icon(Icons.tune_rounded),
+                        ),
+                        IconButton(
+                          tooltip: 'Consultar regras',
+                          onPressed: widget.onOpenRules,
+                          icon: const Icon(Icons.menu_book_rounded),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_storageError)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        'Não foi possível recuperar ou salvar a mesa neste dispositivo.',
+                      ),
+                    ),
+                  if (!_ready)
+                    const Expanded(
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(5, 0, 5, 5),
+                        child: _board(across, count, 5),
+                      ),
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class _Seat extends StatelessWidget {
+  const _Seat({
+    required this.number,
+    required this.name,
+    required this.rename,
+    required this.color,
+    required this.player,
+    required this.fullTable,
+    required this.lifeStreak,
+    required this.change,
+    required this.openDetails,
+    required this.openPoison,
+    required this.openCommander,
+    required this.art,
+    required this.partnerArt,
+    required this.artTools,
+    required this.openArt,
+    required this.toggleArtTools,
+  });
+
+  final int number;
+  final String? name;
+  final VoidCallback rename;
+  final Color color;
+  final _Player player;
+  final bool fullTable;
+  final int? lifeStreak;
+  final ValueChanged<int> change;
+  final VoidCallback openDetails, openPoison, openCommander;
+  final MesaCardArt? art, partnerArt;
+  final bool artTools;
+  final VoidCallback openArt, toggleArtTools;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final normalSurface = Color.alphaBlend(
+      color.withValues(alpha: dark ? .54 : .84),
+      scheme.surface,
+    );
+    final surface = player.life <= 0
+        ? Color.alphaBlend(const Color(0xaa000000), normalSurface)
+        : normalSurface;
+    // Choose between black and white at the WCAG contrast crossover.
+    final ink = surface.computeLuminance() > .179
+        ? const Color(0xff000000)
+        : const Color(0xffffffff);
+    // Commander damage is not cumulative across different opponents. Show
+    // the highest single source on the card, with every source one tap away.
+    final highest = maxMesaCommanderDamage(player.damage);
+    Widget layers(BuildContext context, Widget? background) => Stack(
+      fit: StackFit.expand,
+      children: [
+        if (background != null) background,
+        _controls(background == null ? ink : Colors.white, highest),
+        if ((art ?? partnerArt) case final card?)
+          Positioned(
+            top: fullTable ? 2 : null,
+            bottom: fullTable ? null : 2,
+            left: fullTable ? 6 : 5,
+            right: fullTable ? 6 : 5,
+            child: IgnorePointer(
+              child: Center(
+                child: Text(
+                  'Arte: ${card.artist}'
+                  '${art != null && partnerArt != null ? ' / ${partnerArt!.artist}' : ''}'
+                  ' · ©Wizards',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9,
+                    height: 1,
+                    color: background == null ? ink : Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+    final card = art ?? partnerArt;
+    return Material(
+      color: surface,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: MesaArtSwipe(
+        open: artTools,
+        onSwipe: toggleArtTools,
+        panel: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(18),
+                      boxShadow: [
+                        BoxShadow(
+                          color: scheme.shadow.withValues(alpha: .24),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 8, 3),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IgnorePointer(
+                      child: Container(
+                        width: 26,
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: scheme.onSurfaceVariant.withValues(alpha: .45),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FilledButton.tonalIcon(
+                          key: ValueKey('mesa-seat-background-$number'),
+                          onPressed: openArt,
+                          icon: const Icon(Icons.wallpaper_outlined),
+                          label: const Text('Fundo'),
+                        ),
+                        IconButton(
+                          tooltip: 'Editar nome do jogador $number',
+                          onPressed: rename,
+                          icon: const Icon(Icons.badge_outlined),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        child: card == null
+            ? layers(context, null)
+            : MesaArtBackdrop(
+                art: card,
+                partner: art == null ? null : partnerArt,
+                extraDim: player.life <= 0,
+                builder: layers,
+              ),
+      ),
+    );
+  }
+
+  Widget _controls(Color ink, int highest) => LayoutBuilder(
+    builder: (context, bounds) {
+      if (fullTable) return _lifeStage(bounds, ink, highest);
+      final compact = bounds.maxWidth < 130 || bounds.maxHeight < 148;
+      final detailHeight = math.min(45.0, bounds.maxHeight * .27);
+      final markerHeight = math.min(44.0, bounds.maxHeight * .34);
+      return Column(
+        children: [
+          SizedBox(
+            height: detailHeight,
+            child: SizedBox.expand(
+              child: Tooltip(
+                message: 'Detalhes do jogador $number',
+                child: InkWell(
+                  key: ValueKey('player-details-$number'),
+                  onTap: openDetails,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          children: [
+                            Text(
+                              name ?? 'Jogador $number',
+                              style: TextStyle(
+                                color: ink,
+                                fontSize: compact ? 12 : 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(width: 3),
+                            Icon(Icons.more_horiz, color: ink, size: 18),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: _step(-1, ink, compact)),
+                    Expanded(child: _step(1, ink, compact)),
+                  ],
+                ),
+                IgnorePointer(
+                  child: Center(
+                    child: FractionallySizedBox(
+                      widthFactor: player.life <= 0 ? .66 : .55,
+                      child: player.life <= 0
+                          ? MesaZeroLifeCue(seat: number, life: player.life)
+                          : Semantics(
+                              label: 'Vida do jogador $number: ${player.life}',
+                              excludeSemantics: true,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '${player.life}',
+                                  key: ValueKey('player-life-$number'),
+                                  style: TextStyle(
+                                    color: ink,
+                                    fontSize: 150,
+                                    height: 1,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: markerHeight,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _marker(
+                    id: 'poison',
+                    label: 'Veneno',
+                    tooltip: 'Veneno do jogador $number',
+                    value: player.poison,
+                    ink: ink,
+                    open: openPoison,
+                  ),
+                ),
+                Expanded(
+                  child: _marker(
+                    id: 'commander',
+                    label: bounds.maxWidth < 160 ? 'Cmd.' : 'Comandante',
+                    tooltip: 'Dano de comandante recebido pelo jogador $number',
+                    value: highest,
+                    valueLabel: '$highest de uma mesma origem',
+                    ink: ink,
+                    open: openCommander,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _lifeStage(BoxConstraints bounds, Color ink, int highest) {
+    final edgeHeight = math.min(44.0, bounds.maxHeight * .24);
+    final compact = bounds.maxWidth < 190 || bounds.maxHeight < 150;
+    final markerWidth = math.min(
+      math.max(0.0, (bounds.maxWidth - 12) / 2),
+      math.min(104.0, math.max(44.0, bounds.maxWidth * .21)),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: _step(-1, ink, compact)),
+            Expanded(child: _step(1, ink, compact)),
+          ],
+        ),
+        IgnorePointer(
+          child: Center(
+            child: SizedBox(
+              width: bounds.maxWidth * (player.life <= 0 ? .69 : .55),
+              height: bounds.maxHeight * (player.life <= 0 ? .70 : .87),
+              child: player.life <= 0
+                  ? MesaZeroLifeCue(seat: number, life: player.life)
+                  : Semantics(
+                      label: 'Vida do jogador $number: ${player.life}',
+                      excludeSemantics: true,
+                      child: FittedBox(
+                        child: Text(
+                          '${player.life}',
+                          key: ValueKey('player-life-$number'),
+                          style: TextStyle(
+                            color: ink,
+                            fontSize: 160,
+                            height: 1,
+                            letterSpacing: -6,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+        ),
+        if (name case final label?)
+          Positioned(
+            top: art != null || partnerArt != null ? 12 : 3,
+            left: bounds.maxWidth * .23,
+            right: bounds.maxWidth * .23,
+            child: IgnorePointer(
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: ink,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          left: 6,
+          right: 6,
+          bottom: 3,
+          height: edgeHeight,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: markerWidth,
+                child: _marker(
+                  id: 'poison',
+                  label: 'Veneno',
+                  tooltip: 'Veneno do jogador $number',
+                  value: player.poison,
+                  ink: ink,
+                  open: openPoison,
+                ),
+              ),
+              const Spacer(),
+              SizedBox(
+                width: markerWidth,
+                child: _marker(
+                  id: 'commander',
+                  label: compact ? 'Cmd.' : 'Comandante',
+                  tooltip: 'Dano de comandante recebido pelo jogador $number',
+                  value: highest,
+                  valueLabel: '$highest de uma mesma origem',
+                  ink: ink,
+                  open: openCommander,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _marker({
+    required String id,
+    required String label,
+    required String tooltip,
+    required int value,
+    required Color ink,
+    required VoidCallback open,
+    String? valueLabel,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 3),
+    child: Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: '$tooltip: ${valueLabel ?? value}',
+        onTap: open,
+        excludeSemantics: true,
+        child: Material(
+          color: ink.withValues(alpha: .11),
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: ValueKey('player-$id-$number'),
+            onTap: open,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '$label $value',
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _step(int delta, Color color, bool compact) {
+    final increase = delta > 0;
+    final action = increase ? 'Somar' : 'Tirar';
+    void tap() => change(delta);
+    void longPress() => change(delta * 5);
+    return Semantics(
+      button: true,
+      label: '$action 1 de vida do jogador $number',
+      hint: 'Pressione e segure para ajustar 5',
+      onTap: tap,
+      onLongPress: longPress,
+      child: InkWell(
+        key: ValueKey('player-${increase ? "plus" : "minus"}-$number'),
+        onTap: tap,
+        onLongPress: longPress,
+        excludeFromSemantics: true,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Align(
+              alignment: Alignment(increase ? .85 : -.85, 0),
+              child: FractionallySizedBox(
+                widthFactor: .47,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Icon(
+                    increase ? Icons.add_rounded : Icons.remove_rounded,
+                    size: fullTable ? (compact ? 22 : 30) : (compact ? 29 : 45),
+                    color: fullTable ? color.withValues(alpha: .74) : color,
+                  ),
+                ),
+              ),
+            ),
+            if (lifeStreak case final streak? when (streak > 0) == increase)
+              IgnorePointer(
+                child: Align(
+                  alignment: Alignment(increase ? .85 : -.85, -.68),
+                  child: FractionallySizedBox(
+                    widthFactor: .65,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Semantics(
+                        liveRegion: true,
+                        label:
+                            'Jogador $number: ajuste de vida ${streak > 0 ? '+' : '−'}${streak.abs()}',
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              '${streak > 0 ? '+' : '−'}${streak.abs()}',
+                              key: ValueKey('player-life-streak-$number'),
+                              style: TextStyle(
+                                color: color.computeLuminance() > .179
+                                    ? const Color(0xff000000)
+                                    : const Color(0xffffffff),
+                                fontWeight: FontWeight.w900,
+                                fontSize: compact ? 14 : 19,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailCounter extends StatelessWidget {
+  const _DetailCounter({
+    required this.label,
+    required this.value,
+    required this.decrease,
+    required this.increase,
+    this.detail,
+  });
+
+  final String label;
+  final String? detail;
+  final int value;
+  final VoidCallback decrease;
+  final VoidCallback increase;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(child: Text(label)),
+      IconButton(
+        tooltip:
+            'Diminuir ${detail ?? label}${detail == null ? '' : ' · $label'}',
+        onPressed: value > 0 ? decrease : null,
+        icon: const Icon(Icons.remove_rounded),
+      ),
+      Text('$value', semanticsLabel: '$label: $value'),
+      IconButton(
+        tooltip:
+            'Aumentar ${detail ?? label}${detail == null ? '' : ' · $label'}',
+        onPressed: increase,
+        icon: const Icon(Icons.add_rounded),
+      ),
+    ],
+  );
+}
+
+class _MesaSettings extends StatefulWidget {
+  const _MesaSettings({
+    required this.count,
+    required this.life,
+    required this.layout,
+    required this.facing,
+  });
+  final int count;
+  final int life;
+  final String layout;
+  final MesaFacing facing;
+
+  @override
+  State<_MesaSettings> createState() => _MesaSettingsState();
+}
+
+class _MesaSettingsState extends State<_MesaSettings> {
+  late int _count = widget.count;
+  late String _layout = widget.layout;
+  late MesaFacing _facing = widget.facing;
+  late final _life = TextEditingController(text: '${widget.life}');
+
+  int? get _lifeValue {
+    final value = int.tryParse(_life.text.trim());
+    return value != null && value >= 1 && value <= 999 ? value : null;
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
+
+  void _finish(bool reset) => Navigator.pop(context, (
+    count: _count,
+    life: _lifeValue!,
+    reset: reset,
+    layout: mesaLayoutFor(_count, _layout).id,
+    facing: _facing,
+  ));
+
+  Future<void> _pickLayout() async {
+    final result = await showDialog<({String layout, MesaFacing facing})>(
+      context: context,
+      builder: (_) => _MesaLayoutPicker(
+        count: _count,
+        initialLayout: mesaLayoutFor(_count, _layout).id,
+        initialFacing: _facing,
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _layout = result.layout;
+      _facing = result.facing;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Configurar mesa'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Jogadores'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (var count = 2; count <= 6; count++)
+              ChoiceChip(
+                label: Text('$count', semanticsLabel: '$count jogadores'),
+                selected: count == _count,
+                onSelected: (_) => setState(() => _count = count),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _life,
+          onChanged: (_) => setState(() {}),
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: 'Vida inicial',
+            errorText: _lifeValue == null ? 'Digite de 1 a 999.' : null,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: _LayoutPreview(layout: mesaLayoutFor(_count, _layout)),
+          title: const Text('Disposição dos jogadores'),
+          subtitle: Text(mesaLayoutFor(_count, _layout).label),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _pickLayout,
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'No meio da partida, a vida inicial vale para novas cadeiras '
+          'ou ao reiniciar. Cadeiras removidas saem da mesa.',
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      TextButton(
+        onPressed: _lifeValue == null ? null : () => _finish(true),
+        child: const Text('Reiniciar mesa'),
+      ),
+      FilledButton(
+        onPressed: _lifeValue == null ? null : () => _finish(false),
+        child: const Text('Aplicar'),
+      ),
+    ],
+  );
+}
+
+class _MesaLayoutPicker extends StatefulWidget {
+  const _MesaLayoutPicker({
+    required this.count,
+    required this.initialLayout,
+    required this.initialFacing,
+  });
+  final int count;
+  final String initialLayout;
+  final MesaFacing initialFacing;
+
+  @override
+  State<_MesaLayoutPicker> createState() => _MesaLayoutPickerState();
+}
+
+class _MesaLayoutPickerState extends State<_MesaLayoutPicker> {
+  late String _layout = widget.initialLayout;
+  late MesaFacing _facing = widget.initialFacing;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: Text('Disposição · ${widget.count} jogadores'),
+    content: SizedBox(
+      width: 400,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Escolha o formato sem mudar a partida.'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final layout in mesaLayouts[widget.count]!)
+                ChoiceChip(
+                  key: ValueKey('mesa-layout-${layout.id}'),
+                  selected: _layout == layout.id,
+                  onSelected: (_) => setState(() => _layout = layout.id),
+                  avatar: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _LayoutPreview(layout: layout),
+                  ),
+                  label: Text(layout.label),
+                ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<MesaFacing>(
+            initialValue: _facing,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Orientação dos números',
+            ),
+            items: [
+              for (final option in MesaFacing.values)
+                DropdownMenuItem(value: option, child: Text(option.label)),
+            ],
+            onChanged: (option) {
+              if (option != null) setState(() => _facing = option);
+            },
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: () =>
+            Navigator.pop(context, (layout: _layout, facing: _facing)),
+        child: const Text('Escolher disposição'),
+      ),
+    ],
+  );
+}
+
+class _LayoutPreview extends StatelessWidget {
+  const _LayoutPreview({required this.layout});
+  final MesaLayout layout;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    return SizedBox(
+      width: 33,
+      height: 26,
+      child: Stack(
+        children: [
+          for (final seat in layout.seats)
+            Positioned(
+              left: seat.x * 33 + 1,
+              top: seat.y * 26 + 1,
+              width: seat.width * 33 - 2,
+              height: seat.height * 26 - 2,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SeatNameDialog extends StatefulWidget {
+  const _SeatNameDialog({required this.seat, this.name});
+  final int seat;
+  final String? name;
+
+  @override
+  State<_SeatNameDialog> createState() => _SeatNameDialogState();
+}
+
+class _SeatNameDialogState extends State<_SeatNameDialog> {
+  late final _name = TextEditingController(text: widget.name);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: Text('Nome do jogador ${widget.seat + 1}'),
+    content: TextField(
+      controller: _name,
+      autofocus: true,
+      maxLength: 40,
+      textCapitalization: TextCapitalization.words,
+      textInputAction: TextInputAction.done,
+      decoration: const InputDecoration(
+        labelText: 'Nome (opcional)',
+        helperText: 'Deixe em branco para usar o número do jogador.',
+        helperMaxLines: 2,
+      ),
+      onSubmitted: (value) => Navigator.pop(context, value),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _name.text),
+        child: const Text('Salvar nome'),
+      ),
+    ],
+  );
+}
+
+class _ResultDialog extends StatefulWidget {
+  const _ResultDialog({required this.names});
+  final List<String?> names;
+
+  @override
+  State<_ResultDialog> createState() => _ResultDialogState();
+}
+
+class _ResultDialogState extends State<_ResultDialog> {
+  int? _outcome;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Finalizar partida'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Escolha quem ganhou ou marque empate. Nada é decidido pela vida dos jogadores.',
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<int>(
+          initialValue: _outcome,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Resultado'),
+          items: [
+            for (var i = 0; i < widget.names.length; i++)
+              DropdownMenuItem(
+                value: i,
+                child: Text(
+                  widget.names[i] == null
+                      ? 'Jogador ${i + 1}'
+                      : 'Jogador ${i + 1} · ${widget.names[i]}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            const DropdownMenuItem(value: -1, child: Text('Empate')),
+          ],
+          onChanged: (outcome) => setState(() => _outcome = outcome),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: _outcome == null
+            ? null
+            : () => Navigator.pop(context, _outcome),
+        child: const Text('Confirmar resultado'),
+      ),
+    ],
+  );
+}
+
+class _ResultsSheet extends StatelessWidget {
+  const _ResultsSheet({
+    required this.entries,
+    required this.finished,
+    required this.onFinish,
+  });
+
+  final List<MesaMatchResult> entries;
+  final bool finished;
+  final VoidCallback onFinish;
+
+  String _localDate(DateTime instant) {
+    final at = instant.toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(at.day)}/${two(at.month)}/${at.year}'
+        ' · ${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
+  }
+
+  @override
+  Widget build(BuildContext context) => FractionallySizedBox(
+    heightFactor: .90,
+    child: SafeArea(
+      top: false,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        itemCount: entries.length + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Resultados das partidas',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Resultados salvos só neste dispositivo, sem conta.',
+                ),
+                const SizedBox(height: 12),
+                if (finished)
+                  const Text(
+                    'Partida registrada. Reinicie a mesa para registrar outra.',
+                  )
+                else
+                  FilledButton.icon(
+                    onPressed: onFinish,
+                    icon: const Icon(Icons.flag_outlined),
+                    label: const Text('Finalizar partida'),
+                  ),
+                if (entries.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 14),
+                    child: Text('Nenhum resultado registrado.'),
+                  ),
+                const SizedBox(height: 8),
+              ],
+            );
+          }
+          final entry = entries[index - 1];
+          return ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              entry.winnerSeat == null
+                  ? Icons.handshake_outlined
+                  : Icons.emoji_events_outlined,
+            ),
+            title: Text(
+              entry.winnerName == null
+                  ? 'Empate'
+                  : '${entry.winnerName} ganhou',
+            ),
+            subtitle: Text(
+              '${_localDate(entry.playedAt)}\nJogadores: ${entry.playerNames.join(', ')}',
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
