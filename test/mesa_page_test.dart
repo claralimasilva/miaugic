@@ -41,6 +41,57 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets(
+    'direct card controls expose zeroes, sources and life correction',
+    (tester) async {
+      Finder marker(String kind) => find.byKey(ValueKey('player-$kind-3'));
+      Finder stamp(String kind, String text) =>
+          find.descendant(of: marker(kind), matching: find.text(text));
+
+      await _show(tester);
+      expect(stamp('poison', 'Veneno 0'), findsOneWidget);
+      expect(stamp('commander', 'Comandante 0'), findsOneWidget);
+      await _tap(tester, marker('poison'));
+      expect(find.text('Veneno não altera a vida.'), findsOneWidget);
+      expect(find.text('Dano de comandante recebido'), findsNothing);
+      await _tap(tester, find.byTooltip('Aumentar Veneno'));
+      expect(find.text('Vida: 40'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Vida: 40'))).pop();
+      await tester.pumpAndSettle();
+      expect(stamp('poison', 'Veneno 1'), findsOneWidget);
+
+      await _tap(tester, marker('commander'));
+      expect(find.text('Dano de comandante recebido'), findsOneWidget);
+      expect(find.byTooltip('Aumentar Veneno'), findsNothing);
+      await _tap(
+        tester,
+        find.byTooltip('Aumentar dano de comandante · Do jogador 1'),
+      );
+      expect(find.text('Vida: 39'), findsOneWidget);
+      await _tap(
+        tester,
+        find.byTooltip('Aumentar dano de comandante · Do jogador 2'),
+      );
+      expect(find.text('Vida: 38'), findsOneWidget);
+      await _tap(
+        tester,
+        find.byTooltip('Diminuir dano de comandante · Do jogador 1'),
+      );
+      expect(find.text('Vida: 39'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Vida: 39'))).pop();
+      await tester.pumpAndSettle();
+      expect(_shownLife(tester, 3), '39');
+      expect(_shownLife(tester, 2), '40');
+      expect(stamp('commander', 'Comandante 1'), findsOneWidget);
+
+      await _tap(tester, find.byTooltip('Desfazer'));
+      expect(_shownLife(tester, 3), '38');
+      // Two separate sources with 1 each must never display as 2 from one.
+      expect(stamp('commander', 'Comandante 1'), findsOneWidget);
+      expect(stamp('poison', 'Veneno 1'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'starts at 40, modifies and undoes life, persists across routes',
     (tester) async {
       await _show(tester);

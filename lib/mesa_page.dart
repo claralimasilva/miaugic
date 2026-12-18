@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 const _storeKey = 'miaugic.mesao.v1';
 const _maxHistory = 40;
 
+enum _SeatDetails { all, poison, commander }
+
 class MiaugicMesaPage extends StatefulWidget {
   const MiaugicMesaPage({super.key, required this.onOpenRules});
 
@@ -260,7 +262,12 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
     }
   }
 
-  Future<void> _openDetails(int index) async {
+  Future<void> _openDetails(
+    int index, [
+    _SeatDetails section = _SeatDetails.all,
+  ]) async {
+    final showPoison = section != _SeatDetails.commander;
+    final showCommander = section != _SeatDetails.poison;
     await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
@@ -280,36 +287,43 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 ),
                 Text('Vida: ${player.life}'),
                 const SizedBox(height: 10),
-                _DetailCounter(
-                  label: 'Veneno',
-                  value: player.poison,
-                  decrease: () => refreshSheet(() => _poison(index, -1)),
-                  increase: () => refreshSheet(() => _poison(index, 1)),
-                ),
-                const Divider(),
-                Text(
-                  'Dano de comandante',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const Text(
-                  'Registre só dano de combate do comandante. '
-                  'O ajuste também altera a vida uma única vez.',
-                ),
-                for (
-                  var attacker = 0;
-                  attacker < _table.players.length;
-                  attacker++
-                )
-                  if (attacker != index)
-                    _DetailCounter(
-                      label: 'Do jogador ${attacker + 1}',
-                      detail: 'dano de comandante',
-                      value: player.damage['$attacker'] ?? 0,
-                      decrease: () =>
-                          refreshSheet(() => _commander(index, attacker, -1)),
-                      increase: () =>
-                          refreshSheet(() => _commander(index, attacker, 1)),
-                    ),
+                if (showPoison) ...[
+                  _DetailCounter(
+                    label: 'Veneno',
+                    value: player.poison,
+                    decrease: () => refreshSheet(() => _poison(index, -1)),
+                    increase: () => refreshSheet(() => _poison(index, 1)),
+                  ),
+                  if (section == _SeatDetails.poison)
+                    const Text('Veneno não altera a vida.'),
+                ],
+                if (showPoison && showCommander) const Divider(),
+                if (showCommander) ...[
+                  Text(
+                    'Dano de comandante recebido',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const Text(
+                    'Registre o dano de combate por origem. Somar dano '
+                    'desconta da vida; corrigir para menos devolve essa vida.',
+                  ),
+                  const SizedBox(height: 6),
+                  for (
+                    var attacker = 0;
+                    attacker < _table.players.length;
+                    attacker++
+                  )
+                    if (attacker != index)
+                      _DetailCounter(
+                        label: 'Do jogador ${attacker + 1}',
+                        detail: 'dano de comandante',
+                        value: player.damage['$attacker'] ?? 0,
+                        decrease: () =>
+                            refreshSheet(() => _commander(index, attacker, -1)),
+                        increase: () =>
+                            refreshSheet(() => _commander(index, attacker, 1)),
+                      ),
+                ],
               ],
             ),
           );
@@ -334,6 +348,9 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 player: _table.players[index],
                 change: (delta) => _life(index, delta),
                 openDetails: () => _openDetails(index),
+                openPoison: () => _openDetails(index, _SeatDetails.poison),
+                openCommander: () =>
+                    _openDetails(index, _SeatDetails.commander),
               ),
             ),
           ),
@@ -418,13 +435,15 @@ class _Seat extends StatelessWidget {
     required this.player,
     required this.change,
     required this.openDetails,
+    required this.openPoison,
+    required this.openCommander,
   });
 
   final int number;
   final Color color;
   final _Player player;
   final ValueChanged<int> change;
-  final VoidCallback openDetails;
+  final VoidCallback openDetails, openPoison, openCommander;
 
   @override
   Widget build(BuildContext context) {
@@ -438,7 +457,9 @@ class _Seat extends StatelessWidget {
     final ink = surface.computeLuminance() > .179
         ? const Color(0xff000000)
         : const Color(0xffffffff);
-    final hasMarkers = player.poison > 0 || player.damage.isNotEmpty;
+    // Commander damage is not cumulative across different opponents. Show
+    // the highest single source on the card, with every source one tap away.
+    final highest = player.damage.values.fold<int>(0, math.max);
     return Material(
       color: surface,
       borderRadius: BorderRadius.circular(16),
@@ -446,7 +467,8 @@ class _Seat extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, bounds) {
           final compact = bounds.maxWidth < 130 || bounds.maxHeight < 148;
-          final detailHeight = math.min(45.0, bounds.maxHeight * .36);
+          final detailHeight = math.min(45.0, bounds.maxHeight * .27);
+          final markerHeight = math.min(44.0, bounds.maxHeight * .34);
           return Column(
             children: [
               SizedBox(
@@ -521,33 +543,88 @@ class _Seat extends StatelessWidget {
                   ],
                 ),
               ),
-              if (hasMarkers && bounds.maxHeight > 80)
-                SizedBox(
-                  height: math.min(25.0, bounds.maxHeight * .2),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 3),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        [
-                          if (player.poison > 0) 'Veneno ${player.poison}',
-                          if (player.damage.isNotEmpty)
-                            'Comandante ${player.damage.values.reduce(math.max)}',
-                        ].join(' · '),
-                        style: TextStyle(
-                          color: ink,
-                          fontWeight: FontWeight.w600,
-                        ),
+              SizedBox(
+                height: markerHeight,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _marker(
+                        id: 'poison',
+                        label: 'Veneno',
+                        tooltip: 'Veneno do jogador $number',
+                        value: player.poison,
+                        ink: ink,
+                        open: openPoison,
                       ),
                     ),
-                  ),
+                    Expanded(
+                      child: _marker(
+                        id: 'commander',
+                        label: bounds.maxWidth < 160 ? 'Cmd.' : 'Comandante',
+                        tooltip:
+                            'Dano de comandante recebido pelo jogador $number',
+                        value: highest,
+                        valueLabel: '$highest de uma mesma origem',
+                        ink: ink,
+                        open: openCommander,
+                      ),
+                    ),
+                  ],
                 ),
+              ),
             ],
           );
         },
       ),
     );
   }
+
+  Widget _marker({
+    required String id,
+    required String label,
+    required String tooltip,
+    required int value,
+    required Color ink,
+    required VoidCallback open,
+    String? valueLabel,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 3),
+    child: Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: '$tooltip: ${valueLabel ?? value}',
+        onTap: open,
+        excludeSemantics: true,
+        child: Material(
+          color: ink.withValues(alpha: .11),
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: ValueKey('player-$id-$number'),
+            onTap: open,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '$label $value',
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 
   Widget _step(int delta, Color color, bool compact) {
     final increase = delta > 0;
