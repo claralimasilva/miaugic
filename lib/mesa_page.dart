@@ -24,15 +24,17 @@ class MiaugicMesaPage extends StatefulWidget {
     super.key,
     required this.onOpenRules,
     this.fullTable = false,
+    this.resultsInParent = false,
     this.artSearch,
   });
 
   final VoidCallback onOpenRules;
   final bool fullTable;
+  final bool resultsInParent;
   final MesaArtSearch? artSearch;
 
   @override
-  State<MiaugicMesaPage> createState() => _MiaugicMesaPageState();
+  State<MiaugicMesaPage> createState() => MiaugicMesaPageState();
 }
 
 class _Player {
@@ -92,17 +94,16 @@ class _Table {
   };
 }
 
-class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
+class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   _Table _table = _Table.fresh(4, 40);
   final _undo = <_Table>[];
   final _undoEvents = <MesaHistoryEntry?>[];
   final _history = MesaHistory();
   final _results = MesaMatchResults();
   final _playerNames = List<String?>.filled(6, null);
+  bool _matchFinished = false;
   int _matchSequence = 0;
   String get _matchId => 'mesa-${_table.match}';
-  bool get _hasResult =>
-      _results.newestFirst.any((result) => result.id == _matchId);
   String _displayName(int seat) =>
       mesaPlayerDisplayName(_playerNames[seat], seat);
   final _seatArt = <int, MesaCardArt>{};
@@ -174,6 +175,11 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
         final data = jsonDecode(raw) as Map<String, dynamic>;
         table = _Table.fromJson(data['table']);
         _results.restore(data['results']);
+        _matchFinished =
+            data['matchFinished'] == true ||
+            _results.newestFirst.any(
+              (result) => result.id == 'mesa-${table.match}',
+            );
         if (data['playerNames'] case final List names) {
           for (
             var i = 0;
@@ -222,6 +228,16 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
             return null;
           }
         });
+        // Existing snapshots from older versions can include the previous
+        // game. Do not resurrect discarded moves through such an undo.
+        var undoStart = undo.length;
+        while (undoStart > 0 &&
+            undo[undoStart - 1].match == table.match &&
+            undoEvents[undoStart - 1]?.kind != MesaHistoryKind.newGame) {
+          undoStart--;
+        }
+        undo = undo.sublist(undoStart);
+        undoEvents = undoEvents.sublist(undoStart);
         for (final (key, target) in [
           ('seatArt', _seatArt),
           ('partnerArt', _partnerArt),
@@ -263,6 +279,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       'table': _table.toJson(),
       'matchSequence': _matchSequence,
       'playerNames': _playerNames,
+      'matchFinished': _matchFinished,
       'results': _results.toJson(),
       'layout': _layoutId,
       'seatArt': {
@@ -420,52 +437,158 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   Future<void> _renameSeat(int seat) async {
-    final name = await showDialog<String>(
+    final input = await showDialog<String>(
       context: context,
       builder: (_) => _SeatNameDialog(seat: seat, name: _playerNames[seat]),
     );
-    if (!mounted || name == null) return;
-    final next = normalizeMesaPlayerName(name);
-    if (_playerNames[seat] == next) return;
-    setState(() => _playerNames[seat] = next);
+    if (!mounted || input == null) return;
+    final name = normalizeMesaPlayerName(input);
+    if (_playerNames[seat] == name) return;
+    setState(() => _playerNames[seat] = name);
     _persist();
   }
 
-  Future<void> _finishMatch() async {
-    if (_hasResult) return;
-    final match = _matchId;
-    final names = _playerNames.take(_table.players.length).toList();
-    final outcome = await showDialog<int>(
-      context: context,
-      builder: (_) => _ResultDialog(names: names),
+  List<int> get _survivors => [
+    for (var seat = 0; seat < _table.players.length; seat++)
+      if (_table.players[seat].life > 0) seat,
+  ];
+
+  String? _commanderFromArt(int seat) {
+    final primary = normalizeMesaDeckName(_seatArt[seat]?.name);
+    final partner = _partnerSeats.contains(seat)
+        ? normalizeMesaDeckName(_partnerArt[seat]?.name)
+        : null;
+    if (primary == null || partner == null) return primary ?? partner;
+    const separator = ' + ';
+    final budget = mesaDeckNameLimit - separator.length;
+    if (primary.runes.length + partner.runes.length <= budget) {
+      return '$primary$separator$partner';
+    }
+    // Keep both sources intelligible in the archive, even with unusual long
+    // titles: preserve both sides and prefer shortening at word boundaries.
+    final firstBudget = math.min(
+      primary.runes.length,
+      math.max(budget ~/ 2, budget - partner.runes.length),
     );
-    if (!mounted || outcome == null || match != _matchId || _hasResult) return;
+    return '${_abbreviateCommander(primary, firstBudget)}$separator'
+        '${_abbreviateCommander(partner, budget - firstBudget)}';
+  }
+
+  String _abbreviateCommander(String name, int limit) {
+    if (name.runes.length <= limit) return name;
+    final prefix = String.fromCharCodes(name.runes.take(limit - 1));
+    final boundary = prefix.lastIndexOf(' ');
+    return '${boundary > 0 ? prefix.substring(0, boundary) : prefix}…';
+  }
+
+  Future<void> _finishMatch() async {
+    final survivors = _survivors;
+    if (_matchFinished || survivors.length > 1) return;
+    final match = _matchId;
+    final winner = survivors.firstOrNull;
+    final names = _playerNames.take(_table.players.length).toList();
+    final commanders = List.generate(_table.players.length, _commanderFromArt);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Confirmar resultado?'),
+        content: Text(
+          winner == null
+              ? 'Todos estão sem vida. Registrar empate?'
+              : '${_displayName(winner)} foi o único jogador com vida. '
+                    'Comandante: ${commanders[winner] ?? 'Sem fundo escolhido'}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Salvar resultado'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || match != _matchId || _matchFinished) {
+      return;
+    }
+    final stillAlive = _survivors;
+    if (stillAlive.length != survivors.length ||
+        stillAlive.firstOrNull != winner) {
+      return;
+    }
     final result = MesaMatchResult(
       id: match,
       playedAt: DateTime.now(),
       playerNames: names,
-      winnerSeat: outcome == -1 ? null : outcome,
+      playerDecks: commanders,
+      winnerSeat: winner,
     );
-    setState(() => _results.record(result));
+    if (!_results.record(result)) return;
+    setState(() => _matchFinished = true);
     _persist();
   }
 
-  Future<void> _openResults() => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
-    builder: (context) => StatefulBuilder(
-      builder: (context, refresh) => _ResultsSheet(
-        entries: _results.newestFirst,
-        finished: _hasResult,
-        onFinish: () async {
-          await _finishMatch();
-          if (context.mounted) refresh(() {});
-        },
+  Future<void> _deleteResult(MesaMatchResult result) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Apagar resultado?'),
+        content: Text(
+          '${_resultTitle(result)} · ${_resultDate(result.playedAt)}\n\n'
+          'Só este registro será apagado neste dispositivo. '
+          'A partida não será reaberta.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Apagar registro'),
+          ),
+        ],
       ),
-    ),
-  );
+    );
+    if (!mounted || confirmed != true || !_results.remove(result.id)) return;
+    _persist();
+  }
+
+  /// The host can open the archive from its top bar without changing tabs.
+  Future<void> showResults() async {
+    if (!_ready || !mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => _ResultsSheet(
+          entries: _results.newestFirst,
+          finished: _matchFinished,
+          survivors: _survivors.length,
+          winner: _survivors.length == 1
+              ? _displayName(_survivors.single)
+              : null,
+          commander: _survivors.length == 1
+              ? _commanderFromArt(_survivors.single)
+              : null,
+          onFinish: () async {
+            await _finishMatch();
+            if (context.mounted) refresh(() {});
+          },
+          onDelete: (result) async {
+            await _deleteResult(result);
+            if (context.mounted) refresh(() {});
+          },
+        ),
+      ),
+    );
+  }
 
   Future<void> _openHistory() => showModalBottomSheet<void>(
     context: context,
@@ -540,7 +663,8 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
         content: Text(
           'Os ${result.count} jogadores terão ${result.life} de vida. '
           'Veneno e dano de comandante voltarão a zero. '
-          'O histórico fica guardado, com uma marca de nova partida. Dá para desfazer.',
+          'O histórico de jogadas será apagado e não poderá voltar. '
+          'Resultados de partidas, nomes e fundos ficam guardados.',
         ),
         actions: [
           TextButton(
@@ -555,11 +679,20 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
       ),
     );
     if (mounted && confirmed == true) {
-      _change(
-        _Table.fresh(result.count, result.life, match: ++_matchSequence),
-        _setupEvent(MesaHistoryKind.newGame, result.count, result.life),
-      );
-      _applyAppearance(result.layout, result.facing);
+      setState(() {
+        _table = _Table.fresh(
+          result.count,
+          result.life,
+          match: ++_matchSequence,
+        );
+        _layoutId = result.layout;
+        _facing = result.facing;
+        _matchFinished = false;
+        _history.clear();
+        _undo.clear();
+        _undoEvents.clear();
+      });
+      _persist();
     }
   }
 
@@ -824,7 +957,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 case _TableAction.art:
                   unawaited(_openArt());
                 case _TableAction.results:
-                  unawaited(_openResults());
+                  unawaited(showResults());
                 case _TableAction.names:
                   unawaited(_chooseSeatToRename());
               }
@@ -908,11 +1041,12 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                           onPressed: _ready ? _openHistory : null,
                           icon: const Icon(Icons.history_rounded),
                         ),
-                        IconButton(
-                          tooltip: 'Resultados das partidas',
-                          onPressed: _ready ? _openResults : null,
-                          icon: const Icon(Icons.emoji_events_outlined),
-                        ),
+                        if (!widget.resultsInParent)
+                          IconButton(
+                            tooltip: 'Resultados das partidas',
+                            onPressed: _ready ? showResults : null,
+                            icon: const Icon(Icons.emoji_events_outlined),
+                          ),
                         IconButton(
                           tooltip: 'Configurar mesa',
                           onPressed: _ready ? _openSettings : null,
@@ -1743,6 +1877,7 @@ class _SeatNameDialogState extends State<_SeatNameDialog> {
     scrollable: true,
     title: Text('Nome do jogador ${widget.seat + 1}'),
     content: TextField(
+      key: const ValueKey('mesa-player-name'),
       controller: _name,
       autofocus: true,
       maxLength: 40,
@@ -1768,82 +1903,23 @@ class _SeatNameDialogState extends State<_SeatNameDialog> {
   );
 }
 
-class _ResultDialog extends StatefulWidget {
-  const _ResultDialog({required this.names});
-  final List<String?> names;
-
-  @override
-  State<_ResultDialog> createState() => _ResultDialogState();
-}
-
-class _ResultDialogState extends State<_ResultDialog> {
-  int? _outcome;
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: const Text('Finalizar partida'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Escolha quem ganhou ou marque empate. Nada é decidido pela vida dos jogadores.',
-        ),
-        const SizedBox(height: 10),
-        DropdownButtonFormField<int>(
-          initialValue: _outcome,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Resultado'),
-          items: [
-            for (var i = 0; i < widget.names.length; i++)
-              DropdownMenuItem(
-                value: i,
-                child: Text(
-                  widget.names[i] == null
-                      ? 'Jogador ${i + 1}'
-                      : 'Jogador ${i + 1} · ${widget.names[i]}',
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            const DropdownMenuItem(value: -1, child: Text('Empate')),
-          ],
-          onChanged: (outcome) => setState(() => _outcome = outcome),
-        ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancelar'),
-      ),
-      FilledButton(
-        onPressed: _outcome == null
-            ? null
-            : () => Navigator.pop(context, _outcome),
-        child: const Text('Confirmar resultado'),
-      ),
-    ],
-  );
-}
-
 class _ResultsSheet extends StatelessWidget {
   const _ResultsSheet({
     required this.entries,
     required this.finished,
+    required this.survivors,
+    required this.winner,
+    required this.commander,
     required this.onFinish,
+    required this.onDelete,
   });
 
   final List<MesaMatchResult> entries;
   final bool finished;
+  final int survivors;
+  final String? winner, commander;
   final VoidCallback onFinish;
-
-  String _localDate(DateTime instant) {
-    final at = instant.toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(at.day)}/${two(at.month)}/${at.year}'
-        ' · ${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
-  }
+  final ValueChanged<MesaMatchResult> onDelete;
 
   @override
   Widget build(BuildContext context) => FractionallySizedBox(
@@ -1871,12 +1947,26 @@ class _ResultsSheet extends StatelessWidget {
                   const Text(
                     'Partida registrada. Reinicie a mesa para registrar outra.',
                   )
-                else
+                else if (survivors > 1)
+                  const Text(
+                    'O vencedor aparece aqui quando só um jogador estiver com vida.',
+                  )
+                else ...[
+                  Text(
+                    winner == null
+                        ? 'Todos estão sem vida.'
+                        : '$winner é o único jogador com vida.',
+                  ),
+                  if (winner != null)
+                    Text('Comandante: ${commander ?? 'Sem fundo escolhido'}'),
                   FilledButton.icon(
                     onPressed: onFinish,
                     icon: const Icon(Icons.flag_outlined),
-                    label: const Text('Finalizar partida'),
+                    label: Text(
+                      winner == null ? 'Registrar empate' : 'Registrar vitória',
+                    ),
                   ),
+                ],
                 if (entries.isEmpty)
                   const Padding(
                     padding: EdgeInsets.only(top: 14),
@@ -1894,17 +1984,33 @@ class _ResultsSheet extends StatelessWidget {
                   ? Icons.handshake_outlined
                   : Icons.emoji_events_outlined,
             ),
-            title: Text(
-              entry.winnerName == null
-                  ? 'Empate'
-                  : '${entry.winnerName} ganhou',
-            ),
+            title: Text(_resultTitle(entry)),
             subtitle: Text(
-              '${_localDate(entry.playedAt)}\nJogadores: ${entry.playerNames.join(', ')}',
+              [
+                _resultDate(entry.playedAt),
+                if (entry.winnerSeat != null)
+                  'Comandante: ${entry.winnerDeck ?? 'Sem fundo escolhido'}',
+                'Jogadores: ${entry.playerNames.join(', ')}',
+              ].join('\n'),
+            ),
+            trailing: IconButton(
+              tooltip: 'Apagar resultado',
+              onPressed: () => onDelete(entry),
+              icon: const Icon(Icons.delete_outline),
             ),
           );
         },
       ),
     ),
   );
+}
+
+String _resultTitle(MesaMatchResult entry) =>
+    entry.winnerName == null ? 'Empate' : '${entry.winnerName} ganhou';
+
+String _resultDate(DateTime instant) {
+  final at = instant.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(at.day)}/${two(at.month)}/${at.year}'
+      ' · ${two(at.hour)}:${two(at.minute)}:${two(at.second)}';
 }

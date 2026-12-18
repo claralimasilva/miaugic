@@ -67,6 +67,7 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   int _tab = 0;
   final _updater = MiaugicAppUpdater();
   final _updateCheck = GlobalKey<MiaugicUpdateCheckState>();
+  final _mesa = GlobalKey<MiaugicMesaPageState>();
   bool _immersiveRequested = false;
   bool _immersiveSent = false;
 
@@ -151,10 +152,21 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
                         color: theme.colorScheme.primary,
                       ),
                       const SizedBox(width: 9),
-                      const Text('Miaugic'),
+                      const Flexible(
+                        child: Text(
+                          'Miaugic',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
                   actions: [
+                    IconButton(
+                      tooltip: 'Resultados das partidas',
+                      onPressed: () => _mesa.currentState?.showResults(),
+                      icon: const Icon(Icons.emoji_events_outlined),
+                    ),
                     if (!kIsWeb &&
                         defaultTargetPlatform == TargetPlatform.android)
                       IconButton(
@@ -178,6 +190,8 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
             index: fullTable ? 0 : _tab,
             children: [
               MiaugicMesaPage(
+                key: _mesa,
+                resultsInParent: true,
                 onOpenRules: () => _select(1),
                 fullTable: fullTable,
               ),

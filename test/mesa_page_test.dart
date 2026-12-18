@@ -230,7 +230,7 @@ void main() {
     );
   });
 
-  testWidgets('six seats fit a narrow phone; reset is explicitly undoable', (
+  testWidgets('six seats fit a narrow phone; reset clears undo', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -259,8 +259,15 @@ void main() {
     await _tap(tester, reset);
     await _tap(tester, find.widgetWithText(FilledButton, 'Reiniciar'));
     expect(_shownLife(tester, 6), '30');
-    await _tap(tester, find.byTooltip('Desfazer'));
-    expect(_shownLife(tester, 6), '31');
+    expect(
+      tester
+          .widget<IconButton>(
+            find.widgetWithIcon(IconButton, Icons.undo_rounded),
+          )
+          .onPressed,
+      isNull,
+    );
+
     expect(tester.takeException(), isNull);
   });
 
