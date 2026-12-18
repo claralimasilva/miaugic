@@ -1,15 +1,22 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/main.dart';
 import 'package:miaugic/mesa_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Future<void> _show(WidgetTester tester, {bool horizontal = false}) async {
+const _prefsKey = 'miaugic.mesao.v1';
+
+Future<void> _show(WidgetTester tester, {bool fullTable = false}) async {
   await tester.pumpWidget(
-    MaterialApp(
-      home: Scaffold(
-        body: MiaugicMesaPage(onOpenRules: () {}, fullTable: horizontal),
-      ),
-    ),
+    fullTable
+        ? MaterialApp(
+            home: Scaffold(
+              body: MiaugicMesaPage(onOpenRules: () {}, fullTable: true),
+            ),
+          )
+        : const MiaugicApp(),
   );
   await tester.pumpAndSettle();
 }
@@ -29,7 +36,7 @@ Future<void> _dismiss(WidgetTester tester, Finder content) async {
 Future<void> _rename(WidgetTester tester, int player, String name) async {
   await _tap(tester, find.byKey(ValueKey('player-details-$player')));
   await _tap(tester, find.text('Editar nome'));
-  await tester.enterText(find.byType(TextField).hitTestable(), name);
+  await tester.enterText(find.byKey(const ValueKey('mesa-player-name')), name);
   await _tap(tester, find.text('Salvar nome'));
   await _dismiss(tester, find.text('Editar nome'));
 }
@@ -40,18 +47,36 @@ Future<void> _reset(WidgetTester tester) async {
   await _tap(tester, find.widgetWithText(FilledButton, 'Reiniciar'));
 }
 
-void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+Map<String, String> _card(String name) => {
+  'name': name,
+  'artist': 'Arte de teste',
+  'image': 'https://cards.scryfall.io/art_crop/front/c/b/cb30f933-1e1b-4b98-933e-81518c21c60d.jpg',
+  'source': 'https://scryfall.com/card/fixture/1',
+};
 
+void main() {
   testWidgets(
-    'name edits and undo preserve immutable move and result snapshots',
+    'portrait trophy from Regras confirms the survivor and preserves its commander snapshot',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(360, 800);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
+      SharedPreferences.setMockInitialValues({
+        _prefsKey: jsonEncode({
+          'table': {
+            'startingLife': 1,
+            'players': [
+              for (final life in [1, 0, 0, -1])
+                {'life': life, 'poison': 0, 'damage': <String, int>{}},
+            ],
+          },
+          'seatArt': {'0': _card('Comandante A')},
+          'partnerArt': {'0': _card('Comandante B')},
+          'partnerSeats': [0],
+        }),
+      });
       await _show(tester);
-
       await _rename(tester, 1, 'Lia');
       await _tap(tester, find.byKey(const ValueKey('player-plus-1')));
       await _rename(tester, 1, 'Maju');
@@ -61,74 +86,129 @@ void main() {
       expect(find.text('Desfeito: Lia · Vida'), findsOneWidget);
       await _dismiss(tester, find.text('Histórico da mesa'));
 
-      await _tap(tester, find.byTooltip('Resultados das partidas'));
-      expect(find.text('Nenhum resultado registrado.'), findsOneWidget);
-      await _tap(tester, find.text('Finalizar partida'));
-      expect(
-        tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Confirmar resultado'),
-            )
-            .onPressed,
-        isNull,
+      await _tap(
+        tester,
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Regras'),
+        ),
       );
-      await _tap(tester, find.byType(DropdownButtonFormField<int>));
-      await _tap(tester, find.text('Jogador 1 · Maju').hitTestable());
-      await _tap(tester, find.text('Confirmar resultado'));
+      final trophy = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byTooltip('Resultados das partidas'),
+      );
+      await _tap(tester, trophy);
+      final results = find.text('Resultados das partidas');
+      expect(find.text('Maju é o único jogador com vida.'), findsOneWidget);
+      expect(
+        find.text('Comandante: Comandante A + Comandante B'),
+        findsOneWidget,
+      );
+      await _tap(tester, find.text('Registrar vitória'));
+      expect(find.text('Confirmar resultado?'), findsOneWidget);
+      expect(find.byType(DropdownButtonFormField<int>), findsNothing);
+      await _tap(tester, find.text('Cancelar'));
+      expect(find.text('Nenhum resultado registrado.'), findsOneWidget);
+      await _tap(tester, find.text('Registrar vitória'));
+      await _tap(tester, find.text('Salvar resultado'));
       expect(find.text('Maju ganhou'), findsOneWidget);
-      expect(find.text('Finalizar partida'), findsNothing);
+      expect(find.text('Registrar vitória'), findsNothing);
       expect(
         find.textContaining(RegExp(r'\d\d/\d\d/\d{4} · \d\d:\d\d:\d\d')),
         findsOneWidget,
       );
-      await _dismiss(tester, find.text('Resultados das partidas'));
-
+      await _dismiss(tester, results);
+      expect(
+        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+        1,
+      );
+      await _tap(
+        tester,
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Mesão'),
+        ),
+      );
       await _rename(tester, 1, 'Clara');
+      await _reset(tester);
+
+      await _tap(tester, find.byTooltip('Histórico da mesa'));
+      expect(find.text('Ainda não há alterações registradas.'), findsOneWidget);
+      await _dismiss(tester, find.text('Histórico da mesa'));
+      expect(
+        tester
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.undo_rounded),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      await _tap(tester, trophy);
+      expect(find.text('Maju ganhou'), findsOneWidget);
+      expect(
+        find.textContaining('Comandante A + Comandante B'),
+        findsOneWidget,
+      );
+      expect(find.text('Registrar vitória'), findsNothing);
+      await _dismiss(tester, results);
+      for (var i = 1; i <= 4; i++) {
+        await _tap(tester, find.byKey(ValueKey('player-minus-$i')));
+      }
+      await _tap(tester, trophy);
+      expect(find.text('Todos estão sem vida.'), findsOneWidget);
+      await _tap(tester, find.text('Registrar empate'));
+      await _tap(tester, find.text('Salvar resultado'));
+      expect(find.text('Empate'), findsOneWidget);
+      expect(find.text('Maju ganhou'), findsOneWidget);
+
+      final drawTile = find.widgetWithText(ListTile, 'Empate');
+      final deleteDraw = find.descendant(
+        of: drawTile,
+        matching: find.byTooltip('Apagar resultado'),
+      );
+      await _tap(tester, deleteDraw);
+      await _tap(tester, find.text('Cancelar'));
+      expect(find.text('Empate'), findsOneWidget);
+      await _tap(tester, deleteDraw);
+      await _tap(tester, find.text('Apagar registro'));
+      expect(find.text('Empate'), findsNothing);
+      expect(find.text('Maju ganhou'), findsOneWidget);
+      expect(find.text('Registrar empate'), findsNothing);
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
       await _show(tester);
-      expect(find.text('Clara'), findsOneWidget);
-      await _tap(tester, find.byTooltip('Resultados das partidas'));
+      await _tap(tester, trophy);
       expect(find.text('Maju ganhou'), findsOneWidget);
-      expect(find.text('Finalizar partida'), findsNothing);
-      await _dismiss(tester, find.text('Resultados das partidas'));
-
-      await _reset(tester);
-      await _tap(tester, find.byTooltip('Desfazer'));
-      await _tap(tester, find.byTooltip('Resultados das partidas'));
-      expect(find.text('Maju ganhou'), findsOneWidget);
-      expect(find.text('Finalizar partida'), findsNothing);
-      await _dismiss(tester, find.text('Resultados das partidas'));
-
-      await _reset(tester);
-      await _tap(tester, find.byTooltip('Resultados das partidas'));
-      await _tap(tester, find.text('Finalizar partida'));
-      await _tap(tester, find.byType(DropdownButtonFormField<int>));
-      await _tap(tester, find.text('Empate').hitTestable());
-      await _tap(tester, find.text('Confirmar resultado'));
-      expect(find.text('Empate'), findsOneWidget);
-      expect(find.text('Maju ganhou'), findsOneWidget);
-      expect(find.text('Finalizar partida'), findsNothing);
+      expect(find.text('Empate'), findsNothing);
+      expect(find.text('Registrar empate'), findsNothing);
     },
   );
 
   testWidgets(
-    'landscape center menu can rename and see results without swipe',
+    'landscape center menu still opens names and the result archive',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(800, 360);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
-      await _show(tester, horizontal: true);
+      SharedPreferences.setMockInitialValues({});
+      await _show(tester, fullTable: true);
       await _tap(tester, find.byTooltip('Opções da mesa'));
       await _tap(tester, find.text('Nomes dos jogadores'));
       await _tap(tester, find.text('Jogador 2'));
-      await tester.enterText(find.byType(TextField), 'Bia');
+      await tester.enterText(
+        find.byKey(const ValueKey('mesa-player-name')),
+        'Bia',
+      );
       await _tap(tester, find.text('Salvar nome'));
       expect(find.text('Bia'), findsOneWidget);
       await _tap(tester, find.byTooltip('Opções da mesa'));
       await _tap(tester, find.text('Resultados das partidas'));
-      expect(find.text('Finalizar partida'), findsOneWidget);
+      expect(find.text('Nenhum resultado registrado.'), findsOneWidget);
+      expect(find.textContaining('quando só um jogador'), findsOneWidget);
+      expect(find.text('Registrar vitória'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

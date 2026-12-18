@@ -39,6 +39,74 @@ void main() {
     expect(result.playedAt.isUtc, isTrue);
   });
 
+  test('archived decks are normalized, immutable and aligned to seats', () {
+    final decks = ['  Gatos\n de Selva  ', '🐱' * 182, '   ', 'Banco extra'];
+    final outcome = MesaMatchResult(
+      id: 'decks-1',
+      playedAt: _base,
+      playerNames: ['Lia', 'Bia', null],
+      winnerSeat: 1,
+      playerDecks: decks,
+    );
+    decks[1] = 'Mudou';
+    expect(() => outcome.playerDecks[1] = null, throwsUnsupportedError);
+    final restored = MesaMatchResult.tryFromJson(
+      jsonDecode(jsonEncode(outcome)),
+    )!;
+    expect(restored.playerDecks, [
+      'Gatos de Selva',
+      '🐱' * mesaDeckNameLimit,
+      null,
+    ]);
+    expect(restored.winnerDeck, '🐱' * mesaDeckNameLimit);
+    expect(restored.winnerName, 'Bia');
+  });
+
+  test('legacy and malformed optional decks never erase a valid result', () {
+    final old = _outcome('old').toJson();
+    expect(old.containsKey('playerDecks'), isFalse);
+    final restored = MesaMatchResult.tryFromJson(old)!;
+    expect(restored.playerDecks, [null, null]);
+    expect(restored.winnerDeck, isNull);
+    for (final decks in [
+      'wrong',
+      [5],
+      [null, '   '],
+    ]) {
+      final result = MesaMatchResult.tryFromJson({
+        ...old,
+        'playerDecks': decks,
+      })!;
+      expect(result.playerDecks, [null, null]);
+      expect(result.winnerName, 'Rafa');
+    }
+    final partial = MesaMatchResult.tryFromJson({
+      ...old,
+      'playerDecks': ['Dragões'],
+    })!;
+    expect(partial.playerDecks, ['Dragões', null]);
+    expect(partial.winnerDeck, 'Dragões');
+    final draw = MesaMatchResult.tryFromJson({
+      ...partial.toJson(),
+      'winnerSeat': null,
+    })!;
+    expect(draw.winnerDeck, isNull);
+  });
+
+  test('removing an archived match affects only the requested stable ID', () {
+    final results = MesaMatchResults()
+      ..record(_outcome('old'))
+      ..record(_outcome('new', minute: 1))
+      ..record(_outcome('keep', minute: 2));
+    expect(results.remove('nonexistent'), isFalse);
+    expect(results.remove('new'), isTrue);
+    expect(results.remove('new'), isFalse);
+    final reopened = MesaMatchResults()
+      ..restore(jsonDecode(jsonEncode(results.toJson())));
+    expect(reopened.newestFirst.map((row) => row.id), ['keep', 'old']);
+    expect(reopened.record(_outcome('old', minute: 5)), isFalse);
+  });
+
   test('draw explicit; corrupt data are skipped and cannot become draws', () {
     final draw = MesaMatchResult(
       id: 'draw',

@@ -1,19 +1,25 @@
 /// Local match results, independent of the current table and its undo stack.
 const mesaPlayerNameLimit = 40;
+const mesaDeckNameLimit = 180;
 
 final _nameControls = RegExp(r'[\x00-\x1F\x7F\u202A-\u202E\u2066-\u2069]');
 final _nameWhitespace = RegExp(r'\s+');
 final _validResultId = RegExp(r'^[a-zA-Z0-9_.:-]{1,128}$');
 
 /// Normalizes user-entered names without splitting UTF-16 surrogate pairs.
-String? normalizeMesaPlayerName(String? name) {
+String? normalizeMesaPlayerName(String? name) =>
+    _normalizeMesaLabel(name, mesaPlayerNameLimit);
+
+String? normalizeMesaDeckName(String? name) =>
+    _normalizeMesaLabel(name, mesaDeckNameLimit);
+
+String? _normalizeMesaLabel(String? name, int limit) {
   final clean = (name ?? '')
       .replaceAll(_nameControls, ' ')
       .replaceAll(_nameWhitespace, ' ')
       .trim();
   if (clean.isEmpty) return null;
-  return String.fromCharCodes(clean.runes.take(mesaPlayerNameLimit))
-      .trimRight();
+  return String.fromCharCodes(clean.runes.take(limit)).trimRight();
 }
 
 String mesaPlayerDisplayName(String? name, int seat) =>
@@ -25,10 +31,19 @@ class MesaMatchResult {
     required DateTime playedAt,
     required List<String?> playerNames,
     required this.winnerSeat,
+    List<String?>? playerDecks,
   }) : playedAt = playedAt.toUtc(),
        playerNames = List.unmodifiable([
          for (final (seat, name) in playerNames.indexed)
            mesaPlayerDisplayName(name, seat),
+       ]),
+       playerDecks = List.unmodifiable([
+         for (var seat = 0; seat < playerNames.length; seat++)
+           normalizeMesaDeckName(
+             playerDecks != null && seat < playerDecks.length
+                 ? playerDecks[seat]
+                 : null,
+           ),
        ]) {
     if (!_validResultId.hasMatch(id)) {
       throw ArgumentError.value(id, 'id', 'Invalid match ID');
@@ -58,6 +73,9 @@ class MesaMatchResult {
   /// Immutable names as they appeared when this match was saved.
   final List<String> playerNames;
 
+  /// Immutable commander labels, aligned with the participant seats.
+  final List<String?> playerDecks;
+
   /// Zero-based. Null is an explicitly recorded draw.
   final int? winnerSeat;
 
@@ -66,10 +84,16 @@ class MesaMatchResult {
     return winner == null ? null : playerNames[winner];
   }
 
+  String? get winnerDeck {
+    final winner = winnerSeat;
+    return winner == null ? null : playerDecks[winner];
+  }
+
   Map<String, Object?> toJson() => {
     'id': id,
     'playedAt': playedAt.toIso8601String(),
     'playerNames': playerNames,
+    if (playerDecks.any((deck) => deck != null)) 'playerDecks': playerDecks,
     'winnerSeat': winnerSeat,
   };
 
@@ -83,6 +107,7 @@ class MesaMatchResult {
     final playedAt = DateTime.tryParse(raw['playedAt'] as String);
     final names = raw['playerNames'];
     final winner = raw['winnerSeat'];
+    final decks = raw['playerDecks'];
     if (playedAt == null ||
         names is! List ||
         names.length < 2 ||
@@ -97,6 +122,13 @@ class MesaMatchResult {
         playedAt: playedAt,
         playerNames: names.cast<String?>(),
         winnerSeat: winner as int?,
+        // Optional malformed deck entries do not discard a valid winner/date.
+        playerDecks: decks is List
+            ? [
+                for (final deck in decks.take(names.length))
+                  deck is String ? deck : null,
+              ]
+            : null,
       );
     } on ArgumentError {
       return null;
@@ -118,6 +150,14 @@ class MesaMatchResults {
     _items.add(result);
     _sortAndTrim();
     return _ids.contains(result.id);
+  }
+
+  /// Deletes only this saved result. Whether the live table already finished
+  /// is tracked separately by the caller and is not affected by this action.
+  bool remove(String id) {
+    if (!_ids.remove(id)) return false;
+    _items.removeWhere((result) => result.id == id);
+    return true;
   }
 
   /// Restores a single list, keeping useful rows when others are malformed.

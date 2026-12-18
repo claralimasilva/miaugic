@@ -121,6 +121,11 @@ class MesaHistory {
   bool get truncated => _truncated;
   List<MesaHistoryEntry> get newestFirst => _entries.reversed.toList();
 
+  void clear() {
+    _entries.clear();
+    _truncated = false;
+  }
+
   void add(MesaHistoryEntry entry) {
     if (_entries.length >= limit) {
       _entries.removeAt(0);

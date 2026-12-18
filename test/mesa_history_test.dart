@@ -152,7 +152,7 @@ void main() {
   });
 
   testWidgets(
-    'landscape menu opens history; reset makes an undoable boundary',
+    'landscape reset clears only the active move log and disables undo',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(780, 400);
@@ -175,19 +175,14 @@ void main() {
       await _tap(tester, find.widgetWithText(FilledButton, 'Reiniciar'));
       expect(_life(tester, 3), '40');
       await _tap(tester, menu);
-      await _tap(tester, find.text('Desfazer'));
-      expect(_life(tester, 3), '41');
-      await _tap(tester, menu);
-      await _tap(tester, find.text('Histórico da mesa'));
-      expect(find.text('Desfeito: Nova partida'), findsOneWidget);
-      expect(find.text('Nova partida'), findsOneWidget);
-      final oldLife = find.text('Jogador 3 · Vida');
-      await tester.scrollUntilVisible(
-        oldLife,
-        80,
-        scrollable: find.byType(Scrollable).last,
+      final undo = find.ancestor(
+        of: find.text('Desfazer'),
+        matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
       );
-      expect(oldLife, findsOneWidget);
+      expect(tester.widget<PopupMenuItem>(undo).enabled, isFalse);
+      await _tap(tester, find.text('Histórico da mesa'));
+      expect(find.text('Ainda não há alterações registradas.'), findsOneWidget);
+      expect(find.text('Jogador 3 · Vida'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
