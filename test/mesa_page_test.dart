@@ -40,6 +40,65 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('life adjustment flashes per seat and sign, then expires', (
+    tester,
+  ) async {
+    Finder badge(int player) =>
+        find.byKey(ValueKey('player-life-streak-$player'));
+    String? signed(int player) => tester.widget<Text>(badge(player)).data;
+    await _show(tester);
+
+    for (var amount = 1; amount <= 5; amount++) {
+      if (amount == 1) {
+        await tester.tap(_minus(1));
+      } else {
+        // The badge sits on the touch region, but must not eat rapid taps.
+        await tester.tapAt(tester.getCenter(badge(1)));
+      }
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(signed(1), '−$amount');
+      expect(_shownLife(tester, 1), '${40 - amount}');
+    }
+
+    await tester.tap(_plus(2));
+    await tester.pump();
+    expect(signed(2), '+1');
+    expect(signed(1), '−5');
+    await tester.tap(_plus(1));
+    await tester.pump();
+    expect(signed(1), '+1');
+    expect(_shownLife(tester, 1), '36');
+
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.tap(_plus(1));
+    await tester.pump();
+    expect(signed(1), '+2');
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(badge(2), findsNothing);
+    expect(signed(1), '+2');
+
+    await tester.pump(const Duration(milliseconds: 699));
+    expect(signed(1), '+2');
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(badge(1), findsNothing);
+    expect(_shownLife(tester, 1), '37');
+    expect(_shownLife(tester, 2), '41');
+
+    await tester.longPress(_minus(1));
+    await tester.pump();
+    expect(signed(1), '−5');
+    expect(_shownLife(tester, 1), '32');
+    await _tap(tester, find.byTooltip('Desfazer'));
+    expect(badge(1), findsNothing);
+    expect(_shownLife(tester, 1), '37');
+
+    await tester.tap(_plus(1));
+    await tester.pump();
+    expect(signed(1), '+1');
+    await _tap(tester, find.byTooltip('Configurar mesa'));
+    expect(badge(1), findsNothing);
+  });
+
   testWidgets(
     'direct card controls expose zeroes, sources and life correction',
     (tester) async {

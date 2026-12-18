@@ -88,6 +88,9 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _undo = <_Table>[];
   final _undoEvents = <MesaHistoryEntry?>[];
   final _history = MesaHistory();
+  final _lifeStreaks = <int, int>{};
+  final _lifeStreakTimers = <int, Timer>{};
+  static const _lifeStreakDuration = Duration(milliseconds: 1400);
   SharedPreferences? _preferences;
   bool _ready = false;
   bool _storageError = false;
@@ -106,6 +109,34 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
   void initState() {
     super.initState();
     unawaited(_restore());
+  }
+
+  @override
+  void dispose() {
+    _clearLifeStreaks();
+    super.dispose();
+  }
+
+  void _clearLifeStreaks() {
+    for (final timer in _lifeStreakTimers.values) {
+      timer.cancel();
+    }
+    _lifeStreakTimers.clear();
+    _lifeStreaks.clear();
+  }
+
+  void _showLifeStreak(int index, int delta) {
+    _lifeStreakTimers.remove(index)?.cancel();
+    final previous = _lifeStreaks[index];
+    _lifeStreaks[index] =
+        delta.abs() == 1 && previous != null && previous.sign == delta.sign
+        ? previous + delta
+        : delta;
+    _lifeStreakTimers[index] = Timer(_lifeStreakDuration, () {
+      if (!mounted) return;
+      _lifeStreakTimers.remove(index);
+      setState(() => _lifeStreaks.remove(index));
+    });
   }
 
   Future<void> _restore() async {
@@ -190,6 +221,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
 
   void _undoMove() {
     if (_undo.isEmpty) return;
+    _clearLifeStreaks();
     setState(() {
       _table = _undo.removeLast();
       final at = DateTime.now();
@@ -208,6 +240,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
 
   void _life(int index, int delta) {
     if (delta == 0) return;
+    _showLifeStreak(index, delta);
     final player = _table.players[index];
     final life = player.life + delta;
     _replacePlayer(
@@ -321,6 +354,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   Future<void> _openSettings() async {
+    if (_lifeStreaks.isNotEmpty) setState(_clearLifeStreaks);
     final result = await showDialog<({int count, int life, bool reset})>(
       context: context,
       builder: (_) => _MesaSettings(
@@ -447,6 +481,7 @@ class _MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 color: _seats[index],
                 player: _table.players[index],
                 fullTable: widget.fullTable,
+                lifeStreak: _lifeStreaks[index],
                 change: (delta) => _life(index, delta),
                 openDetails: () => _openDetails(index),
                 openPoison: () => _openDetails(index, _SeatDetails.poison),
@@ -604,6 +639,7 @@ class _Seat extends StatelessWidget {
     required this.color,
     required this.player,
     required this.fullTable,
+    required this.lifeStreak,
     required this.change,
     required this.openDetails,
     required this.openPoison,
@@ -614,6 +650,7 @@ class _Seat extends StatelessWidget {
   final Color color;
   final _Player player;
   final bool fullTable;
+  final int? lifeStreak;
   final ValueChanged<int> change;
   final VoidCallback openDetails, openPoison, openCommander;
 
@@ -888,24 +925,69 @@ class _Seat extends StatelessWidget {
       hint: 'Pressione e segure para ajustar 5',
       onTap: tap,
       onLongPress: longPress,
-      excludeSemantics: true,
       child: InkWell(
         key: ValueKey('player-${increase ? "plus" : "minus"}-$number'),
         onTap: tap,
         onLongPress: longPress,
-        child: Align(
-          alignment: Alignment(increase ? .85 : -.85, 0),
-          child: FractionallySizedBox(
-            widthFactor: .47,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Icon(
-                increase ? Icons.add_rounded : Icons.remove_rounded,
-                size: fullTable ? (compact ? 22 : 30) : (compact ? 29 : 45),
-                color: fullTable ? color.withValues(alpha: .74) : color,
+        excludeFromSemantics: true,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Align(
+              alignment: Alignment(increase ? .85 : -.85, 0),
+              child: FractionallySizedBox(
+                widthFactor: .47,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Icon(
+                    increase ? Icons.add_rounded : Icons.remove_rounded,
+                    size: fullTable ? (compact ? 22 : 30) : (compact ? 29 : 45),
+                    color: fullTable ? color.withValues(alpha: .74) : color,
+                  ),
+                ),
               ),
             ),
-          ),
+            if (lifeStreak case final streak? when (streak > 0) == increase)
+              IgnorePointer(
+                child: Align(
+                  alignment: Alignment(increase ? .85 : -.85, -.68),
+                  child: FractionallySizedBox(
+                    widthFactor: .65,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Semantics(
+                        liveRegion: true,
+                        label:
+                            'Jogador $number: ajuste de vida ${streak > 0 ? '+' : '−'}${streak.abs()}',
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              '${streak > 0 ? '+' : '−'}${streak.abs()}',
+                              key: ValueKey('player-life-streak-$number'),
+                              style: TextStyle(
+                                color: color.computeLuminance() > .179
+                                    ? const Color(0xff000000)
+                                    : const Color(0xffffffff),
+                                fontWeight: FontWeight.w900,
+                                fontSize: compact ? 14 : 19,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
