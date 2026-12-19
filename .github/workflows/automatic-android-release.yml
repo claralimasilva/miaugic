@@ -134,7 +134,9 @@ jobs:
           if [[ -n "$beta_tag" ]]; then
             gh release download "$beta_tag" --repo "$GITHUB_REPOSITORY" --pattern Miaugic-Beta.apk --output "$files/beta.apk"
             "$apksigner" verify --print-certs "$files/beta.apk" > "$files/beta-certs"
-            mapfile -t beta_signers < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$files/beta-certs")
+            [[ "$(grep -v '^Source Stamp Signer certificate SHA-256 digest:' "$files/beta-certs" | grep -c 'certificate SHA-256 digest:' || true)" == 1 ]] ||
+              { echo "::error::Expected one APK signing certificate."; exit 1; }
+            mapfile -t beta_signers < <(sed -nE 's/^(Signer #[0-9]+|V[1-4](\.[0-9]+)? Signer( #[0-9]+)?:?) certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\4/p' "$files/beta-certs")
             [[ ${#beta_signers[@]} -eq 1 && "${beta_signers[0],,}" == "$expected" ]] ||
               { echo "::error::This key differs from the latest signed private beta."; exit 1; }
             "${apksigner%/*}/aapt" dump badging "$files/beta.apk" > "$files/beta-badging"
@@ -150,7 +152,9 @@ jobs:
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
             --out dist/miaugic.apk build/app/outputs/flutter-apk/app-release.apk
           "$apksigner" verify --verbose --print-certs dist/miaugic.apk > "$files/verified"
-          mapfile -t signers < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$files/verified")
+          [[ "$(grep -v '^Source Stamp Signer certificate SHA-256 digest:' "$files/verified" | grep -c 'certificate SHA-256 digest:' || true)" == 1 ]] ||
+            { echo "::error::Expected one APK signing certificate."; exit 1; }
+          mapfile -t signers < <(sed -nE 's/^(Signer #[0-9]+|V[1-4](\.[0-9]+)? Signer( #[0-9]+)?:?) certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\4/p' "$files/verified")
           [[ ${#signers[@]} -eq 1 && "${signers[0],,}" == "$expected" ]] || { echo "::error::Unexpected APK signer."; exit 1; }
           "${apksigner%/*}/aapt" dump badging dist/miaugic.apk > "$files/badging"
           grep -Fq "package: name='$PACKAGE' versionCode='$VERSION_CODE' versionName='$VERSION'" "$files/badging"
