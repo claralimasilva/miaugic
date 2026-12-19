@@ -36,7 +36,7 @@ class MesaSessionSetupDialog extends StatefulWidget {
 }
 
 class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
-  late var _seats = widget.seats;
+  late int _seats = widget.seats;
   late final _names = List.generate(
     6,
     (seat) => TextEditingController(

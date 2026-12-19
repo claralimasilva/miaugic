@@ -122,16 +122,17 @@ class MesaMatchResult {
         (winner != null && winner is! int)) {
       return null;
     }
+    final winnerIndex = winner is int ? winner : null;
     try {
       return MesaMatchResult(
         id: raw['id'] as String,
         playedAt: playedAt,
         playerNames: names.cast<String?>(),
-        winnerSeat: winner as int?,
+        winnerSeat: winnerIndex,
         session: MesaSessionReport.tryFromJson(
           raw['session'],
           seats: names.length,
-          winnerSeat: winner as int?,
+          winnerSeat: winnerIndex,
         ),
         // Optional malformed deck entries do not discard a valid winner/date.
         playerDecks: decks is List
