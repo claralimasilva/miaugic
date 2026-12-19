@@ -4,7 +4,7 @@ A branch principal é `main`. Abra PRs a partir de branches como `batch/02-colec
 
 ## Primeiro, teste em privado
 
-Distribua o APK de teste fora de Releases. Deixe `MIAUGIC_RELEASE_ENABLED` inexistente ou diferente de `true` até decidir que o Miaugic está pronto para publicação. Um APK assinado para depuração não pode ser atualizado por cima com outra chave Android; exporte os dados antes de desinstalar essa versão de teste, ou teste desde o começo com a mesma chave que usará nos APKs oficiais.
+Distribua o APK de teste fora de Releases. Versões abaixo de `1.0.0` nunca são publicadas como estáveis. Um APK assinado para depuração não pode ser atualizado por cima com outra chave Android; exporte os dados antes de desinstalar essa versão de teste, ou teste desde o começo com a mesma chave que usará nos APKs oficiais.
 
 ## Linha privada atualizável
 
@@ -34,9 +34,9 @@ antigos sem exportação só mostram os dados dentro da instalação original.
 
 ## Habilitar as próximas publicações
 
-A linha estável reutiliza **os quatro segredos e a variável de certificado do mesmo ambiente `miaugic-private-beta`**, sem recriar ou copiar a chave para outro lugar. O workflow confere a assinatura e o pacote do último beta privado assinado; a versão estável deve ter `versionCode` maior. Assim a instalação pode atualizar por cima dessa linha sem apagar os dados.
+A linha estável reutiliza **os quatro segredos e a variável de certificado do mesmo ambiente `miaugic-private-beta`**, sem recriar ou copiar a chave para outro lugar. Se existir beta publicado na linha de assinatura permanente, o workflow exige o mesmo pacote, o mesmo certificado e um `versionCode` maior. Sem um beta nessa linha, a primeira versão estável usa diretamente a chave permanente já configurada; ela não consegue importar automaticamente dados dos betas antigos com outro pacote ou chave.
 
-Quando for a hora de publicar a primeira estável, incremente o número visível e o código em `pubspec.yaml` (por exemplo, `1.0.0+1100` se o último beta tem código menor). Configure apenas o controle de publicação `MIAUGIC_RELEASE_ENABLED=true` em **Settings → Secrets and variables → Actions → Variables**. Mantenha esse controle desligado durante o beta. O repositório continua privado. Aumente versão e código em cada release e use a proteção de `main` para exigir o check `flutter`.
+A primeira estável é `1.0.0` (`versionCode` 2000). Os próximos lançamentos exigem aumento dos dois números em `pubspec.yaml`, após a verificação em `main`. O repositório continua privado. Para pausar a distribuição, configure a variável de repositório `MIAUGIC_RELEASE_ENABLED=false` em **Settings → Secrets and variables → Actions → Variables**. Use a proteção de `main` para exigir o check `flutter`.
 
 ## O que sai
 

@@ -18,7 +18,7 @@ env:
 jobs:
   build:
     if: >-
-      vars.MIAUGIC_RELEASE_ENABLED == 'true' &&
+      vars.MIAUGIC_RELEASE_ENABLED != 'false' &&
       github.repository == 'claralimasilva/miaugic' &&
       github.event.repository.private &&
       github.event.workflow_run.conclusion == 'success' &&
@@ -82,8 +82,8 @@ jobs:
 
           versions = re.findall(r'^version:\s+(\S+)[ \t]*$', Path('pubspec.yaml').read_text(), re.MULTILINE)
           match = re.fullmatch(r'((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\+([1-9][0-9]*)', versions[0]) if len(versions) == 1 else None
-          if not match or not (1 <= int(match[2]) <= 2_100_000_000):
-              raise SystemExit('Expected an explicit stable pubspec version like 0.1.1+2.')
+          if not match or int(match[1].split('.')[0]) < 1 or not (1 <= int(match[2]) <= 2_100_000_000):
+              raise SystemExit('Stable releases require version 1.0.0 or later and a valid Android build code.')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
               print(f'version={match[1]}', f'version_code={match[2]}', sep='\n', file=out)
           PY
@@ -124,25 +124,27 @@ jobs:
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
           [[ -x "$apksigner" ]]
-          # The first stable APK must update the newest signed private beta in place.
+          # Check continuity whenever a beta on the permanent signing line exists.
           beta_releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
           beta_tag="$(jq -r '
             add // [] | map(select(.draft == false and .prerelease == true and
-              (.tag_name | test("^miaugic-private-beta-[1-9][0-9]*$")) and
-              any(.assets[]; .name == "Miaugic-Beta.apk" and .state == "uploaded"))) |
+              (.tag_name | test("^miaugic-private-beta-[1-9][0-9]*$")))) |
             sort_by(.tag_name | split("-") | last | tonumber) | last | .tag_name // empty
           ' <<< "$beta_releases")"
-          [[ -n "$beta_tag" ]] || { echo "::error::Publish and validate a signed private beta first."; exit 1; }
-          gh release download "$beta_tag" --repo "$GITHUB_REPOSITORY" --pattern Miaugic-Beta.apk --output "$files/beta.apk"
-          "$apksigner" verify --print-certs "$files/beta.apk" > "$files/beta-certs"
-          mapfile -t beta_signers < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$files/beta-certs")
-          [[ ${#beta_signers[@]} -eq 1 && "${beta_signers[0],,}" == "$expected" ]] ||
-            { echo "::error::This key differs from the latest signed private beta."; exit 1; }
-          "${apksigner%/*}/aapt" dump badging "$files/beta.apk" > "$files/beta-badging"
-          beta_package="$(awk -F"'" '/^package: name=/ { print $2; exit }' "$files/beta-badging")"
-          beta_code="$(awk -F"'" '/^package: name=/ { print $4; exit }' "$files/beta-badging")"
-          [[ "$beta_package" == "$PACKAGE" && "$beta_code" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE > beta_code )) ||
-            { echo "::error::Stable APK needs the beta package and a versionCode above $beta_code."; exit 1; }
+          if [[ -n "$beta_tag" ]]; then
+            gh release download "$beta_tag" --repo "$GITHUB_REPOSITORY" --pattern Miaugic-Beta.apk --output "$files/beta.apk"
+            "$apksigner" verify --print-certs "$files/beta.apk" > "$files/beta-certs"
+            mapfile -t beta_signers < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$files/beta-certs")
+            [[ ${#beta_signers[@]} -eq 1 && "${beta_signers[0],,}" == "$expected" ]] ||
+              { echo "::error::This key differs from the latest signed private beta."; exit 1; }
+            "${apksigner%/*}/aapt" dump badging "$files/beta.apk" > "$files/beta-badging"
+            beta_package="$(awk -F"'" '/^package: name=/ { print $2; exit }' "$files/beta-badging")"
+            beta_code="$(awk -F"'" '/^package: name=/ { print $4; exit }' "$files/beta-badging")"
+            [[ "$beta_package" == "$PACKAGE" && "$beta_code" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE > beta_code )) ||
+              { echo "::error::Stable APK needs the beta package and a versionCode above $beta_code."; exit 1; }
+          else
+            echo "::notice::No beta on the permanent signing line; this is a fresh installation for legacy beta users."
+          fi
           mkdir -p dist
           "$apksigner" sign --v4-signing-enabled false --ks "$files/miaugic.jks" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
@@ -167,7 +169,7 @@ jobs:
 
   publish:
     needs: build
-    if: vars.MIAUGIC_RELEASE_ENABLED == 'true' && github.event.repository.private
+    if: vars.MIAUGIC_RELEASE_ENABLED != 'false' && github.event.repository.private
     environment: miaugic-private-beta
     permissions:
       contents: write
