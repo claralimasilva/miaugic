@@ -56,7 +56,10 @@ void main() {
       local.record(_match(i, id: 'mesa-$i'));
     }
     final before = local.toJson();
-    expect(() => mergeMesaResultsBackup(local, [_match(500)]), throwsStateError);
+    expect(
+      () => mergeMesaResultsBackup(local, [_match(500)]),
+      throwsStateError,
+    );
     expect(local.toJson(), before);
   });
 }

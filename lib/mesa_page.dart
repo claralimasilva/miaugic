@@ -571,7 +571,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       'createDocument',
       encodeMesaResultsBackup(_results),
     );
-    return saved == true ? 'Cópia de vitórias salva no arquivo escolhido.' : null;
+    return saved == true
+        ? 'Cópia de vitórias salva no arquivo escolhido.'
+        : null;
   }
 
   Future<String?> _importResults(BuildContext sheetContext) async {

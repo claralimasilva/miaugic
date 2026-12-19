@@ -6,11 +6,9 @@ const _format = 'miaugic.match-results';
 const mesaResultsBackupMaxBytes = 2 * 1024 * 1024;
 
 String encodeMesaResultsBackup(MesaMatchResults results) =>
-    const JsonEncoder.withIndent('  ').convert({
-      'format': _format,
-      'version': 1,
-      'results': results.toJson(),
-    });
+    const JsonEncoder.withIndent(
+      '  ',
+    ).convert({'format': _format, 'version': 1, 'results': results.toJson()});
 
 List<MesaMatchResult> decodeMesaResultsBackup(List<int> bytes) {
   if (bytes.length > mesaResultsBackupMaxBytes) {
