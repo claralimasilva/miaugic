@@ -31,8 +31,11 @@ void main() {
         expect(request.headers['Authorization'], 'Bearer test-token');
         if (request.method == 'GET') {
           expect(request.url.queryParameters['owner_id'], 'eq.owner-a');
-          return http.Response('[{"revision":2,"payload":{"format":'
-              '"miaugic.match-results","version":1,"results":[]}}]', 200);
+          return http.Response(
+            '[{"revision":2,"payload":{"format":'
+            '"miaugic.match-results","version":1,"results":[]}}]',
+            200,
+          );
         }
         expect(request.method, 'PATCH');
         expect(request.url.queryParameters['revision'], 'eq.2');
@@ -58,7 +61,10 @@ void main() {
         },
       ),
     );
-    expect(requestMethods, ['POST /auth/v1/oauth/token', 'GET /auth/v1/oauth/userinfo']);
+    expect(requestMethods, [
+      'POST /auth/v1/oauth/token',
+      'GET /auth/v1/oauth/userinfo',
+    ]);
     final remote = await cloud.read();
     expect(remote?.revision, 2);
     await cloud.save(

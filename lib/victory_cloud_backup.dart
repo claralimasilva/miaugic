@@ -47,10 +47,7 @@ class VictoryCloudBackup {
     final session = await _oauth.complete(attempt, callback);
     if (epoch != _epoch) throw StateError('A sessão mudou.');
     final user = session['user'] as Map;
-    _identity = (
-      id: user['id'] as String,
-      email: user['email'] as String,
-    );
+    _identity = (id: user['id'] as String, email: user['email'] as String);
     _accessToken = session['access_token'] as String;
   }
 
@@ -73,24 +70,25 @@ class VictoryCloudBackup {
     int? revision,
     Map<String, Object?>? data,
   }) async {
-    final request = http.Request(
-      method,
-      baseUrl.replace(
-        path: '/rest/v1/miaugic_victory_backups',
-        queryParameters: {
-          if (method != 'POST') 'owner_id': 'eq.$owner',
-          if (revision != null) 'revision': 'eq.$revision',
-          'select': method == 'GET' ? 'revision,payload' : 'revision',
-        },
-      ),
-    )
-      ..followRedirects = false
-      ..headers.addAll({
-        'apikey': publishableKey,
-        'Authorization': 'Bearer $token',
-        'Content-Type': 'application/json',
-        if (method != 'GET') 'Prefer': 'return=representation',
-      });
+    final request =
+        http.Request(
+            method,
+            baseUrl.replace(
+              path: '/rest/v1/miaugic_victory_backups',
+              queryParameters: {
+                if (method != 'POST') 'owner_id': 'eq.$owner',
+                if (revision != null) 'revision': 'eq.$revision',
+                'select': method == 'GET' ? 'revision,payload' : 'revision',
+              },
+            ),
+          )
+          ..followRedirects = false
+          ..headers.addAll({
+            'apikey': publishableKey,
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+            if (method != 'GET') 'Prefer': 'return=representation',
+          });
     if (data != null) request.body = jsonEncode(data);
     final epoch = _epoch;
     final streamed = await httpClient
@@ -121,7 +119,9 @@ class VictoryCloudBackup {
   ({String owner, String token}) _session() {
     final owner = _identity?.id;
     final token = _accessToken;
-    if (owner == null || token == null) throw StateError('Entre na Conta Miau.');
+    if (owner == null || token == null) {
+      throw StateError('Entre na Conta Miau.');
+    }
     return (owner: owner, token: token);
   }
 

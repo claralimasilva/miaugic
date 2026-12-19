@@ -66,7 +66,8 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
     } on FormatException {
       notice = 'O backup da nuvem está inválido.';
     } catch (_) {
-      notice = 'Não foi possível concluir. Verifique a conexão e tente de novo.';
+      notice =
+          'Não foi possível concluir. Verifique a conexão e tente de novo.';
     } finally {
       if (mounted) {
         setState(() {
@@ -145,7 +146,10 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
     final existing = await widget.cloud.read();
     if (!mounted) return null;
     if (existing == null) return 'Não há backup nesta conta.';
-    if (!await _confirm('Apagar cópia?', 'As vitórias no celular serão mantidas.')) {
+    if (!await _confirm(
+      'Apagar cópia?',
+      'As vitórias no celular serão mantidas.',
+    )) {
       return null;
     }
     if (!mounted) return null;

@@ -834,10 +834,15 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                             : encodeMesaResultsBackup(_results),
                         restore: (results) async {
                           if (!mounted) return 'Abra o histórico novamente.';
-                          final merged = mergeMesaResultsBackup(_results, results);
+                          final merged = mergeMesaResultsBackup(
+                            _results,
+                            results,
+                          );
                           _persist();
                           await _writes;
-                          if (_storageError) return 'Não consegui salvar no celular. A cópia na nuvem continua disponível.';
+                          if (_storageError) {
+                            return 'Não consegui salvar no celular. A cópia na nuvem continua disponível.';
+                          }
                           return '${merged.added} partida(s) restaurada(s).';
                         },
                       ),
