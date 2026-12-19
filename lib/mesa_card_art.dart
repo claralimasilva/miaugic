@@ -150,8 +150,7 @@ class MesaArtSearch {
     }
 
     final uri = Uri.https('api.scryfall.com', '/cards/search', {
-      'q':
-          'name:"$name" (is:commander OR t:planeswalker) -is:universesbeyond lang:any',
+      'q': 'name:"$name" (is:commander OR t:planeswalker) lang:any',
       'unique': 'cards',
     });
     _nextRequest = now.add(const Duration(milliseconds: 150));

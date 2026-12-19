@@ -88,7 +88,7 @@ void main() {
           expect(uri.path, '/cards/search');
           expect(
             uri.queryParameters['q'],
-            'name:"Krenko" (is:commander OR t:planeswalker) -is:universesbeyond lang:any',
+            'name:"Krenko" (is:commander OR t:planeswalker) lang:any',
           );
           expect(headers['User-Agent'], contains('Miaugic'));
           expect(headers['Accept'], contains('application/json'));
@@ -107,6 +107,37 @@ void main() {
       expect(a.last.image.path, contains('/back/'));
     },
   );
+
+  for (final example in [
+    (name: "Tidus, Yuna's Guardian", slug: 'fic/5/tidus-yunas-guardian'),
+    (name: 'Commander Mustard', slug: 'clu/6/commander-mustard'),
+  ]) {
+    test('finds crossover card ${example.name} by name', () async {
+      final search = MesaArtSearch(
+        get: (uri, _) async {
+          expect(uri.queryParameters['q'], contains('name:"${example.name}"'));
+          expect(uri.queryParameters['q'], isNot(contains('universesbeyond')));
+          return http.Response(
+            jsonEncode({
+              'object': 'list',
+              'data': [
+                {
+                  'name': example.name,
+                  'scryfall_uri': 'https://scryfall.com/card/${example.slug}',
+                  'image_uris': {'art_crop': _crop},
+                  'artist': 'Artista de teste',
+                },
+              ],
+            }),
+            200,
+          );
+        },
+      );
+
+      final result = await search.search(example.name);
+      expect(result.single.name, example.name);
+    });
+  }
 
   test(
     '429 blocks retries until cooldown, then allows an explicit retry',
