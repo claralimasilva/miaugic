@@ -1,0 +1,22 @@
+# Conta Miau para o histórico do Miaugic (candidata)
+
+Este PR adiciona o adaptador Android e os controles do troféu, sem ativá-los em produção. O login e o backup ficam desativados sem os quatro parâmetros públicos do build; nenhuma sessão é salva em disco. A sessão pode precisar ser refeita se o Android encerrar o processo. A Conta Miau exige autenticação com sessão e consentimento próprios do app; `MiauAccountHooks` no Miau SDK não é um cliente OAuth/Supabase. O arquivo SQL é candidato, fora do caminho de migrações automáticas.
+
+## Configuração do build de homologação
+
+Usar somente `MIAUGIC_SUPABASE_URL`, `MIAUGIC_SUPABASE_PUBLISHABLE_KEY`, `MIAUGIC_OAUTH_CLIENT_ID` e `MIAUGIC_OAUTH_REDIRECT_URI` públicos. O callback deve ser `<applicationId>://conta-miau/callback`; registrar separadamente para cada identidade oficial/beta. Não usar configuração de um app diferente.
+
+## Próximas etapas
+
+1. Registrar cliente público **miaugic** separado no projeto compartilhado Conta Miau. Definir o URI do build final sem conflitar com o beta privado; reaproveitar fluxo oficial pelo navegador/PKCE e armazenamento seguro. Não embutir segredo de cliente nem chave de serviço. Registrar cliente e rota **somente** para `miaugic_victory_backups` na guarda OAuth, com consentimento prévio, preservando os demais apps.
+2. Expor no troféu **Fazer backup na nuvem** e **Restaurar backup** após login opcional. Nada sai do aparelho só por entrar na Conta Miau. Manter exportação/importação local. Enviar exclusivamente o envelope `miaugic.match-results` de `mesa_results_backup.dart` verificando tamanho e limite do arquivo; não enviar Mesão ativo, vida ou histórico de jogadas. Preservar quem venceu, quando e comandantes/parceiro já gravados.
+3. Para não substituir o backup remoto silenciosamente, obter a revisão e confirmar a substituição, usando atualização condicional pela revisão lida (zero linhas = mudou; recarregar e confirmar de novo). Restauração usa o decodificador e merge local de #4, recusa dados inválidos e excesso de partidas, nunca esvazia o histórico local. A saída da conta cancela a operação e não apaga vitórias; não aplicar resposta iniciada para sessão diferente. Permitir apagar o backup da nuvem separadamente.
+4. Antes do deploy, validar a visibilidade da tabela e a ordem da allowlist no PostgREST com o estado real da Conta Miau em homologação. O SQL candidato, isolado, não registra cliente nem libera rota. A política exige usuário proprietário **e** cliente autorizado do Miaugic. Sessões genéricas sem cliente não serão aceitas.
+
+## Matriz de validação antes de ligar
+
+- Sem login não há envio; sem rede Mesão e troféu continuam funcionando.
+- Contas A e B no mesmo app não acessam a linha uma da outra; outro app e sessão genérica são recusados inclusive com o mesmo usuário.
+- Backup de A, login no aparelho B, restauração preserva vencedor, data/hora, comandante/parceiro e registros locais; importar duas vezes não duplica; falha ou arquivo malformado não apaga o histórico.
+- Duas revisões concorrentes: uma não substitui a outra em silêncio. Testar sair/trocar conta durante upload e restore.
+- Confirmar remoção isolada da nuvem sem apagar vitórias locais e fluxo offline intacto.
