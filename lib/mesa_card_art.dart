@@ -315,26 +315,25 @@ class MesaArtSwipe extends StatefulWidget {
 
 class _MesaArtSwipeState extends State<MesaArtSwipe>
     with SingleTickerProviderStateMixin {
-  // 0 is centered, +1 just outside the bottom edge, -1 above the top edge.
+  // The life card moves; the four commands are fixed underneath it.
   late final _slide = AnimationController(
     vsync: this,
     lowerBound: -1,
     upperBound: 1,
-    value: widget.open ? 0 : 1,
+    value: widget.open ? -1 : 0,
     animationBehavior: AnimationBehavior.preserve,
   );
   double _travel = 1;
   double _distance = 0;
-  double _origin = 1;
-  double? _target;
+  double _origin = 0;
+  double _openDirection = -1;
   bool _pointerCanceled = false;
 
   @override
   void didUpdateWidget(covariant MesaArtSwipe oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.open != widget.open) {
-      final dismissUp = _target == -1 || _slide.value < 0;
-      _snap(widget.open ? 0 : (dismissUp ? -1 : 1));
+      _snap(widget.open ? _openDirection : 0);
     }
   }
 
@@ -345,94 +344,104 @@ class _MesaArtSwipeState extends State<MesaArtSwipe>
   }
 
   void _snap(double target) {
-    if (_target == target && _slide.isAnimating) return;
-    _target = target;
     if (MediaQuery.disableAnimationsOf(context)) {
       _slide.value = target;
-      return;
+    } else {
+      _slide.animateTo(
+        target,
+        duration: const Duration(milliseconds: 210),
+        curve: Curves.easeOutCubic,
+      );
     }
-    _slide.animateTo(
-      target,
-      duration: const Duration(milliseconds: 210),
-      curve: Curves.easeOutCubic,
-    );
   }
 
   void _start(DragStartDetails details) {
     _pointerCanceled = false;
     _slide.stop();
-    final comingFromAbove = _target == -1 || _slide.value < 0;
-    _target = null;
     _distance = 0;
-    if (!widget.open && comingFromAbove) _slide.value = 1;
     _origin = _slide.value;
   }
 
   void _update(DragUpdateDetails details) {
     _distance += details.delta.dy;
-    // Downward movement cannot open the panel; it does let a player reverse
-    // the preview and cancel an upward drag without activating other controls.
-    final offset = _origin + math.min(0.0, _distance) / _travel;
-    _slide.value = offset.clamp(widget.open ? -1.0 : 0.0, 1.0).toDouble();
+    final value = widget.open
+        ? _openDirection *
+              math.max(0.0, _origin.abs() - _distance.abs() / _travel)
+        : _origin + _distance / _travel;
+    _slide.value = value.clamp(-1.0, 1.0).toDouble();
   }
 
   void _end(DragEndDetails details) {
-    if (!_pointerCanceled && _distance < -20) {
-      _snap(widget.open ? -1 : 0);
-      widget.onSwipe();
-    } else {
+    if (_pointerCanceled || _distance.abs() < 20) {
       _cancel();
+      return;
     }
+    if (!widget.open) {
+      _openDirection = _distance < 0 ? -1.0 : 1.0;
+    }
+    widget.onSwipe();
   }
 
-  void _cancel() => _snap(widget.open ? 0 : 1);
+  void _cancel() => _snap(widget.open ? _openDirection : 0);
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      _travel = bounds.maxHeight / 2 + 52;
+      _travel = math.max(1.0, bounds.maxHeight * .78);
       return Listener(
         onPointerCancel: (_) {
-          // Flutter's drag recognizer can emit drag-end for an accepted
-          // pointer cancellation. Never commit such a gesture.
           _pointerCanceled = true;
           _cancel();
         },
         child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
+          behavior: HitTestBehavior.opaque,
           dragStartBehavior: DragStartBehavior.down,
           onVerticalDragStart: _start,
           onVerticalDragUpdate: _update,
           onVerticalDragEnd: _end,
           onVerticalDragCancel: _cancel,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              widget.child,
-              AnimatedBuilder(
-                animation: _slide,
-                child: widget.panel,
-                builder: (context, panel) {
-                  final offset = _slide.value;
-                  if (!widget.open && offset.abs() >= 1) {
-                    return const SizedBox.shrink();
-                  }
-                  final interactive = widget.open && offset.abs() < .03;
-                  return IgnorePointer(
-                    ignoring: !interactive,
-                    child: ExcludeSemantics(
-                      excluding: !interactive,
-                      child: Center(
+          child: AnimatedBuilder(
+            animation: _slide,
+            child: widget.child,
+            builder: (context, lifeCard) {
+              final offset = _slide.value;
+              final moving = offset.abs() > .001;
+              final panelReady = widget.open && offset.abs() > .97;
+              return ClipRect(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (moving || widget.open)
+                      Align(
+                        alignment: offset > 0
+                            ? Alignment.topCenter
+                            : Alignment.bottomCenter,
+                        child: IgnorePointer(
+                          ignoring: !panelReady,
+                          child: ExcludeSemantics(
+                            excluding: !panelReady,
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: _travel,
+                              child: widget.panel,
+                            ),
+                          ),
+                        ),
+                      ),
+                    IgnorePointer(
+                      ignoring: moving || widget.open,
+                      child: ExcludeSemantics(
+                        excluding: widget.open,
                         child: Transform.translate(
                           offset: Offset(0, _travel * offset),
-                          child: panel,
+                          child: lifeCard,
                         ),
                       ),
                     ),
-                  );
-                },
-              ),
-            ],
+                  ],
+                ),
+              );
+            },
           ),
         ),
       );
@@ -451,10 +460,12 @@ class MesaArtSheet extends StatefulWidget {
     required this.partnerSeats,
     required this.onPartnerToggle,
     this.initialSeat = 0,
+    this.initialEditingPartner = false,
   });
 
   final MesaArtSearch search;
   final int seats, initialSeat;
+  final bool initialEditingPartner;
   final Map<int, MesaCardArt> selected;
   final Map<int, MesaCardArt> partners;
   final Set<int> partnerSeats;
@@ -469,8 +480,11 @@ class _MesaArtSheetState extends State<MesaArtSheet> {
   final _query = TextEditingController();
   late final _selected = {...widget.selected};
   late final _partners = {...widget.partners};
-  late final _partnerSeats = {...widget.partnerSeats};
-  bool _editingPartner = false;
+  late final _partnerSeats = {
+    ...widget.partnerSeats,
+    if (widget.initialEditingPartner) widget.initialSeat,
+  };
+  late bool _editingPartner = widget.initialEditingPartner;
   late var _seat = widget.initialSeat;
   bool _busy = false, _didSearch = false;
   String? _error;

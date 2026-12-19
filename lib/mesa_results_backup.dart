@@ -6,9 +6,7 @@ const _format = 'miaugic.match-results';
 const mesaResultsBackupMaxBytes = 2 * 1024 * 1024;
 
 String encodeMesaResultsBackup(MesaMatchResults results) =>
-    const JsonEncoder.withIndent(
-      '  ',
-    ).convert({'format': _format, 'version': 1, 'results': results.toJson()});
+    jsonEncode({'format': _format, 'version': 1, 'results': results.toJson()});
 
 List<MesaMatchResult> decodeMesaResultsBackup(List<int> bytes) {
   if (bytes.length > mesaResultsBackupMaxBytes) {
@@ -26,7 +24,9 @@ List<MesaMatchResult> decodeMesaResultsBackup(List<int> bytes) {
   final ids = <String>{};
   for (final row in rows) {
     final result = MesaMatchResult.tryFromJson(row);
-    if (result == null || !ids.add(result.id)) {
+    if (result == null ||
+        (row is Map && row['session'] != null && result.session == null) ||
+        !ids.add(result.id)) {
       throw const FormatException('O arquivo contém um registro inválido.');
     }
     results.add(result);
@@ -68,6 +68,7 @@ String _identity(MesaMatchResult result) =>
         playerNames: result.playerNames,
         playerDecks: result.playerDecks,
         winnerSeat: result.winnerSeat,
+        session: result.session,
       ),
     );
   }

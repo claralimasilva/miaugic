@@ -168,69 +168,63 @@ void main() {
     },
   );
 
-  testWidgets(
-    'Fundo tracks the pointer and a canceled drag restores the seat',
-    (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(900, 600);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      await _show(tester, MesaArtSearch(get: (_, _) async => _results()));
-
-      final seat = find.byKey(const ValueKey('seat-orientation-4'));
-      final panel = find.byKey(const ValueKey('mesa-seat-background-4'));
-      final life = find.byKey(const ValueKey('player-life-4'));
-      final center = tester.getCenter(seat);
-      expect(panel, findsNothing);
-
-      final canceled = await tester.startGesture(center);
-      await canceled.moveBy(const Offset(0, -30));
-      await tester.pump();
-      expect(panel, findsOneWidget);
-      final entered = tester.getCenter(panel).dy;
-      expect(entered, greaterThan(center.dy));
-      await canceled.moveBy(const Offset(0, -36));
-      await tester.pump();
-      expect(tester.getCenter(panel).dy, closeTo(entered - 36, 1));
-      await canceled.cancel();
-      await tester.pumpAndSettle();
-      expect(panel, findsNothing);
-      expect(tester.widget<Text>(life).data, '40');
-
-      final completed = await tester.startGesture(center);
-      await completed.moveBy(const Offset(0, -65));
-      await tester.pump();
-      expect(tester.getCenter(panel).dy, greaterThan(center.dy));
-      await completed.up();
-      await tester.pumpAndSettle();
-      expect(tester.getCenter(panel).dy, closeTo(center.dy, 8));
-      final canceledDismiss = await tester.startGesture(center);
-      await canceledDismiss.moveBy(const Offset(0, -40));
-      await tester.pump();
-      expect(tester.getCenter(panel).dy, lessThan(center.dy));
-      await canceledDismiss.cancel();
-      await tester.pumpAndSettle();
-      expect(tester.getCenter(panel).dy, closeTo(center.dy, 8));
-
-      final dismiss = await tester.startGesture(center);
-      await dismiss.moveBy(const Offset(0, -45));
-      await tester.pump();
-      expect(tester.getCenter(panel).dy, lessThan(center.dy));
-      await dismiss.up();
-      await tester.pumpAndSettle();
-      expect(panel, findsNothing);
-      expect(tester.widget<Text>(life).data, '40');
-
-      await tester.tap(find.byKey(const ValueKey('player-plus-4')));
-      await tester.pump();
-      expect(tester.widget<Text>(life).data, '41');
-    },
-  );
-
-  testWidgets('Fundo snaps immediately when reduced motion is requested', (
+  testWidgets('the life card follows the pointer over four commands', (
     tester,
   ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await _show(tester, MesaArtSearch(get: (_, _) async => _results()));
+
+    final seat = find.byKey(const ValueKey('seat-orientation-4'));
+    final panel = find.byKey(const ValueKey('mesa-seat-background-4'));
+    final life = find.byKey(const ValueKey('player-life-4'));
+    final center = tester.getCenter(seat);
+    final originalLife = tester.getCenter(life).dy;
+    expect(panel, findsNothing);
+
+    final canceled = await tester.startGesture(center);
+    await canceled.moveBy(const Offset(0, -30));
+    await tester.pump();
+    expect(panel, findsOneWidget);
+    final position = tester.getCenter(life).dy;
+    expect(position, lessThan(originalLife));
+    await canceled.moveBy(const Offset(0, -36));
+    await tester.pump();
+    expect(tester.getCenter(life).dy, closeTo(position - 36, 1));
+    await canceled.cancel();
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(tester.getCenter(life).dy, closeTo(originalLife, 1));
+    expect(tester.widget<Text>(life).data, '40');
+
+    await tester.drag(seat, const Offset(0, -65));
+    await tester.pumpAndSettle();
+    for (final action in ['profile', 'background', 'eliminate', 'partner']) {
+      expect(
+        find.byKey(ValueKey('mesa-seat-$action-4')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(find.byKey(ValueKey('mesa-seat-$action-1')), findsNothing);
+    }
+
+    await tester.drag(seat, const Offset(0, -65));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    await tester.drag(seat, const Offset(0, 65));
+    await tester.pumpAndSettle();
+    expect(panel.hitTestable(), findsOneWidget);
+    await tester.drag(seat, const Offset(0, -65));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('player-plus-4')));
+    await tester.pump();
+    expect(tester.widget<Text>(life).data, '41');
+  });
+
+  testWidgets('the four-command panel honors reduced motion', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await _show(
       tester,
@@ -241,10 +235,31 @@ void main() {
     final panel = find.byKey(const ValueKey('mesa-seat-background-4'));
     await tester.drag(seat, const Offset(0, -65));
     await tester.pump();
-    expect(tester.getCenter(panel).dy, closeTo(tester.getCenter(seat).dy, 8));
+    expect(panel.hitTestable(), findsOneWidget);
     await tester.drag(seat, const Offset(0, -65));
     await tester.pump();
     expect(panel, findsNothing);
+  });
+
+  testWidgets('eliminate is explicit and undoable', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await _show(tester, MesaArtSearch(get: (_, _) async => _results()));
+    final seat = find.byKey(const ValueKey('seat-orientation-4'));
+    final eliminate = find.byKey(const ValueKey('mesa-seat-eliminate-4'));
+    await tester.drag(seat, const Offset(0, -65));
+    await tester.pumpAndSettle();
+    await _tap(tester, eliminate);
+    expect(find.text('Eliminar Jogador 4?'), findsOneWidget);
+    await _tap(tester, find.widgetWithText(FilledButton, 'Eliminar'));
+    final prefs = await SharedPreferences.getInstance();
+    final state = jsonDecode(prefs.getString('miaugic.mesao.v1')!) as Map;
+    expect(state['table']['players'][3]['life'], 0);
+    await _tap(tester, find.byTooltip('Opções da mesa'));
+    await _tap(tester, find.text('Desfazer'));
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('player-life-4'))).data,
+      '40',
+    );
   });
 
   testWidgets(
