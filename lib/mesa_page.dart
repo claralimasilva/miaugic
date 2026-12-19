@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,9 +14,14 @@ import 'mesa_history.dart';
 import 'mesa_zero_life.dart';
 import 'mesa_layout.dart';
 import 'mesa_results.dart';
+import 'mesa_results_backup.dart';
 
 const _storeKey = 'miaugic.mesao.v1';
 const _maxHistory = 40;
+const _backupChannel = MethodChannel('com.clara.miaugic/results_backup');
+
+bool get _supportsResultsBackup =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 enum _SeatDetails { all, poison, commander }
 
@@ -567,34 +575,118 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     _persist();
   }
 
+  Future<String?> _exportResults() async {
+    final saved = await _backupChannel.invokeMethod<bool>(
+      'createDocument',
+      encodeMesaResultsBackup(_results),
+    );
+    return saved == true
+        ? 'Cópia de vitórias salva no arquivo escolhido.'
+        : null;
+  }
+
+  Future<String?> _importResults(BuildContext sheetContext) async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'Backup de vitórias',
+          extensions: ['json'],
+          mimeTypes: ['application/json'],
+        ),
+      ],
+    );
+    if (file == null || !mounted || !sheetContext.mounted) return null;
+    final bytes = <int>[];
+    await for (final chunk in file.openRead()) {
+      if (bytes.length + chunk.length > mesaResultsBackupMaxBytes) {
+        throw const FormatException('O arquivo é grande demais.');
+      }
+      bytes.addAll(chunk);
+    }
+    if (!mounted || !sheetContext.mounted) return null;
+    final imported = mergeMesaResultsBackup(
+      _results,
+      decodeMesaResultsBackup(bytes),
+    );
+    if (imported.added == 0 && !_storageError) {
+      return 'Nenhuma partida nova encontrada.';
+    }
+    _persist();
+    await _writes;
+    if (_storageError) {
+      return 'As partidas foram lidas, mas não consegui salvá-las no celular. '
+          'Guarde o arquivo e tente de novo.';
+    }
+    if (imported.added == 0) return 'Histórico salvo no celular.';
+    return '${imported.added} partida(s) importada(s). '
+        '${imported.duplicates} já estava(m) no histórico.';
+  }
+
   /// The host can open the archive from its top bar without changing tabs.
   Future<void> showResults() async {
     if (!_ready || !mounted) return;
+    var backupBusy = false;
+    String? backupNotice;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       builder: (context) => StatefulBuilder(
-        builder: (context, refresh) => _ResultsSheet(
-          entries: _results.newestFirst,
-          finished: _matchFinished,
-          survivors: _survivors.length,
-          winner: _survivors.length == 1
-              ? _displayName(_survivors.single)
-              : null,
-          commander: _survivors.length == 1
-              ? _commanderFromArt(_survivors.single)
-              : null,
-          onFinish: () async {
-            await _finishMatch();
-            if (context.mounted) refresh(() {});
-          },
-          onDelete: (result) async {
-            await _deleteResult(result);
-            if (context.mounted) refresh(() {});
-          },
-        ),
+        builder: (context, refresh) {
+          Future<void> backup(Future<String?> Function() operation) async {
+            if (backupBusy) return;
+            refresh(() {
+              backupBusy = true;
+              backupNotice = null;
+            });
+            String? notice;
+            try {
+              notice = await operation();
+            } on FormatException {
+              notice = 'Escolha um arquivo válido de backup de vitórias.';
+            } on StateError catch (error) {
+              notice = error.message;
+            } catch (_) {
+              notice = 'Não foi possível usar o arquivo. Tente de novo.';
+            } finally {
+              if (context.mounted) {
+                refresh(() {
+                  backupBusy = false;
+                  backupNotice = notice;
+                });
+              }
+            }
+          }
+
+          final backupEnabled = _supportsResultsBackup && !backupBusy;
+          return _ResultsSheet(
+            entries: _results.newestFirst,
+            finished: _matchFinished,
+            survivors: _survivors.length,
+            winner: _survivors.length == 1
+                ? _displayName(_survivors.single)
+                : null,
+            commander: _survivors.length == 1
+                ? _commanderFromArt(_survivors.single)
+                : null,
+            onFinish: () async {
+              await _finishMatch();
+              if (context.mounted) refresh(() {});
+            },
+            onDelete: (result) async {
+              await _deleteResult(result);
+              if (context.mounted) refresh(() {});
+            },
+            onExport: backupEnabled && _results.newestFirst.isNotEmpty
+                ? () => backup(_exportResults)
+                : null,
+            onImport: backupEnabled
+                ? () => backup(() => _importResults(context))
+                : null,
+            backupNotice: backupNotice,
+          );
+        },
       ),
     );
   }
@@ -1921,6 +2013,9 @@ class _ResultsSheet extends StatelessWidget {
     required this.commander,
     required this.onFinish,
     required this.onDelete,
+    this.onExport,
+    this.onImport,
+    this.backupNotice,
   });
 
   final List<MesaMatchResult> entries;
@@ -1929,6 +2024,8 @@ class _ResultsSheet extends StatelessWidget {
   final String? winner, commander;
   final VoidCallback onFinish;
   final ValueChanged<MesaMatchResult> onDelete;
+  final VoidCallback? onExport, onImport;
+  final String? backupNotice;
 
   @override
   Widget build(BuildContext context) => FractionallySizedBox(
@@ -1951,6 +2048,25 @@ class _ResultsSheet extends StatelessWidget {
                 const Text(
                   'Resultados salvos só neste dispositivo, sem conta.',
                 ),
+                if (_supportsResultsBackup) ...[
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton.icon(
+                        onPressed: onExport,
+                        icon: const Icon(Icons.download_outlined),
+                        label: const Text('Exportar vitórias'),
+                      ),
+                      TextButton.icon(
+                        onPressed: onImport,
+                        icon: const Icon(Icons.upload_outlined),
+                        label: const Text('Importar vitórias'),
+                      ),
+                    ],
+                  ),
+                  if (backupNotice case final notice?)
+                    Semantics(liveRegion: true, child: Text(notice)),
+                ],
                 const SizedBox(height: 12),
                 if (finished)
                   const Text(

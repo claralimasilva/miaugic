@@ -1,5 +1,6 @@
 package com.clara.miaugic
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.view.View
@@ -20,6 +21,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        resultsBackup.attach(flutterEngine)
         channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.clara.miaugic/mesao_window",
@@ -47,6 +49,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        resultsBackup.detach()
         channel?.setMethodCallHandler(null)
         channel = null
         wantsImmersiveMesa = false
@@ -88,6 +91,15 @@ class MainActivity : FlutterActivity() {
             window.addFlags(flag)
         } else {
             window.clearFlags(flag)
+        }
+    }
+
+    private val resultsBackup = ResultsBackup(this)
+
+    @Deprecated("Android activity result callback used by FlutterActivity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!resultsBackup.complete(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
         }
     }
 

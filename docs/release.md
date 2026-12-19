@@ -6,6 +6,31 @@ A branch principal é `main`. Abra PRs a partir de branches como `batch/02-colec
 
 Distribua o APK de teste fora de Releases. Deixe `MIAUGIC_RELEASE_ENABLED` inexistente ou diferente de `true` até decidir que o Miaugic está pronto para publicação. Um APK assinado para depuração não pode ser atualizado por cima com outra chave Android; exporte os dados antes de desinstalar essa versão de teste, ou teste desde o começo com a mesma chave que usará nos APKs oficiais.
 
+## Linha privada atualizável
+
+O workflow **Miaugic Android beta privado** não publica automaticamente. Depois
+do merge em `main`, ele só publica por execução manual, em repositório privado,
+com os códigos de versão sempre crescentes e o pacote fixo
+`com.clara.miaugic.privatebeta`. A primeira instalação dessa linha fica ao lado
+dos Betas 2/3; não desinstale os antigos achando que o histórico migrou.
+
+A chave fica nos secrets do ambiente GitHub **miaugic-private-beta**, limitado
+à branch `main`. No seu próprio computador, com Java (`keytool`) e GitHub CLI
+já autenticado na conta dona do repositório, rode `bash scripts/configurar-beta.sh`.
+O script pede a senha sem mostrá-la, guarda o keystore fora do repositório, não
+sobrescreve uma configuração ativa e não publica APK. Guarde uma cópia offline
+do arquivo e da senha. Não envie nada em chat ou commit.
+
+Secrets: `MIAUGIC_BETA_KEYSTORE_BASE64` (arquivo PKCS#12 em Base64),
+`MIAUGIC_BETA_KEYSTORE_PASSWORD`, `MIAUGIC_BETA_KEY_ALIAS` e
+`MIAUGIC_BETA_KEY_PASSWORD`. Variable: `MIAUGIC_BETA_CERT_SHA256` (impressão
+do certificado público, não do APK). Nunca use a chave de depuração como
+alternativa se um segredo estiver ausente ou se o certificado divergir.
+
+No troféu, exporte um JSON para Downloads como cópia adicional. O importador
+reúne as partidas com as que já existem, sem substituir registros. Os Betas
+antigos sem exportação só mostram os dados dentro da instalação original.
+
 ## Habilitar as próximas publicações
 
 Em **Settings → Secrets and variables → Actions** no GitHub, configure:
