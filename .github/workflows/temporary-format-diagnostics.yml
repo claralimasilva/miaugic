@@ -1,0 +1,25 @@
+name: Miaugic temporary format diagnostics
+on:
+  push:
+    branches: [feat/conta-miau-vitorias-candidata]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: false
+      - run: flutter pub get --enforce-lockfile
+      - name: Print reproducible formatting patch
+        run: |
+          dart format lib/mesa_page.dart lib/victory_cloud_backup.dart lib/victory_cloud_dialog.dart test/victory_cloud_backup_test.dart
+          echo FORMAT_PATCH_BEGIN
+          git diff --binary | base64 -w 100
+          echo FORMAT_PATCH_END
