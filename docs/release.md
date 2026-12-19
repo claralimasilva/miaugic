@@ -14,8 +14,13 @@ com os códigos de versão sempre crescentes e o pacote fixo
 `com.clara.miaugic.privatebeta`. A primeira instalação dessa linha fica ao lado
 dos Betas 2/3; não desinstale os antigos achando que o histórico migrou.
 
-Configure no GitHub Actions uma **chave permanente exclusiva do beta**. Guarde
-uma cópia offline do keystore e da senha. Não envie nada em chat ou commit.
+A chave fica nos secrets do ambiente GitHub **miaugic-private-beta**, limitado
+à branch `main`. No seu próprio computador, com Java (`keytool`) e GitHub CLI
+já autenticado na conta dona do repositório, rode `bash scripts/configurar-beta.sh`.
+O script pede a senha sem mostrá-la, guarda o keystore fora do repositório, não
+sobrescreve uma configuração ativa e não publica APK. Guarde uma cópia offline
+do arquivo e da senha. Não envie nada em chat ou commit.
+
 Secrets: `MIAUGIC_BETA_KEYSTORE_BASE64` (arquivo PKCS#12 em Base64),
 `MIAUGIC_BETA_KEYSTORE_PASSWORD`, `MIAUGIC_BETA_KEY_ALIAS` e
 `MIAUGIC_BETA_KEY_PASSWORD`. Variable: `MIAUGIC_BETA_CERT_SHA256` (impressão
