@@ -828,7 +828,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                       context: context,
                       barrierDismissible: false,
                       builder: (_) => VictoryCloudDialog(
-                        cloud: _cloud!,
+                        cloud: _cloud,
                         exportResults: () => _results.newestFirst.isEmpty
                             ? null
                             : encodeMesaResultsBackup(_results),
