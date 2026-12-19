@@ -255,25 +255,29 @@ class MesaArtBackdrop extends StatelessWidget {
           context,
           primary == null && secondary == null
               ? null
-              : IgnorePointer(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (primary != null && secondary != null)
-                        Row(
-                          children: [
-                            Expanded(child: SizedBox.expand(child: primary)),
-                            Expanded(child: SizedBox.expand(child: secondary)),
-                          ],
-                        )
-                      else
-                        primary ?? secondary!,
-                      ColoredBox(
-                        color: extraDim
-                            ? const Color(0xea000000)
-                            : const Color(0xb8000000),
-                      ),
-                    ],
+              : RepaintBoundary(
+                  child: IgnorePointer(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (primary != null && secondary != null)
+                          Row(
+                            children: [
+                              Expanded(child: SizedBox.expand(child: primary)),
+                              Expanded(
+                                child: SizedBox.expand(child: secondary),
+                              ),
+                            ],
+                          )
+                        else
+                          primary ?? secondary!,
+                        ColoredBox(
+                          color: extraDim
+                              ? const Color(0xea000000)
+                              : const Color(0xb8000000),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
         );

@@ -120,6 +120,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   bool _ready = false;
   bool _storageError = false;
   Future<void> _writes = Future.value();
+  late final AppLifecycleListener _lifecycle;
 
   static const _seats = [
     Color(0xffa73f72),
@@ -133,13 +134,21 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onStateChange: _onLifecycleChange);
     unawaited(_restore());
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _clearLifeStreaks();
     super.dispose();
+  }
+
+  void _onLifecycleChange(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _lifeStreaks.isNotEmpty) {
+      setState(_clearLifeStreaks);
+    }
   }
 
   void _clearLifeStreaks() {

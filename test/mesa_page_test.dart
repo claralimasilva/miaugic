@@ -40,6 +40,32 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('background clears the recent life change without undoing it', (
+    tester,
+  ) async {
+    await _show(tester);
+    final badge = find.byKey(const ValueKey('player-life-streak-1'));
+    await tester.tap(_minus(1));
+    await tester.pump();
+    expect(badge, findsOneWidget);
+    expect(_shownLife(tester, 1), '39');
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(badge, findsNothing);
+    expect(_shownLife(tester, 1), '39');
+
+    await tester.tap(_minus(1));
+    await tester.pump();
+    expect(tester.widget<Text>(badge).data, '−1');
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+  });
+
   testWidgets('life adjustment flashes per seat and sign, then expires', (
     tester,
   ) async {
