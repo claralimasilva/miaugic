@@ -36,7 +36,9 @@ A aba **Regras** tem resumos rápidos em português e uma busca por termos em po
 
 ## Instalação e desenvolvimento
 
-O Miaugic está em desenvolvimento em um repositório privado. Os APKs atuais são **builds de teste**; ainda não há versão oficial publicada em [Releases](https://github.com/claralimasilva/miaugic/releases). A versão oficial para Android terá aviso de atualização pelo GitHub quando houver uma versão publicada. O app só abre o download a pedido e não instala nada sozinho.
+Os APKs oficiais do Miaugic ficam em [Releases](https://github.com/claralimasilva/miaugic/releases). O repositório é privado: entre no GitHub com uma conta autorizada para acessar o download. O app pode avisar sobre novas versões, mas só abre o download a pedido; a instalação é confirmada no Android.
+
+Se você usava um dos betas antigos, abra a instalação antiga antes de desinstalar. O Android não migra o histórico para a nova instalação automaticamente. Se o troféu oferecer **Exportar vitórias**, salve o JSON e importe na versão estável.
 
 Com acesso ao repositório e ao Flutter 3.50.3 ou compatível com o `pubspec.yaml`:
 

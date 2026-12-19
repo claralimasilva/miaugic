@@ -1,7 +1,7 @@
 name: miaugic
 description: Mesão e consulta de regras para Magic, no estilo Miau.
 publish_to: none
-version: 0.1.0+1
+version: 1.0.0+2000
 
 environment:
   sdk: '>=3.14.3 <4.0.0'
