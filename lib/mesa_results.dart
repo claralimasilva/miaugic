@@ -1,3 +1,5 @@
+import 'mesa_session_record.dart';
+
 /// Local match results, independent of the current table and its undo stack.
 const mesaPlayerNameLimit = 40;
 const mesaDeckNameLimit = 180;
@@ -32,6 +34,7 @@ class MesaMatchResult {
     required List<String?> playerNames,
     required this.winnerSeat,
     List<String?>? playerDecks,
+    this.session,
   }) : playedAt = playedAt.toUtc(),
        playerNames = List.unmodifiable([
          for (final (seat, name) in playerNames.indexed)
@@ -79,6 +82,8 @@ class MesaMatchResult {
   /// Zero-based. Null is an explicitly recorded draw.
   final int? winnerSeat;
 
+  final MesaSessionReport? session;
+
   String? get winnerName {
     final winner = winnerSeat;
     return winner == null ? null : playerNames[winner];
@@ -95,6 +100,7 @@ class MesaMatchResult {
     'playerNames': playerNames,
     if (playerDecks.any((deck) => deck != null)) 'playerDecks': playerDecks,
     'winnerSeat': winnerSeat,
+    if (session case final report?) 'session': report.toJson(),
   };
 
   static MesaMatchResult? tryFromJson(Object? raw) {
@@ -122,6 +128,11 @@ class MesaMatchResult {
         playedAt: playedAt,
         playerNames: names.cast<String?>(),
         winnerSeat: winner as int?,
+        session: MesaSessionReport.tryFromJson(
+          raw['session'],
+          seats: names.length,
+          winnerSeat: winner as int?,
+        ),
         // Optional malformed deck entries do not discard a valid winner/date.
         playerDecks: decks is List
             ? [

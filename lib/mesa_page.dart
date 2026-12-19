@@ -15,6 +15,8 @@ import 'mesa_zero_life.dart';
 import 'mesa_layout.dart';
 import 'mesa_results.dart';
 import 'mesa_results_backup.dart';
+import 'mesa_session.dart';
+import 'mesa_session_record.dart';
 
 const _storeKey = 'miaugic.mesao.v1';
 const _maxHistory = 40;
@@ -25,7 +27,7 @@ bool get _supportsResultsBackup =>
 
 enum _SeatDetails { all, poison, commander }
 
-enum _TableAction { undo, settings, history, art, results, names }
+enum _TableAction { undo, settings, history, art, results, names, session }
 
 class MiaugicMesaPage extends StatefulWidget {
   const MiaugicMesaPage({
@@ -110,6 +112,13 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _results = MesaMatchResults();
   final _playerNames = List<String?>.filled(6, null);
   bool _matchFinished = false;
+  bool _sessionManaged = false;
+  DateTime? _sessionStartedAt;
+  final _sessionEliminations = <int>[];
+  bool _sessionSetupOpen = false;
+
+  bool get _sessionActive => _sessionStartedAt != null && !_matchFinished;
+  bool get _trackLiveHistory => !_sessionManaged || _sessionActive;
   int _matchSequence = 0;
   String get _matchId => 'mesa-${_table.match}';
   String _displayName(int seat) =>
@@ -197,6 +206,23 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
             _results.newestFirst.any(
               (result) => result.id == 'mesa-${table.match}',
             );
+        _sessionManaged = data['sessionManaged'] == true;
+        if (data['sessionStartedAt'] case final String started) {
+          if (!_matchFinished) {
+            _sessionStartedAt = DateTime.tryParse(started)?.toUtc();
+          }
+        }
+        if (_sessionActive && data['eliminatedSeats'] is List) {
+          final savedSeats = data['eliminatedSeats'] as List;
+          for (final seat in savedSeats.whereType<int>()) {
+            if (seat >= 0 &&
+                seat < table.players.length &&
+                table.players[seat].life <= 0 &&
+                !_sessionEliminations.contains(seat)) {
+              _sessionEliminations.add(seat);
+            }
+          }
+        }
         if (data['playerNames'] case final List names) {
           for (
             var i = 0;
@@ -297,6 +323,10 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       'matchSequence': _matchSequence,
       'playerNames': _playerNames,
       'matchFinished': _matchFinished,
+      if (_sessionManaged) 'sessionManaged': true,
+      if (_sessionActive)
+        'sessionStartedAt': _sessionStartedAt!.toUtc().toIso8601String(),
+      if (_sessionActive) 'eliminatedSeats': _sessionEliminations,
       'results': _results.toJson(),
       'layout': _layoutId,
       'seatArt': {
@@ -335,8 +365,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       }
       _undo.add(_table);
       _undoEvents.add(event);
+      _checkSessionTransitions(_table, table);
       _table = table;
-      _history.add(event);
+      if (_trackLiveHistory) _history.add(event);
     });
     _persist();
   }
@@ -345,14 +376,28 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     if (_undo.isEmpty) return;
     _clearLifeStreaks();
     setState(() {
-      _table = _undo.removeLast();
-      final at = DateTime.now();
-      _history.add(
-        _undoEvents.removeLast()?.reversedAt(at) ??
-            MesaHistoryEntry(kind: MesaHistoryKind.restored, at: at),
-      );
+      final previous = _undo.removeLast();
+      final event = _undoEvents.removeLast();
+      _checkSessionTransitions(_table, previous);
+      _table = previous;
+      if (_trackLiveHistory) {
+        final at = DateTime.now();
+        _history.add(
+          event?.reversedAt(at) ??
+              MesaHistoryEntry(kind: MesaHistoryKind.restored, at: at),
+        );
+      }
     });
     _persist();
+  }
+
+  void _checkSessionTransitions(_Table previous, _Table next) {
+    if (!_sessionActive) return;
+    updateMesaSessionEliminations(
+      _sessionEliminations,
+      [for (final player in previous.players) player.life],
+      [for (final player in next.players) player.life],
+    );
   }
 
   void _replacePlayer(int index, _Player player, MesaHistoryEntry event) {
@@ -498,11 +543,72 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     return '${boundary > 0 ? prefix.substring(0, boundary) : prefix}…';
   }
 
+  Future<void> _startSession() async {
+    if (!_ready || _sessionActive || _sessionSetupOpen) return;
+    _sessionSetupOpen = true;
+    MesaSessionSetup? setup;
+    try {
+      setup = await showDialog<MesaSessionSetup>(
+        context: context,
+        builder: (_) => MesaSessionSetupDialog(
+          seats: _table.players.length,
+          names: _playerNames,
+          search: _artSearch,
+          art: _seatArt,
+          partners: _partnerArt,
+          partnerSeats: _partnerSeats,
+        ),
+      );
+    } finally {
+      _sessionSetupOpen = false;
+    }
+    final selected = setup;
+    if (!mounted || selected == null || _sessionActive) return;
+    setState(() {
+      _clearLifeStreaks();
+      _artToolsSeat = null;
+      _table = _Table.fresh(
+        selected.seats,
+        _table.startingLife,
+        match: ++_matchSequence,
+      );
+      _layoutId = mesaLayoutFor(selected.seats, _layoutId).id;
+      _matchFinished = false;
+      _sessionManaged = true;
+      _sessionStartedAt = DateTime.now().toUtc();
+      _sessionEliminations.clear();
+      _history.clear();
+      _undo.clear();
+      _undoEvents.clear();
+      _playerNames.setAll(0, selected.names);
+      _seatArt
+        ..clear()
+        ..addAll(selected.art);
+      _partnerArt
+        ..clear()
+        ..addAll(selected.partners);
+      _partnerSeats
+        ..clear()
+        ..addAll(selected.partnerSeats);
+    });
+    _persist();
+  }
+
+  void _toggleSession() {
+    if (_sessionActive) {
+      unawaited(_finishMatch());
+    } else {
+      unawaited(_startSession());
+    }
+  }
+
   Future<void> _finishMatch() async {
     final survivors = _survivors;
-    if (_matchFinished || survivors.length > 1) return;
+    final startedAt = _sessionStartedAt;
+    final endedEarly = survivors.length > 1;
+    if (_matchFinished || (endedEarly && !_sessionActive)) return;
     final match = _matchId;
-    final winner = survivors.firstOrNull;
+    final winner = survivors.length == 1 ? survivors.single : null;
     final names = _playerNames.take(_table.players.length).toList();
     final commanders = List.generate(_table.players.length, _commanderFromArt);
     final confirmed = await showDialog<bool>(
@@ -511,7 +617,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         scrollable: true,
         title: const Text('Confirmar resultado?'),
         content: Text(
-          winner == null
+          endedEarly
+              ? 'Ainda há jogadores com vida. Encerrar e salvar sem vencedor?'
+              : winner == null
               ? 'Todos estão sem vida. Registrar empate?'
               : '${_displayName(winner)} foi o único jogador com vida. '
                     'Comandante: ${commanders[winner] ?? 'Sem fundo escolhido'}.',
@@ -533,18 +641,37 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     }
     final stillAlive = _survivors;
     if (stillAlive.length != survivors.length ||
-        stillAlive.firstOrNull != winner) {
+        !stillAlive.every(survivors.contains)) {
       return;
     }
+    final endedAt = DateTime.now();
     final result = MesaMatchResult(
       id: match,
-      playedAt: DateTime.now(),
+      playedAt: endedAt,
       playerNames: names,
       playerDecks: commanders,
       winnerSeat: winner,
+      session: startedAt == null
+          ? null
+          : MesaSessionReport.capture(
+              startedAt: startedAt,
+              endedAt: endedAt,
+              places: mesaSessionPlaces(
+                seats: _table.players.length,
+                eliminated: _sessionEliminations,
+                winnerSeat: winner,
+              ),
+              newestFirst: _history.newestFirst,
+              historyTruncated: _history.truncated,
+              endedEarly: endedEarly,
+            ),
     );
     if (!_results.record(result)) return;
-    setState(() => _matchFinished = true);
+    setState(() {
+      _matchFinished = true;
+      _sessionStartedAt = null;
+      _sessionEliminations.clear();
+    });
     _persist();
   }
 
@@ -663,6 +790,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           return _ResultsSheet(
             entries: _results.newestFirst,
             finished: _matchFinished,
+            sessionActive: _sessionActive,
             survivors: _survivors.length,
             winner: _survivors.length == 1
                 ? _displayName(_survivors.single)
@@ -674,6 +802,11 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               await _finishMatch();
               if (context.mounted) refresh(() {});
             },
+            onOpen: (result) => Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => MesaSessionReportPage(result: result),
+              ),
+            ),
             onDelete: (result) async {
               await _deleteResult(result);
               if (context.mounted) refresh(() {});
@@ -749,11 +882,12 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
             life: _table.startingLife,
             layout: _layoutId,
             facing: _facing,
+            sessionActive: _sessionActive,
           ),
         );
     if (!mounted || result == null) return;
-    if (!result.reset) {
-      _applySettings(result.count, result.life);
+    if (_sessionActive || !result.reset) {
+      if (!_sessionActive) _applySettings(result.count, result.life);
       _applyAppearance(result.layout, result.facing);
       return;
     }
@@ -789,6 +923,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         _layoutId = result.layout;
         _facing = result.facing;
         _matchFinished = false;
+        _sessionManaged = false;
+        _sessionStartedAt = null;
+        _sessionEliminations.clear();
         _history.clear();
         _undo.clear();
         _undoEvents.clear();
@@ -1061,9 +1198,23 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   unawaited(showResults());
                 case _TableAction.names:
                   unawaited(_chooseSeatToRename());
+                case _TableAction.session:
+                  _toggleSession();
               }
             },
             itemBuilder: (context) => [
+              PopupMenuItem(
+                value: _TableAction.session,
+                child: _sessionActive
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Encerrar partida'),
+                          MesaSessionClock(startedAt: _sessionStartedAt!),
+                        ],
+                      )
+                    : const Text('Iniciar partida'),
+              ),
               PopupMenuItem(
                 value: _TableAction.undo,
                 enabled: _undo.isNotEmpty,
@@ -1161,6 +1312,33 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                       ],
                     ),
                   ),
+                  if (_ready)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        children: [
+                          if (_sessionActive) ...[
+                            const Icon(Icons.timer_outlined, size: 18),
+                            const SizedBox(width: 6),
+                            MesaSessionClock(startedAt: _sessionStartedAt!),
+                          ],
+                          const Spacer(),
+                          TextButton.icon(
+                            onPressed: _toggleSession,
+                            icon: Icon(
+                              _sessionActive
+                                  ? Icons.flag_outlined
+                                  : Icons.play_arrow_rounded,
+                            ),
+                            label: Text(
+                              _sessionActive
+                                  ? 'Encerrar partida'
+                                  : 'Iniciar partida',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (_storageError)
                     const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 10),
@@ -1731,9 +1909,11 @@ class _MesaSettings extends StatefulWidget {
     required this.life,
     required this.layout,
     required this.facing,
+    this.sessionActive = false,
   });
   final int count;
   final int life;
+  final bool sessionActive;
   final String layout;
   final MesaFacing facing;
 
@@ -1799,13 +1979,16 @@ class _MesaSettingsState extends State<_MesaSettings> {
               ChoiceChip(
                 label: Text('$count', semanticsLabel: '$count jogadores'),
                 selected: count == _count,
-                onSelected: (_) => setState(() => _count = count),
+                onSelected: widget.sessionActive
+                    ? null
+                    : (_) => setState(() => _count = count),
               ),
           ],
         ),
         const SizedBox(height: 12),
         TextField(
           controller: _life,
+          enabled: !widget.sessionActive,
           onChanged: (_) => setState(() {}),
           keyboardType: TextInputType.number,
           decoration: InputDecoration(
@@ -1835,7 +2018,9 @@ class _MesaSettingsState extends State<_MesaSettings> {
         child: const Text('Cancelar'),
       ),
       TextButton(
-        onPressed: _lifeValue == null ? null : () => _finish(true),
+        onPressed: widget.sessionActive || _lifeValue == null
+            ? null
+            : () => _finish(true),
         child: const Text('Reiniciar mesa'),
       ),
       FilledButton(
@@ -2008,11 +2193,13 @@ class _ResultsSheet extends StatelessWidget {
   const _ResultsSheet({
     required this.entries,
     required this.finished,
+    required this.sessionActive,
     required this.survivors,
     required this.winner,
     required this.commander,
     required this.onFinish,
     required this.onDelete,
+    required this.onOpen,
     this.onExport,
     this.onImport,
     this.backupNotice,
@@ -2020,10 +2207,11 @@ class _ResultsSheet extends StatelessWidget {
 
   final List<MesaMatchResult> entries;
   final bool finished;
+  final bool sessionActive;
   final int survivors;
   final String? winner, commander;
   final VoidCallback onFinish;
-  final ValueChanged<MesaMatchResult> onDelete;
+  final ValueChanged<MesaMatchResult> onDelete, onOpen;
   final VoidCallback? onExport, onImport;
   final String? backupNotice;
 
@@ -2072,10 +2260,16 @@ class _ResultsSheet extends StatelessWidget {
                   const Text(
                     'Partida registrada. Reinicie a mesa para registrar outra.',
                   )
-                else if (survivors > 1)
+                else if (survivors > 1) ...[
                   const Text(
                     'O vencedor aparece aqui quando só um jogador estiver com vida.',
-                  )
+                  ),
+                  if (sessionActive)
+                    TextButton(
+                      onPressed: onFinish,
+                      child: const Text('Encerrar sem vencedor'),
+                    ),
+                ]
                 else ...[
                   Text(
                     winner == null
@@ -2109,6 +2303,7 @@ class _ResultsSheet extends StatelessWidget {
                   ? Icons.handshake_outlined
                   : Icons.emoji_events_outlined,
             ),
+            onTap: () => onOpen(entry),
             title: Text(_resultTitle(entry)),
             subtitle: Text(
               [
@@ -2116,6 +2311,8 @@ class _ResultsSheet extends StatelessWidget {
                 if (entry.winnerSeat != null)
                   'Comandante: ${entry.winnerDeck ?? 'Sem fundo escolhido'}',
                 'Jogadores: ${entry.playerNames.join(', ')}',
+                if (entry.session case final report?)
+                  'Duração: ${mesaSessionTime(report.duration)}',
               ].join('\n'),
             ),
             trailing: IconButton(
@@ -2131,7 +2328,11 @@ class _ResultsSheet extends StatelessWidget {
 }
 
 String _resultTitle(MesaMatchResult entry) =>
-    entry.winnerName == null ? 'Empate' : '${entry.winnerName} ganhou';
+    entry.winnerName != null
+        ? '${entry.winnerName} ganhou'
+        : entry.session?.endedEarly == true
+        ? 'Encerrada sem vencedor'
+        : 'Empate';
 
 String _resultDate(DateTime instant) {
   final at = instant.toLocal();
