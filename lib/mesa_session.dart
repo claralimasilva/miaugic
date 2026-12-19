@@ -276,7 +276,7 @@ class MesaSessionReportPage extends StatelessWidget {
     final place =
         result.session?.places[seat] ?? (seat == result.winnerSeat ? 1 : null);
     final name = result.playerNames[seat];
-    return place == null ? 'Sem colocação · $name' : '${place}º · $name';
+    return place == null ? 'Sem colocação · $name' : '$placeº · $name';
   }
 
   String _date(DateTime at) {

@@ -1003,8 +1003,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     if (!mounted ||
         selected == null ||
         _matchId != match ||
-        seat >= _table.players.length)
+        seat >= _table.players.length) {
       return;
+    }
     final saved = selected;
     setState(() {
       _playerNames[seat] = saved.name;
@@ -1049,8 +1050,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     if (!mounted ||
         confirmed != true ||
         _matchId != match ||
-        seat >= _table.players.length)
+        seat >= _table.players.length) {
       return;
+    }
     setState(() => _artToolsSeat = null);
     final life = _table.players[seat].life;
     if (life > 0) _life(seat, -life);
