@@ -1194,7 +1194,6 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     child: _Seat(
       number: index + 1,
       name: _playerNames[index],
-      rename: () => _renameSeat(index),
       color: _seats[index],
       player: _table.players[index],
       fullTable: widget.fullTable,
@@ -1452,7 +1451,6 @@ class _Seat extends StatelessWidget {
   const _Seat({
     required this.number,
     required this.name,
-    required this.rename,
     required this.color,
     required this.player,
     required this.fullTable,
@@ -1473,7 +1471,6 @@ class _Seat extends StatelessWidget {
 
   final int number;
   final String? name;
-  final VoidCallback rename;
   final Color color;
   final _Player player;
   final bool fullTable;

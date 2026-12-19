@@ -262,6 +262,38 @@ void main() {
     );
   });
 
+  testWidgets('profile and partner commands are usable directly', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await _show(tester, MesaArtSearch(get: (_, _) async => _results()));
+    final seat = find.byKey(const ValueKey('seat-orientation-4'));
+    await tester.drag(seat, const Offset(0, -65));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const ValueKey('mesa-seat-profile-4')));
+    await _tap(tester, find.text('Salvar perfil atual'));
+    final prefs = await SharedPreferences.getInstance();
+    final profiles =
+        jsonDecode(prefs.getString('miaugic.mesao.perfis.v1')!) as List;
+    expect(profiles.single['name'], 'Jogador 4');
+
+    await tester.drag(seat, const Offset(0, -65));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const ValueKey('mesa-seat-partner-4')));
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Parceiro'))
+          .selected,
+      true,
+    );
+    // Merely opening the picker must not toggle the partner on the live table.
+    final state = prefs.getString('miaugic.mesao.v1');
+    expect(
+      state == null || (jsonDecode(state) as Map)['partnerSeats'].isEmpty,
+      true,
+    );
+  });
+
   testWidgets(
     'seat-relative swipe toggles Fundo; second art is local to the seat',
     (tester) async {
