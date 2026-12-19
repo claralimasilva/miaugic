@@ -265,7 +265,9 @@ class MesaArtBackdrop extends StatelessWidget {
                           Row(
                             children: [
                               Expanded(child: SizedBox.expand(child: primary)),
-                              Expanded(child: SizedBox.expand(child: secondary)),
+                              Expanded(
+                                child: SizedBox.expand(child: secondary),
+                              ),
                             ],
                           )
                         else
