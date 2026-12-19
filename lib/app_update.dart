@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const miaugicProductionPackage = 'com.clara.miaugic';
+const miaugicProductionPackage = 'com.clara.miaugic.privatebeta';
 final miaugicUpdateManifest = Uri.parse(
   'https://github.com/claralimasilva/miaugic/releases/latest/download/version.json',
 );

@@ -10,7 +10,8 @@ Distribua o APK de teste fora de Releases. Deixe `MIAUGIC_RELEASE_ENABLED` inexi
 
 O workflow **Miaugic Android beta privado** não publica automaticamente. Depois
 do merge em `main`, ele só publica por execução manual, em repositório privado,
-com os códigos de versão sempre crescentes e o pacote fixo
+com os códigos de versão sempre crescentes. A opção de execução manual
+**Só validar a assinatura, sem publicar** vem ligada. Tanto beta quanto estável usam o pacote fixo
 `com.clara.miaugic.privatebeta`. A primeira instalação dessa linha fica ao lado
 dos Betas 2/3; não desinstale os antigos achando que o histórico migrou.
 
@@ -33,17 +34,13 @@ antigos sem exportação só mostram os dados dentro da instalação original.
 
 ## Habilitar as próximas publicações
 
-Em **Settings → Secrets and variables → Actions** no GitHub, configure:
+A linha estável reutiliza **os quatro segredos e a variável de certificado do mesmo ambiente `miaugic-private-beta`**, sem recriar ou copiar a chave para outro lugar. O workflow confere a assinatura e o pacote do último beta privado assinado; a versão estável deve ter `versionCode` maior. Assim a instalação pode atualizar por cima dessa linha sem apagar os dados.
 
-- Segredos: `MIAUGIC_ANDROID_KEYSTORE_BASE64` (conteúdo inteiro do keystore codificado em base64), `MIAUGIC_ANDROID_KEYSTORE_PASSWORD`, `MIAUGIC_ANDROID_KEY_ALIAS` e `MIAUGIC_ANDROID_KEY_PASSWORD`.
-- Variável: `MIAUGIC_ANDROID_CERT_SHA256`, o SHA-256 do **certificado público de assinatura**, com ou sem dois-pontos. Não é o checksum do APK.
-- Por último, a variável `MIAUGIC_RELEASE_ENABLED=true`. Não coloque senhas nem o keystore na branch nem no chat. Guarde uma cópia privada da chave permanente.
-
-Configure esses valores **antes** do push com a versão a publicar. O projeto usa a versão e o código do `pubspec.yaml`, por exemplo `0.1.1+2`. Aumente ambos a cada versão que quer publicar, inclusive em hotfixes. Não há commits automáticos de versão. Use as proteções de `main` para exigir o check `flutter` antes do merge.
+Quando for a hora de publicar a primeira estável, incremente o número visível e o código em `pubspec.yaml` (por exemplo, `1.0.0+1100` se o último beta tem código menor). Configure apenas o controle de publicação `MIAUGIC_RELEASE_ENABLED=true` em **Settings → Secrets and variables → Actions → Variables**. Mantenha esse controle desligado durante o beta. O repositório continua privado. Aumente versão e código em cada release e use a proteção de `main` para exigir o check `flutter`.
 
 ## O que sai
 
-Quando o checkout testado ainda é exatamente o HEAD de `main`, o APK é construído sem acesso à chave. Após assinar com a chave oficial, a rotina confirma o certificado, o pacote Android e a versão. Uma etapa separada verifica os três arquivos e abre a release como rascunho antes de torná-la pública:
+Quando o checkout testado ainda é exatamente o HEAD de `main`, o APK é construído sem acesso à chave. Após assinar com a chave oficial, a rotina confirma o certificado, o pacote Android e a versão. Uma etapa separada verifica os três arquivos e abre a release como rascunho antes de disponibilizá-la no repositório privado:
 
 - `miaugic.apk`
 - `miaugic.apk.sha256`

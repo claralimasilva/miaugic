@@ -9,18 +9,23 @@ on:
 permissions: {}
 
 concurrency:
-  group: miaugic-android-release
+  group: miaugic-android-distribution
   cancel-in-progress: false
+
+env:
+  PACKAGE: com.clara.miaugic.privatebeta
 
 jobs:
   build:
     if: >-
       vars.MIAUGIC_RELEASE_ENABLED == 'true' &&
       github.repository == 'claralimasilva/miaugic' &&
+      github.event.repository.private &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.id == github.event.repository.id
+    environment: miaugic-private-beta
     permissions:
       contents: read
       actions: read
@@ -46,11 +51,11 @@ jobs:
 
       - name: Require release configuration
         env:
-          KEYSTORE_BASE64: ${{ secrets.MIAUGIC_ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.MIAUGIC_ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.MIAUGIC_ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.MIAUGIC_ANDROID_KEY_PASSWORD }}
-          CERT_SHA256: ${{ vars.MIAUGIC_ANDROID_CERT_SHA256 }}
+          KEYSTORE_BASE64: ${{ secrets.MIAUGIC_BETA_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MIAUGIC_BETA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MIAUGIC_BETA_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MIAUGIC_BETA_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.MIAUGIC_BETA_CERT_SHA256 }}
         run: |
           set -euo pipefail
           for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD CERT_SHA256; do
@@ -98,11 +103,12 @@ jobs:
 
       - name: Sign and verify the APK
         env:
-          KEYSTORE_BASE64: ${{ secrets.MIAUGIC_ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.MIAUGIC_ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.MIAUGIC_ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.MIAUGIC_ANDROID_KEY_PASSWORD }}
-          CERT_SHA256: ${{ vars.MIAUGIC_ANDROID_CERT_SHA256 }}
+          KEYSTORE_BASE64: ${{ secrets.MIAUGIC_BETA_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MIAUGIC_BETA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MIAUGIC_BETA_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MIAUGIC_BETA_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.MIAUGIC_BETA_CERT_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.prepare.outputs.version }}
           VERSION_CODE: ${{ steps.prepare.outputs.version_code }}
         run: |
@@ -118,6 +124,25 @@ jobs:
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
           [[ -x "$apksigner" ]]
+          # The first stable APK must update the newest signed private beta in place.
+          beta_releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          beta_tag="$(jq -r '
+            add // [] | map(select(.draft == false and .prerelease == true and
+              (.tag_name | test("^miaugic-private-beta-[1-9][0-9]*$")) and
+              any(.assets[]; .name == "Miaugic-Beta.apk" and .state == "uploaded"))) |
+            sort_by(.tag_name | split("-") | last | tonumber) | last | .tag_name // empty
+          ' <<< "$beta_releases")"
+          [[ -n "$beta_tag" ]] || { echo "::error::Publish and validate a signed private beta first."; exit 1; }
+          gh release download "$beta_tag" --repo "$GITHUB_REPOSITORY" --pattern Miaugic-Beta.apk --output "$files/beta.apk"
+          "$apksigner" verify --print-certs "$files/beta.apk" > "$files/beta-certs"
+          mapfile -t beta_signers < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$files/beta-certs")
+          [[ ${#beta_signers[@]} -eq 1 && "${beta_signers[0],,}" == "$expected" ]] ||
+            { echo "::error::This key differs from the latest signed private beta."; exit 1; }
+          "${apksigner%/*}/aapt" dump badging "$files/beta.apk" > "$files/beta-badging"
+          beta_package="$(awk -F"'" '/^package: name=/ { print $2; exit }' "$files/beta-badging")"
+          beta_code="$(awk -F"'" '/^package: name=/ { print $4; exit }' "$files/beta-badging")"
+          [[ "$beta_package" == "$PACKAGE" && "$beta_code" =~ ^[1-9][0-9]{0,9}$ ]] && (( VERSION_CODE > beta_code )) ||
+            { echo "::error::Stable APK needs the beta package and a versionCode above $beta_code."; exit 1; }
           mkdir -p dist
           "$apksigner" sign --v4-signing-enabled false --ks "$files/miaugic.jks" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
@@ -126,7 +151,7 @@ jobs:
           mapfile -t signers < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$files/verified")
           [[ ${#signers[@]} -eq 1 && "${signers[0],,}" == "$expected" ]] || { echo "::error::Unexpected APK signer."; exit 1; }
           "${apksigner%/*}/aapt" dump badging dist/miaugic.apk > "$files/badging"
-          grep -Fq "package: name='com.clara.miaugic' versionCode='$VERSION_CODE' versionName='$VERSION'" "$files/badging"
+          grep -Fq "package: name='$PACKAGE' versionCode='$VERSION_CODE' versionName='$VERSION'" "$files/badging"
           (cd dist && sha256sum miaugic.apk > miaugic.apk.sha256)
           jq -n --arg version "$VERSION" --argjson code "$VERSION_CODE" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/miaugic.apk" \
@@ -142,7 +167,8 @@ jobs:
 
   publish:
     needs: build
-    if: vars.MIAUGIC_RELEASE_ENABLED == 'true'
+    if: vars.MIAUGIC_RELEASE_ENABLED == 'true' && github.event.repository.private
+    environment: miaugic-private-beta
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -151,7 +177,7 @@ jobs:
       TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
       VERSION: ${{ needs.build.outputs.version }}
       VERSION_CODE: ${{ needs.build.outputs.version_code }}
-      CERT_SHA256: ${{ vars.MIAUGIC_ANDROID_CERT_SHA256 }}
+      CERT_SHA256: ${{ vars.MIAUGIC_BETA_CERT_SHA256 }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -212,4 +238,5 @@ jobs:
           jq -e '.isDraft and ([.assets[].name] | sort) == ["miaugic.apk","miaugic.apk.sha256","version.json"]' <<< "$actual" >/dev/null
           current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           [[ "$current" == "$TESTED_SHA" ]] || { echo "::error::Main moved; leaving the completed draft unpublished."; exit 1; }
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == true ]]
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest

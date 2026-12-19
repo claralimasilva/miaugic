@@ -6,11 +6,16 @@ on:
       - 'android/**'
       - '.github/workflows/private-beta.yml'
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: 'Só validar a assinatura, sem publicar'
+        type: boolean
+        default: true
 
 permissions: {}
 
 concurrency:
-  group: miaugic-private-beta-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('miaugic-private-beta-pr-{0}', github.event.pull_request.number) || 'miaugic-android-distribution' }}
   cancel-in-progress: false
 
 env:
@@ -39,8 +44,7 @@ jobs:
       - name: Validate and build
         run: |
           set -euo pipefail
-          grep -Fq 'applicationId = "com.clara.miaugic"' android/app/build.gradle.kts
-          sed -i "s/applicationId = \"com.clara.miaugic\"/applicationId = \"$PACKAGE\"/" android/app/build.gradle.kts
+          grep -Fq "applicationId = \"$PACKAGE\"" android/app/build.gradle.kts
           grep -Fq 'android:label="Miaugic"' android/app/src/main/AndroidManifest.xml
           sed -i 's/android:label="Miaugic"/android:label="Miaugic Beta"/' android/app/src/main/AndroidManifest.xml
           flutter pub get --enforce-lockfile
@@ -110,7 +114,7 @@ jobs:
           retention-days: 1
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.verify_only == false
     needs: sign
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -128,6 +132,11 @@ jobs:
           set -euo pipefail
           [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" == true ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" == "$GITHUB_SHA" ]]
+          published="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          if jq -e 'add // [] | any(.draft == false and .prerelease == false)' <<< "$published" >/dev/null; then
+            echo "::error::The stable line is already published. Use its release workflow."
+            exit 1
+          fi
           (cd distribution && sha256sum --check Miaugic-Beta.apk.sha256)
           last="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name' |
             awk -F- '/^miaugic-private-beta-[0-9]+$/ { if ($4+0 > max) max = $4+0 } END { print max+0 }')"
