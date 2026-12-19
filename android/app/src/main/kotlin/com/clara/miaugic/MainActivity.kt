@@ -6,6 +6,7 @@ import android.os.Build
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -13,6 +14,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var wantsImmersiveMesa = false
+    private var wantsKeepScreenOn = false
     private var resumed = false
     private var previousBarsBehavior: Int? = null
     private var previousLegacyFlags: Int? = null
@@ -25,7 +27,7 @@ class MainActivity : FlutterActivity() {
             "com.clara.miaugic/mesao_window",
         ).also { messenger ->
             messenger.setMethodCallHandler { call, result ->
-                if (call.method != "setImmersive") {
+                if (call.method != "setImmersive" && call.method != "setKeepScreenOn") {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
@@ -34,8 +36,13 @@ class MainActivity : FlutterActivity() {
                     result.error("invalid_argument", "Expected a boolean.", null)
                     return@setMethodCallHandler
                 }
-                wantsImmersiveMesa = enabled
-                updateSystemBars()
+                if (call.method == "setImmersive") {
+                    wantsImmersiveMesa = enabled
+                    updateSystemBars()
+                } else {
+                    wantsKeepScreenOn = enabled
+                    updateKeepScreenOn()
+                }
                 result.success(null)
             }
         }
@@ -46,6 +53,8 @@ class MainActivity : FlutterActivity() {
         channel?.setMethodCallHandler(null)
         channel = null
         wantsImmersiveMesa = false
+        wantsKeepScreenOn = false
+        updateKeepScreenOn()
         updateSystemBars()
         super.cleanUpFlutterEngine(flutterEngine)
     }
@@ -55,11 +64,13 @@ class MainActivity : FlutterActivity() {
         // Restore our presentation afterwards, including the API < 30 flags.
         super.onPostResume()
         resumed = true
+        updateKeepScreenOn()
         updateSystemBars()
     }
 
     override fun onPause() {
         resumed = false
+        updateKeepScreenOn()
         updateSystemBars()
         super.onPause()
     }
@@ -72,6 +83,15 @@ class MainActivity : FlutterActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         updateSystemBars()
+    }
+
+    private fun updateKeepScreenOn() {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (resumed && wantsKeepScreenOn) {
+            window.addFlags(flag)
+        } else {
+            window.clearFlags(flag)
+        }
     }
 
     private val resultsBackup = ResultsBackup(this)

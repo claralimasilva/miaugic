@@ -70,6 +70,8 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   final _mesa = GlobalKey<MiaugicMesaPageState>();
   bool _immersiveRequested = false;
   bool _immersiveSent = false;
+  bool _keepScreenOnRequested = false;
+  bool _keepScreenOnSent = false;
 
   void _syncImmersive(bool enabled) {
     if (_immersiveRequested == enabled) return;
@@ -77,23 +79,34 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _immersiveSent == _immersiveRequested) return;
       _immersiveSent = _immersiveRequested;
-      unawaited(_setImmersive(_immersiveSent));
+      unawaited(_setMesaWindow('setImmersive', _immersiveSent));
     });
   }
 
-  Future<void> _setImmersive(bool enabled) async {
+  void _syncKeepScreenOn(bool enabled) {
+    if (_keepScreenOnRequested == enabled) return;
+    _keepScreenOnRequested = enabled;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _keepScreenOnSent == _keepScreenOnRequested) return;
+      _keepScreenOnSent = _keepScreenOnRequested;
+      unawaited(_setMesaWindow('setKeepScreenOn', _keepScreenOnSent));
+    });
+  }
+
+  Future<void> _setMesaWindow(String method, bool enabled) async {
     try {
-      await _mesaWindow.invokeMethod<void>('setImmersive', enabled);
+      await _mesaWindow.invokeMethod<void>(method, enabled);
     } on MissingPluginException {
       // Widget tests and non-native hosts can still show the full-table layout.
     } on PlatformException catch (error) {
-      debugPrint('Não foi possível alterar as barras da mesa: ${error.code}');
+      debugPrint('Não foi possível alterar a janela da mesa: ${error.code}');
     }
   }
 
   @override
   void dispose() {
-    if (_immersiveSent) unawaited(_setImmersive(false));
+    if (_immersiveSent) unawaited(_setMesaWindow('setImmersive', false));
+    if (_keepScreenOnSent) unawaited(_setMesaWindow('setKeepScreenOn', false));
     super.dispose();
   }
 
@@ -125,9 +138,11 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
     final fullTable =
         mobile && MediaQuery.orientationOf(context) == Orientation.landscape;
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      final homeIsVisible = ModalRoute.isCurrentOf(context) ?? true;
+      _syncKeepScreenOn(homeIsVisible && (fullTable || _tab == 0));
       _syncImmersive(
         fullTable &&
-            (ModalRoute.isCurrentOf(context) ?? true) &&
+            homeIsVisible &&
             MediaQuery.viewInsetsOf(context).bottom == 0,
       );
     }
