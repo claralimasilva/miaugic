@@ -12,6 +12,7 @@ CREATE TABLE public.miaugic_victory_backups (
            THEN payload->>'format' = 'miaugic.match-results'
                 AND payload->'version' = '1'::jsonb
                 AND (payload - ARRAY['format', 'version', 'results']::text[]) = '{}'::jsonb
+                AND jsonb_array_length(payload->'results') <= 200
                 AND octet_length(payload::text) <= 2097152
            ELSE false END,
       false)
