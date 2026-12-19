@@ -1400,14 +1400,20 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   if (_ready)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 12,
                         children: [
-                          if (_sessionActive) ...[
-                            const Icon(Icons.timer_outlined, size: 18),
-                            const SizedBox(width: 6),
-                            MesaSessionClock(startedAt: _sessionStartedAt!),
-                          ],
-                          const Spacer(),
+                          if (_sessionActive)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.timer_outlined, size: 18),
+                                const SizedBox(width: 6),
+                                MesaSessionClock(startedAt: _sessionStartedAt!),
+                              ],
+                            ),
                           TextButton.icon(
                             onPressed: _toggleSession,
                             icon: Icon(
