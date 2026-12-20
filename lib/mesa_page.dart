@@ -133,6 +133,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   int? _artToolsSeat;
   int? _commanderTarget;
   String? _commanderMatch;
+  double _commanderSlideSign = 1;
   String _layoutId = 'default';
   MesaFacing _facing = MesaFacing.across;
   final _lifeStreaks = <int, int>{};
@@ -1223,8 +1224,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     ),
   );
 
-  void _showCommanderTable(int? target) {
+  void _showCommanderTable(int? target, {double slideSign = 1}) {
     setState(() {
+      _commanderSlideSign = slideSign;
       _commanderTarget = target;
       _commanderMatch = target == null ? null : _matchId;
       _artToolsSeat = null;
@@ -1258,12 +1260,44 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           onHorizontalDragUpdate: (details) => drag += details.delta.dx,
           onHorizontalDragEnd: (details) {
             if (drag.abs() > 25 || (details.primaryVelocity ?? 0).abs() > 240) {
-              toggle();
+              _showCommanderTable(
+                target == null ? index : null,
+                slideSign: drag == 0
+                    ? (details.primaryVelocity ?? 1).sign
+                    : drag.sign,
+              );
             }
           },
-          child: target == null
-              ? _normalSeat(index)
-              : _commanderTableSeat(index, target),
+          child: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 210),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            layoutBuilder: (current, previous) => ClipRect(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  for (final outgoing in previous)
+                    IgnorePointer(child: ExcludeSemantics(child: outgoing)),
+                  if (current != null) current,
+                ],
+              ),
+            ),
+            transitionBuilder: (child, animation) => SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(-_commanderSlideSign, 0),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
+            child: KeyedSubtree(
+              key: ValueKey(('commander-table', target)),
+              child: target == null
+                  ? _normalSeat(index)
+                  : _commanderTableSeat(index, target),
+            ),
+          ),
         ),
       ),
     );

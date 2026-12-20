@@ -45,8 +45,13 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.drag(target, const Offset(80, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final commanderTitle = find.text('DANO QUE VOCÊ RECEBEU');
+    final duringSlide = tester.getCenter(commanderTitle).dx;
     await tester.pumpAndSettle();
-    expect(find.text('DANO QUE VOCÊ RECEBEU'), findsOneWidget);
+    expect(commanderTitle, findsOneWidget);
+    expect(duringSlide, isNot(tester.getCenter(commanderTitle).dx));
     expect(
       find.byKey(const ValueKey('mesa-commander-plus-3-primary')),
       findsNothing,
