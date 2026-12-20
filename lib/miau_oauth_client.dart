@@ -36,6 +36,11 @@ class MiauOAuthFailure implements Exception {
 
 /// Transport for the Supabase OAuth Server public-client protocol.
 /// No client secret, no implicit flow and no use of unverified JWT claims.
+class MiauOAuthSessionRejected extends MiauOAuthFailure {
+  const MiauOAuthSessionRejected()
+    : super('A sessão expirou. Entre novamente na Conta Miau.');
+}
+
 class MiauOAuthClient {
   MiauOAuthClient(
     this._http, {
@@ -189,22 +194,30 @@ class MiauOAuthClient {
   Future<Map<String, dynamic>> refresh(
     String refreshToken, {
     required String expectedUser,
+    Future<void> Function(String refreshToken)? onRotation,
   }) async {
     if (refreshToken.isEmpty || expectedUser.isEmpty) {
       throw const MiauOAuthFailure('Sessão inválida. Entre novamente.');
     }
-    final data = await _exchange({
-      'grant_type': 'refresh_token',
-      'client_id': clientId,
-      'refresh_token': refreshToken,
-    }, previousRefresh: refreshToken);
+    final data = await _exchange(
+      {
+        'grant_type': 'refresh_token',
+        'client_id': clientId,
+        'refresh_token': refreshToken,
+      },
+      previousRefresh: refreshToken,
+      onRotation: onRotation,
+    );
     if ((data['user'] as Map)['id'] != expectedUser) {
-      throw const MiauOAuthFailure('A conta mudou. Entre novamente.');
+      throw const MiauOAuthSessionRejected();
     }
     return data;
   }
 
-  Future<Map<String, dynamic>> _request(http.Request request) async {
+  Future<Map<String, dynamic>> _request(
+    http.Request request, {
+    bool refreshing = false,
+  }) async {
     request.followRedirects = false;
     request.headers['apikey'] = publishableKey;
     try {
@@ -212,6 +225,17 @@ class MiauOAuthClient {
           .send(request)
           .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 20));
+      if (refreshing &&
+          (response.statusCode == 400 || response.statusCode == 401)) {
+        final error = jsonDecode(response.body);
+        if (error is Map &&
+            (error['error'] == 'invalid_grant' ||
+                error['error_code'] == 'refresh_token_not_found' ||
+                error['error_code'] == 'refresh_token_already_used' ||
+                error['error_code'] == 'session_not_found')) {
+          throw const MiauOAuthSessionRejected();
+        }
+      }
       if (response.statusCode != 200) {
         throw const MiauOAuthFailure(
           'Não foi possível concluir a autenticação.',
@@ -232,9 +256,11 @@ class MiauOAuthClient {
   Future<Map<String, dynamic>> _exchange(
     Map<String, String> form, {
     String? previousRefresh,
+    Future<void> Function(String refreshToken)? onRotation,
   }) async {
     final tokens = await _request(
       http.Request('POST', _endpoint('token'))..bodyFields = form,
+      refreshing: previousRefresh != null,
     );
     final access = tokens['access_token'];
     final refresh = tokens['refresh_token'] ?? previousRefresh;
@@ -248,6 +274,11 @@ class MiauOAuthClient {
         expiry <= 0 ||
         tokens['token_type']?.toString().toLowerCase() != 'bearer') {
       throw const MiauOAuthFailure('Sessão retornada inválida.');
+    }
+    if (previousRefresh != null &&
+        refresh != previousRefresh &&
+        onRotation != null) {
+      await onRotation(refresh);
     }
     // UserInfo validates the token at the issuing server over HTTPS.
     final user = await _request(
