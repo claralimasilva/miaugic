@@ -1,0 +1,28 @@
+name: Miaugic · validar selo de tradução
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/validate_translate_badge.yml'
+permissions:
+  contents: read
+jobs:
+  fetch-official-badge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Consultar o selo público da documentação Google
+        run: |
+          set -euo pipefail
+          curl --fail --proto '=https' --silent --show-error --max-time 20 \
+            https://docs.cloud.google.com/static/translate/images/text-attribution.png \
+            --output badge.png
+          python3 - <<'PY'
+          from pathlib import Path
+          import base64, hashlib, struct
+          data = Path("badge.png").read_bytes()
+          assert data.startswith(b"\x89PNG\r\n\x1a\n") and 40 < len(data) < 16384
+          width, height = struct.unpack(">II", data[16:24])
+          assert 20 < width < 1024 and 5 < height < 250
+          print(f"BADGE_SHA256={hashlib.sha256(data).hexdigest()}")
+          print("BADGE_PUBLIC_B64=" + base64.b64encode(data).decode("ascii"))
+          PY
