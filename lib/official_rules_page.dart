@@ -543,7 +543,14 @@ class _RuleTextState extends State<_RuleText> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (!_showOriginal) const Text('Traduzido pelo Google · não oficial'),
+      if (!_showOriginal) ...[
+        const Text('Traduzido pelo Google · não oficial'),
+        Image.asset(
+          'assets/branding/google-translate-text-attribution.png',
+          height: 18,
+          semanticLabel: 'Powered by Google Translate',
+        ),
+      ],
       SelectableText(_showOriginal ? widget.rule.text : _translation!),
       if (widget.translate != null)
         TextButton(
@@ -555,7 +562,7 @@ class _RuleTextState extends State<_RuleText> {
           child: Text(_busy
               ? 'Preparando tradução…'
               : _showOriginal
-              ? 'Traduzir para português'
+              ? 'Traduzir com Google'
               : 'Ver original'),
         ),
       if (_failed)

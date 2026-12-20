@@ -65,7 +65,7 @@ Example of a continuation.
     expect(find.text('Regra 810.1'), findsNothing);
     await tester.tap(find.text('Fechar todas as referências'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Traduzir para português'));
+    await tester.tap(find.text('Traduzir com Google'));
     await tester.pumpAndSettle();
     expect(find.text('Texto traduzido.'), findsOneWidget);
     expect(find.text('Traduzido pelo Google · não oficial'), findsOneWidget);

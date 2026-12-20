@@ -1,0 +1,28 @@
+name: Miaugic · preparar arquivos das regras
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/prepare_rules_lock.yml'
+permissions:
+  contents: read
+jobs:
+  flutter-inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: false
+      - run: flutter pub get
+      - run: dart format lib/main.dart lib/rules_page.dart lib/official_rules_page.dart lib/rules_translation.dart test/official_rules_page_test.dart
+      - name: Mostrar somente diferenças públicas do código do PR
+        run: |
+          echo MIAUGIC_GENERATED_DIFF_START
+          git diff --no-ext-diff --binary -- pubspec.lock lib/main.dart lib/rules_page.dart lib/official_rules_page.dart lib/rules_translation.dart test/official_rules_page_test.dart
+          echo MIAUGIC_GENERATED_DIFF_END
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub test/rules_page_test.dart test/official_rules_page_test.dart
