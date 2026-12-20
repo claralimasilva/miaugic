@@ -9,7 +9,12 @@ import 'package:url_launcher/url_launcher.dart';
 
 const miaugicProductionPackage = 'com.clara.miaugic.privatebeta';
 final miaugicUpdateManifest = Uri.parse(
-  'https://github.com/claralimasilva/miaugic/releases/latest/download/version.json',
+  'https://miaugic-versao.vercel.app/version.json',
+);
+
+final miaugicReleases = Uri.https(
+  'github.com',
+  '/claralimasilva/miaugic/releases',
 );
 
 typedef MiaugicInstalledBuild = ({
@@ -71,7 +76,7 @@ class MiaugicAppUpdater {
     final client = http.Client();
     try {
       final response = await client
-          .send(http.Request('GET', uri))
+          .send(http.Request('GET', uri)..followRedirects = false)
           .timeout(const Duration(seconds: 8));
       if (response.statusCode != 200 ||
           (response.contentLength ?? 0) > 16 * 1024) {
@@ -128,7 +133,8 @@ class MiaugicAppUpdater {
       final installedCode = int.tryParse(installed.buildNumber);
       if (installedVersion == null ||
           installedCode == null ||
-          installedCode <= 0) {
+          installedCode <= 0 ||
+          installedCode > 2100000000) {
         return _result(MiaugicUpdateStatus.unavailable);
       }
       final raw = await _fetchManifest(miaugicUpdateManifest)
@@ -137,25 +143,38 @@ class MiaugicAppUpdater {
         return _result(MiaugicUpdateStatus.unavailable);
       }
       final decoded = jsonDecode(raw);
-      if (decoded case {
-        'version': final String version,
-        'versionCode': final int versionCode,
-        'apkUrl': final String apkUrl,
-      }) {
+      if (decoded
+          case {
+            'schema': final int schema,
+            'app': 'miaugic',
+            'tag': final String tag,
+            'versionCode': final int versionCode,
+          }
+          when schema == 1 && decoded.length == 4 && tag.startsWith('v')) {
+        final version = tag.substring(1);
         final releaseVersion = _parseVersion(version);
-        final uri = _trustedApkUri(version, apkUrl);
         if (releaseVersion == null ||
             releaseVersion.prerelease ||
             versionCode <= 0 ||
-            versionCode > 2100000000 ||
-            uri == null) {
+            versionCode > 2100000000) {
           return _result(MiaugicUpdateStatus.unavailable);
         }
         final comparison = _compareVersion(releaseVersion, installedVersion);
-        if (versionCode > installedCode && comparison >= 0) {
+        final buildComparison = versionCode.compareTo(installedCode);
+        if (comparison.sign != buildComparison.sign) {
+          return _result(MiaugicUpdateStatus.unavailable);
+        }
+        if (comparison > 0) {
           return (
             status: MiaugicUpdateStatus.available,
-            release: MiaugicUpdateRelease._(version, versionCode, uri),
+            release: MiaugicUpdateRelease._(
+              version,
+              versionCode,
+              Uri.https(
+                'github.com',
+                '/claralimasilva/miaugic/releases/download/$tag/miaugic.apk',
+              ),
+            ),
           );
         }
         return _result(MiaugicUpdateStatus.current);
@@ -179,7 +198,7 @@ final _versionFormat = RegExp(
 _Version? _parseVersion(String value) {
   if (value.length > 64) return null;
   final match = _versionFormat.firstMatch(value);
-  if (match == null) return null;
+  if (match == null || match.end != value.length) return null;
   final numbers = [for (var i = 1; i <= 3; i++) int.tryParse(match[i]!)];
   if (numbers.contains(null)) return null;
   return (numbers: numbers.cast<int>(), prerelease: match[4] != null);
@@ -192,14 +211,6 @@ int _compareVersion(_Version first, _Version second) {
   }
   if (first.prerelease == second.prerelease) return 0;
   return first.prerelease ? -1 : 1;
-}
-
-Uri? _trustedApkUri(String version, String input) {
-  final expected = Uri.https(
-    'github.com',
-    '/claralimasilva/miaugic/releases/download/v$version/miaugic.apk',
-  );
-  return input == expected.toString() ? expected : null;
 }
 
 /// Wrap the app's Scaffold (under its MaterialApp) to enable lifecycle checks.
@@ -258,7 +269,9 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
         _notifiedCode = release.versionCode;
         messenger.showSnackBar(
           SnackBar(
-            content: Text('Miaugic ${release.version} disponível.'),
+            content: Text(
+              'Miaugic ${release.version} disponível. Entre no GitHub para baixar.',
+            ),
             action: SnackBarAction(
               label: 'Abrir no GitHub',
               onPressed: () => unawaited(_open(release.apkUrl)),
@@ -272,8 +285,14 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
               MiaugicUpdateStatus.current =>
                 'Você já tem a versão mais recente.',
               MiaugicUpdateStatus.unsupported => 'A busca de APK está disponível na versão oficial para Android.',
-              _ => 'Não foi possível verificar a atualização. Tente novamente.',
+              _ => 'Não foi possível verificar a atualização.',
             }),
+            action: result.status == MiaugicUpdateStatus.unavailable
+                ? SnackBarAction(
+                    label: 'Abrir Releases',
+                    onPressed: () => unawaited(_open(miaugicReleases)),
+                  )
+                : null,
           ),
         );
       }
@@ -294,7 +313,7 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
     }
     if (!mounted || opened) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('Não foi possível abrir o APK no GitHub.')),
+      const SnackBar(content: Text('Não foi possível abrir o GitHub.')),
     );
   }
 

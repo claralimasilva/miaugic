@@ -15,10 +15,18 @@ MiaugicInstalledBuild _installed({
 }) => (packageName: package, version: version, buildNumber: code);
 
 String _manifest({
-  String version = '1.10.0',
+  String tag = 'v1.10.0',
   int code = 71,
-  String url = _apk,
-}) => jsonEncode({'version': version, 'versionCode': code, 'apkUrl': url});
+  Object schema = 1,
+  String app = 'miaugic',
+  Map<String, Object?> extra = const {},
+}) => jsonEncode({
+  'schema': schema,
+  'app': app,
+  'tag': tag,
+  'versionCode': code,
+  ...extra,
+});
 
 void main() {
   test(
@@ -51,16 +59,21 @@ void main() {
   test('compares version numerically and requires a higher build', () async {
     for (final (version, code, expected) in [
       ('1.9.9', '70', MiaugicUpdateStatus.available),
-      ('1.10.0', '70', MiaugicUpdateStatus.available),
+      ('1.10.0', '70', MiaugicUpdateStatus.unavailable),
       ('1.10.0-rc.1', '70', MiaugicUpdateStatus.available),
-      ('1.9.9', '71', MiaugicUpdateStatus.current),
-      ('1.11.0', '70', MiaugicUpdateStatus.current),
+      ('1.9.9', '71', MiaugicUpdateStatus.unavailable),
+      ('1.11.0', '70', MiaugicUpdateStatus.unavailable),
+      ('1.10.0', '71', MiaugicUpdateStatus.current),
+      ('1.11.0', '72', MiaugicUpdateStatus.current),
     ]) {
       final updater = MiaugicAppUpdater(
         isAndroidRelease: () => true,
         readPackage: () async => _installed(version: version, code: code),
         fetchManifest: (uri) async {
-          expect(uri, miaugicUpdateManifest);
+          expect(
+            uri.toString(),
+            'https://miaugic-versao.vercel.app/version.json',
+          );
           return _manifest();
         },
       );
@@ -72,31 +85,33 @@ void main() {
     }
   });
 
-  test('rejects malformed releases and noncanonical APK URLs', () async {
-    for (final body in [
-      '{"version":"1.10.0","versionCode":"71","apkUrl":"$_apk"}',
-      _manifest(version: '1.10.0-rc.1'),
-      _manifest(code: -1),
-      for (final url in [
-        'https://github.com.evil/claralimasilva/miaugic/releases/download/v1.10.0/miaugic.apk',
-        _apk.replaceFirst('/miaugic/', '/other/'),
-        _apk.replaceFirst('/v1.10.0/', '/v1.11.0/'),
-        _apk.replaceFirst('https:', 'http:'),
-        _apk.replaceFirst('github.com', 'github.com:443'),
-        _apk.replaceFirst('github.com', 'example.com@github.com'),
-        '$_apk?redirect=foo',
-        '$_apk#file',
-      ])
-        _manifest(url: url),
-    ]) {
-      final updater = MiaugicAppUpdater(
-        isAndroidRelease: () => true,
-        readPackage: () async => _installed(),
-        fetchManifest: (_) async => body,
-      );
-      expect((await updater.check()).status, MiaugicUpdateStatus.unavailable);
-    }
-  });
+  test(
+    'accepts only the exact public metadata schema and stable tags',
+    () async {
+      for (final body in [
+        _manifest(schema: 2),
+        _manifest(schema: 1.0),
+        _manifest(app: 'other'),
+        _manifest(tag: '1.10.0'),
+        _manifest(tag: 'v1.10.0-rc.1'),
+        _manifest(tag: 'v1.10.0\n'),
+        _manifest(tag: 'v1.10.0/../../else'),
+        _manifest(tag: 'https://example.invalid/v1.10.0'),
+        _manifest(code: -1),
+        _manifest(code: 2100000001),
+        _manifest(extra: {'versionCode': '71'}),
+        for (final field in ['apkUrl', 'sourceSha', 'fingerprint', 'digest'])
+          _manifest(extra: {field: _apk}),
+      ]) {
+        final updater = MiaugicAppUpdater(
+          isAndroidRelease: () => true,
+          readPackage: () async => _installed(),
+          fetchManifest: (_) async => body,
+        );
+        expect((await updater.check()).status, MiaugicUpdateStatus.unavailable);
+      }
+    },
+  );
 
   test(
     'coalesces in-flight work; failure cache expires conservatively',
@@ -154,7 +169,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Miaugic 1.10.0 disponível.'), findsOneWidget);
+    expect(
+      find.text('Miaugic 1.10.0 disponível. Entre no GitHub para baixar.'),
+      findsOneWidget,
+    );
     expect(opened, isEmpty);
     await tester.tap(find.text('Abrir no GitHub'));
     await tester.pumpAndSettle();
@@ -163,11 +181,51 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(find.text('Miaugic 1.10.0 disponível.'), findsNothing);
+    expect(
+      find.text('Miaugic 1.10.0 disponível. Entre no GitHub para baixar.'),
+      findsNothing,
+    );
 
     await key.currentState!.checkManually();
     await tester.pumpAndSettle();
-    expect(find.text('Miaugic 1.10.0 disponível.'), findsOneWidget);
+    expect(
+      find.text('Miaugic 1.10.0 disponível. Entre no GitHub para baixar.'),
+      findsOneWidget,
+    );
     expect(opened, hasLength(1));
+  });
+  testWidgets('manual failure offers Releases without opening it by itself', (
+    tester,
+  ) async {
+    final key = GlobalKey<MiaugicUpdateCheckState>();
+    final opened = <Uri>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MiaugicUpdateCheck(
+          key: key,
+          updater: MiaugicAppUpdater(
+            isAndroidRelease: () => true,
+            readPackage: () async => _installed(),
+            fetchManifest: (_) async => throw StateError('offline'),
+          ),
+          openApk: (uri) async {
+            opened.add(uri);
+            return true;
+          },
+          child: const Scaffold(body: Text('Mesão')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Abrir Releases'), findsNothing);
+    await key.currentState!.checkManually();
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    await tester.tap(find.text('Abrir Releases'));
+    await tester.pumpAndSettle();
+    expect(
+      opened.single.toString(),
+      'https://github.com/claralimasilva/miaugic/releases',
+    );
   });
 }
