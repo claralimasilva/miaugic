@@ -19,7 +19,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
         (github.event.pull_request.head.repo.full_name == github.repository &&
           (github.head_ref == 'feat/batch-01-mesao-regras' ||
-           github.head_ref == 'feat/miaugic-regras-unificadas')))
+           github.head_ref == 'feat/miaugic-regras-unificadas' ||
+           github.head_ref == 'fix/rules-inline-language')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

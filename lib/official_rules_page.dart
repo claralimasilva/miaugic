@@ -11,6 +11,7 @@ import 'rules_translation.dart';
 
 const _cacheKey = 'miaugic.official-rules-text.v1';
 const _maxFileBytes = 2000000;
+const _rulePageSize = 6;
 
 final _officialText = Uri.https(
   'media.wizards.com',
@@ -135,7 +136,7 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
   List<IndexedOfficialRule> _rules = const [];
   String? _edition, _notice;
   bool _busy = true;
-  int _limit = 40;
+  int _limit = _rulePageSize;
 
   @override
   void initState() {
@@ -146,7 +147,7 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
   @override
   void didUpdateWidget(covariant MiaugicOfficialRulesPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.sharedQuery != widget.sharedQuery) _limit = 40;
+    if (oldWidget.sharedQuery != widget.sharedQuery) _limit = _rulePageSize;
   }
 
   @override
@@ -187,7 +188,7 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
       _rules = rules;
       _edition = edition.isEmpty ? null : edition.trim();
       _notice = null;
-      _limit = 40;
+      _limit = _rulePageSize;
     });
   }
 
@@ -277,9 +278,10 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
         (MiaugicRulesTranslation.available
             ? MiaugicRulesTranslation.translate
             : null);
-    final children = <Widget>[
+    final showingResults = query.trim().isNotEmpty && _rules.isNotEmpty;
+    final fileControls = <Widget>[
       const Text(
-        'Busque no texto oficial em inglês por termo ou número. Ao carregar o arquivo, a consulta fica disponível offline neste aparelho.',
+        'Baixe ou importe o arquivo para consultar as regras offline.',
       ),
       if (kIsWeb && _rules.isEmpty)
         const Padding(
@@ -319,13 +321,22 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
       if (_busy)
         const LinearProgressIndicator(semanticsLabel: 'Carregando regras'),
       if (_notice != null) Text(_notice!),
+    ];
+    final children = <Widget>[
+      if (showingResults)
+        ExpansionTile(
+          title: const Text('Arquivo de regras'),
+          children: fileControls,
+        )
+      else
+        ...fileControls,
       if (_rules.isNotEmpty) ...[
         const SizedBox(height: 14),
         if (!embedded)
           TextField(
             controller: _search,
             key: const ValueKey('search-complete-rules'),
-            onChanged: (_) => setState(() => _limit = 40),
+            onChanged: (_) => setState(() => _limit = _rulePageSize),
             decoration: const InputDecoration(
               labelText: 'Buscar nas regras completas',
               hintText: 'Ex.: 903.10a ou commander damage',
@@ -342,37 +353,37 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
             ),
           ),
         for (final rule in visible)
-          ExpansionTile(
+          Card(
             key: ValueKey('official-rule-${rule.id}-${rule.text}'),
-            title: Text('Regra ${rule.id}'),
-            subtitle: Text(
-              rule.text,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-            children: [
-              OfficialRuleTrail(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: OfficialRuleTrail(
                 original: rule,
                 index: byId,
                 translate: translate,
               ),
-            ],
+            ),
           ),
         if (matches.length > _limit)
           TextButton(
-            onPressed: () => setState(() => _limit += 40),
+            onPressed: () => setState(() => _limit += _rulePageSize),
             child: const Text('Mostrar mais'),
           ),
       ],
     ];
     if (embedded) {
+      if (showingResults) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        );
+      }
       return ExpansionTile(
         title: const Text('Regras completas'),
         subtitle: Text(
           _rules.isEmpty
               ? 'Baixe para consultar offline'
-              : '${matches.length} resultados · original em inglês',
+              : 'Disponível offline',
         ),
         childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         children: children,
@@ -454,11 +465,6 @@ class _OfficialRuleTrailState extends State<OfficialRuleTrail> {
           position++
         ) ...[
           if (position > firstVisible) const Divider(),
-          if (position > 0)
-            Text(
-              'Regra ${_trail[position].id}',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
           _RuleText(
             key: ValueKey(_trail[position].id),
             rule: _trail[position],
@@ -552,6 +558,34 @@ class _RuleTextState extends State<_RuleText> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Regra ${widget.rule.id}',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          ),
+          TextButton(
+            onPressed: _busy || (_showOriginal && widget.translate == null)
+                ? null
+                : _showOriginal
+                ? _showTranslation
+                : () => setState(() => _showOriginal = true),
+            child: Semantics(
+              label: widget.translate == null
+                  ? 'Inglês, texto original'
+                  : _showOriginal
+                  ? 'Inglês, tocar para ler em português'
+                  : 'Português, tocar para ler em inglês',
+              excludeSemantics: true,
+              child: Text(_showOriginal ? 'EN' : 'PT'),
+            ),
+          ),
+        ],
+      ),
+      Text(_showOriginal ? widget.rule.text : _translation!),
+      if (_busy) const Text('Preparando português…'),
       if (!_showOriginal) ...[
         const Text('Traduzido pelo Google · não oficial'),
         Image.asset(
@@ -560,22 +594,6 @@ class _RuleTextState extends State<_RuleText> {
           semanticLabel: 'Powered by Google Translate',
         ),
       ],
-      SelectableText(_showOriginal ? widget.rule.text : _translation!),
-      if (widget.translate != null)
-        TextButton(
-          onPressed: _busy
-              ? null
-              : _showOriginal
-              ? _showTranslation
-              : () => setState(() => _showOriginal = true),
-          child: Text(
-            _busy
-                ? 'Preparando tradução…'
-                : _showOriginal
-                ? 'Traduzir com Google'
-                : 'Ver original',
-          ),
-        ),
       if (_failed)
         const Text(
           'A tradução não abriu. Tente no Wi-Fi. O original continua disponível.',

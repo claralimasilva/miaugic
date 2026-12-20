@@ -67,13 +67,78 @@ Example of a continuation.
     expect(find.text('Regra 810.1'), findsNothing);
     await tester.tap(find.text('Fechar todas as referências'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Traduzir com Google'));
+    await tester.tap(find.text('EN'));
     await tester.pumpAndSettle();
     expect(find.text('Texto traduzido.'), findsOneWidget);
     expect(find.text('Traduzido pelo Google · não oficial'), findsOneWidget);
-    await tester.tap(find.text('Ver original'));
+    await tester.tap(find.text('PT'));
     await tester.pumpAndSettle();
     expect(find.text('The original. See rule 810.'), findsOneWidget);
+  });
+
+  testWidgets('keeps the original visible when translation fails', (
+    tester,
+  ) async {
+    final rule = IndexedOfficialRule('701.34', 'Proliferate');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OfficialRuleTrail(
+            original: rule,
+            index: {rule.id: rule},
+            translate: (_) async => throw StateError('offline'),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Proliferate'), findsOneWidget);
+    await tester.tap(find.text('EN'));
+    await tester.pumpAndSettle();
+    expect(find.text('Proliferate'), findsOneWidget);
+    expect(find.text('EN'), findsOneWidget);
+    expect(find.text('PT'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('shows Proliferate directly in the shared search', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({
+      'miaugic.official-rules-text.v1':
+          '100.1. Base rule.\n'
+          '701.34. Proliferate\n'
+          '701.34b In a Two-Headed Giant game, poison counters are shared.\n'
+          '903.1. Commander.\n'
+          '${List.generate(1000, (i) => '110.${i + 1}. Fixture.').join('\n')}',
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [
+              MiaugicOfficialRulesPage(
+                openSource: () {},
+                sharedQuery: 'prolif',
+                translate: (_) async => 'Proliferar',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Regra 701.34'), findsOneWidget);
+    expect(find.text('Proliferate'), findsOneWidget);
+    expect(find.text('Regras completas'), findsNothing);
+    await tester.tap(find.text('EN').first);
+    await tester.pumpAndSettle();
+    expect(find.text('PT'), findsOneWidget);
+    expect(find.text('Proliferar'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   test('checks exact published text when provided locally', () {
@@ -113,7 +178,10 @@ Example of a continuation.
     );
     await tester.pumpAndSettle();
     expect(find.text('Regra 702.19'), findsOneWidget);
+    expect(find.text('Trample in a fixture.'), findsOneWidget);
+    expect(find.text('EN'), findsWidgets);
     expect(find.text('Regra 702.190'), findsNothing);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
