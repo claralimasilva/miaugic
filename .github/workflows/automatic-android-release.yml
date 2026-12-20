@@ -32,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
+      eligible: ${{ steps.prepare.outputs.eligible }}
       version: ${{ steps.prepare.outputs.version }}
       version_code: ${{ steps.prepare.outputs.version_code }}
     env:
@@ -49,7 +50,26 @@ jobs:
           current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           [[ "$current" == "$TESTED_SHA" ]] || { echo "::error::The tested revision is no longer main."; exit 1; }
 
+      - name: Check out exactly the tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Calculate next stable release
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CERT_SHA256: ${{ vars.MIAUGIC_BETA_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$TESTED_SHA" ]]
+          cert="${CERT_SHA256//:/}"
+          python3 scripts/release_plan.py "$GITHUB_REPOSITORY" "$TESTED_SHA" "${cert,,}" "$GITHUB_OUTPUT"
+
       - name: Require release configuration
+        if: steps.prepare.outputs.eligible == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.MIAUGIC_BETA_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.MIAUGIC_BETA_KEYSTORE_PASSWORD }}
@@ -64,49 +84,31 @@ jobs:
           cert="${CERT_SHA256//:/}"
           [[ "$cert" =~ ^[[:xdigit:]]{64}$ ]] || { echo "::error::Invalid certificate fingerprint."; exit 1; }
 
-      - name: Check out exactly the tested commit
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          persist-credentials: false
-
-      - name: Read the tracked release version
-        id: prepare
-        run: |
-          set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$TESTED_SHA" ]]
-          python3 - <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          versions = re.findall(r'^version:\s+(\S+)[ \t]*$', Path('pubspec.yaml').read_text(), re.MULTILINE)
-          match = re.fullmatch(r'((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\+([1-9][0-9]*)', versions[0]) if len(versions) == 1 else None
-          if not match or int(match[1].split('.')[0]) < 1 or not (1 <= int(match[2]) <= 2_100_000_000):
-              raise SystemExit('Stable releases require version 1.0.0 or later and a valid Android build code.')
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
-              print(f'version={match[1]}', f'version_code={match[2]}', sep='\n', file=out)
-          PY
-
       - name: Set up Java
+        if: steps.prepare.outputs.eligible == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - uses: subosito/flutter-action@v2
+        if: steps.prepare.outputs.eligible == 'true'
         with:
           flutter-version: '3.50.3'
           cache: false
       - run: flutter pub get --enforce-lockfile
+        if: steps.prepare.outputs.eligible == 'true'
       - name: Build release APK without release-key access
+        if: steps.prepare.outputs.eligible == 'true'
         run: |
           flutter build apk --release --no-pub \
+            --build-name='${{ steps.prepare.outputs.version }}' --build-number='${{ steps.prepare.outputs.version_code }}' \
             --dart-define=MIAUGIC_SUPABASE_URL=https://gpdlrimrskohvgcanuod.supabase.co \
             --dart-define=MIAUGIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_s_rss8MaInl5RhnhbaltRQ_ey0oqBMM \
             --dart-define=MIAUGIC_OAUTH_CLIENT_ID=0b32242d-e75f-4542-b510-eb990b29db16 \
             --dart-define=MIAUGIC_OAUTH_REDIRECT_URI=https://miau-conta.vercel.app/callback/miaugic
 
       - name: Sign and verify the APK
+        if: steps.prepare.outputs.eligible == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.MIAUGIC_BETA_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.MIAUGIC_BETA_KEYSTORE_PASSWORD }}
@@ -170,6 +172,7 @@ jobs:
             '{version:$version,versionCode:$code,apkUrl:$url,signingCertificateSha256:$cert,sourceCommit:$commit}' > dist/version.json
 
       - uses: actions/upload-artifact@v4
+        if: steps.prepare.outputs.eligible == 'true'
         with:
           name: miaugic-signed-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist/
@@ -178,7 +181,7 @@ jobs:
 
   publish:
     needs: build
-    if: vars.MIAUGIC_RELEASE_ENABLED != 'false' && github.event.repository.private
+    if: needs.build.outputs.eligible == 'true' && vars.MIAUGIC_RELEASE_ENABLED != 'false' && github.event.repository.private
     environment: miaugic-private-beta
     permissions:
       contents: write
