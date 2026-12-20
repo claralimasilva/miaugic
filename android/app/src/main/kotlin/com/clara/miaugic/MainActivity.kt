@@ -87,8 +87,8 @@ class MainActivity : FlutterActivity() {
 
     private fun acceptAccountCallback(intent: Intent?) {
         val uri = intent?.data ?: return
-        if (intent.action != Intent.ACTION_VIEW || uri.scheme != packageName ||
-            uri.host != "conta-miau" || uri.path != "/callback"
+        if (intent.action != Intent.ACTION_VIEW || uri.scheme != "https" ||
+            uri.host != "miau-conta.vercel.app" || uri.path != "/callback/miaugic"
         ) return
         if (uri.toString().length <= 16384) pendingAccountCallback = uri.toString()
         intent.data = null

@@ -52,7 +52,11 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
           flutter build apk --release --no-pub --target-platform android-arm64 \
-            --build-number="$((1000 + GITHUB_RUN_NUMBER))"
+            --build-number="$((1000 + GITHUB_RUN_NUMBER))" \
+            --dart-define=MIAUGIC_SUPABASE_URL=https://gpdlrimrskohvgcanuod.supabase.co \
+            --dart-define=MIAUGIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_s_rss8MaInl5RhnhbaltRQ_ey0oqBMM \
+            --dart-define=MIAUGIC_OAUTH_CLIENT_ID=0b32242d-e75f-4542-b510-eb990b29db16 \
+            --dart-define=MIAUGIC_OAUTH_REDIRECT_URI=https://miau-conta.vercel.app/callback/miaugic
           mkdir -p beta
           cp build/app/outputs/flutter-apk/app-release.apk beta/input.apk
       - uses: actions/upload-artifact@v4

@@ -47,14 +47,14 @@ void main() {
       baseUrl: Uri.parse('https://my-project.example.test'),
       publishableKey: 'public-key',
       clientId: 'miaugic-client',
-      redirectUri: Uri.parse('com.clara.miaugic://conta-miau/callback'),
+      redirectUri: Uri.parse('https://miau-conta.vercel.app/callback/miaugic'),
     );
     addTearDown(cloud.close);
     await expectLater(cloud.read(), throwsStateError);
     final begin = cloud.begin();
     expect(requestMethods, isEmpty);
     await cloud.complete(
-      Uri.parse('com.clara.miaugic://conta-miau/callback').replace(
+      Uri.parse('https://miau-conta.vercel.app/callback/miaugic').replace(
         queryParameters: {
           'code': 'authorized',
           'state': begin.queryParameters['state']!,
