@@ -103,8 +103,11 @@ jobs:
           "$tools/apksigner" sign --ks "$tmp/beta.p12" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "$apk" beta/input.apk
           "$tools/apksigner" verify --print-certs "$apk" > "$tmp/certs"
-          test "$(grep -c 'certificate SHA-256 digest:' "$tmp/certs")" = 1
-          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$tmp/certs")"
+          [[ "$(grep -v '^Source Stamp Signer certificate SHA-256 digest:' "$tmp/certs" | grep -c 'certificate SHA-256 digest:' || true)" == 1 ]] ||
+            { echo "::error::Expected one APK signing certificate."; exit 1; }
+          mapfile -t signers < <(sed -nE 's/^(Signer #[0-9]+|V[1-4](\.[0-9]+)? Signer( #[0-9]+)?:?) certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\4/p' "$tmp/certs")
+          test "${#signers[@]}" = 1
+          actual="${signers[0]}"
           expected="$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           [[ "$expected" =~ ^[a-f0-9]{64}$ && "$actual" == "$expected" ]]
           "$tools/aapt" dump badging "$apk" > "$tmp/package"
