@@ -44,31 +44,12 @@ jobs:
           path = Path("android/app/build.gradle.kts")
           source = path.read_text()
           modified, count = re.subn(
-              r'(?m)^(\s*applicationId\s*=\s*)"com\.clara\.miaugic(?:\.privatebeta)?"\s*
-          sed -i 's/android:label="Miaugic"/android:label="Miaugic Teste"/' android/app/src/main/AndroidManifest.xml
-      - name: Build a private ARM64 test APK
-        run: |
-          set -euo pipefail
-          flutter pub get --enforce-lockfile
-          flutter build apk --release --no-pub --target-platform android-arm64
-          mkdir -p preview-apk
-          cp build/app/outputs/flutter-apk/app-release.apk preview-apk/Miaugic-Android-teste.apk
-          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          "$tools/apksigner" verify --print-certs preview-apk/Miaugic-Android-teste.apk
-          "$tools/aapt" dump badging preview-apk/Miaugic-Android-teste.apk | grep -m 1 -F "name='com.clara.miaugic.preview'"
-          (cd preview-apk && sha256sum Miaugic-Android-teste.apk > Miaugic-Android-teste.apk.sha256)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Miaugic-Android-teste
-          path: preview-apk/*
-          if-no-files-found: error
-          retention-days: 5
-          compression-level: 0
-,
-              r'\1"com.clara.miaugic.preview"',
+              r'(?m)^([ \t]*applicationId[ \t]*=[ \t]*)"com\.clara\.miaugic(?:\.privatebeta)?"([ \t]*)$',
+              r'\1"com.clara.miaugic.preview"\2',
               source,
           )
-          assert count == 1, "Pacote-base inesperado; não gerar APK de teste"
+          if count != 1:
+              raise SystemExit("Pacote-base inesperado; não gerar APK de teste")
           path.write_text(modified)
           PY
           sed -i 's/android:label="Miaugic"/android:label="Miaugic Teste"/' android/app/src/main/AndroidManifest.xml
