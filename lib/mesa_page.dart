@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -131,6 +132,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _partnerSeats = <int>{};
   late final _artSearch = widget.artSearch ?? MesaArtSearch();
   int? _artToolsSeat;
+  int? _commanderTarget;
+  String? _commanderMatch;
+  double _commanderSlideSign = 1;
   String _layoutId = 'default';
   MesaFacing _facing = MesaFacing.across;
   final _lifeStreaks = <int, int>{};
@@ -1221,31 +1225,185 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     ),
   );
 
-  Widget _seat(int index, int automaticTurns) => RotatedBox(
-    key: ValueKey('seat-orientation-${index + 1}'),
-    quarterTurns: _facing.turns ?? automaticTurns,
-    child: _Seat(
-      number: index + 1,
-      name: _playerNames[index],
-      color: _seats[index],
-      player: _table.players[index],
-      fullTable: widget.fullTable,
-      lifeStreak: _lifeStreaks[index],
-      change: (delta) => _life(index, delta),
-      openDetails: () => _openDetails(index),
-      art: _seatArt[index],
-      partnerArt: _partnerSeats.contains(index) ? _partnerArt[index] : null,
-      artTools: _artToolsSeat == index,
-      openArt: () => _openArt(index),
-      openPartner: () => _openSeatArt(index, choosePartner: true),
-      openProfile: () => _openSeatProfile(index),
-      eliminate: () => _eliminateSeat(index),
-      toggleArtTools: () => setState(() {
-        _artToolsSeat = _artToolsSeat == index ? null : index;
-      }),
-      openPoison: () => _openDetails(index, _SeatDetails.poison),
-      openCommander: () => _openDetails(index, _SeatDetails.commander),
-    ),
+  void _showCommanderTable(int? target, {double slideSign = 1}) {
+    setState(() {
+      _commanderSlideSign = slideSign;
+      _commanderTarget = target;
+      _commanderMatch = target == null ? null : _matchId;
+      _artToolsSeat = null;
+    });
+  }
+
+  Widget _seat(int index, int automaticTurns) {
+    final selected = _commanderTarget;
+    final target =
+        _commanderMatch == _matchId &&
+            selected != null &&
+            selected < _table.players.length
+        ? selected
+        : null;
+    void toggle() => _showCommanderTable(target == null ? index : null);
+    var drag = 0.0;
+    return RotatedBox(
+      key: ValueKey('seat-orientation-${index + 1}'),
+      quarterTurns: _facing.turns ?? automaticTurns,
+      child: Semantics(
+        customSemanticsActions: {
+          CustomSemanticsAction(
+            label: target == null
+                ? 'Dano de comandante na mesa'
+                : 'Voltar ao jogo',
+          ): toggle,
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => drag = 0,
+          onHorizontalDragUpdate: (details) => drag += details.delta.dx,
+          onHorizontalDragEnd: (details) {
+            if (drag.abs() > 25 || (details.primaryVelocity ?? 0).abs() > 240) {
+              _showCommanderTable(
+                target == null ? index : null,
+                slideSign: drag == 0
+                    ? (details.primaryVelocity ?? 1).sign
+                    : drag.sign,
+              );
+            }
+          },
+          child: AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 210),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            layoutBuilder: (current, previous) => ClipRect(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  for (final outgoing in previous)
+                    IgnorePointer(child: ExcludeSemantics(child: outgoing)),
+                  if (current != null) current,
+                ],
+              ),
+            ),
+            transitionBuilder: (child, animation) => SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(-_commanderSlideSign, 0),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
+            child: KeyedSubtree(
+              key: ValueKey(('commander-table', target)),
+              child: target == null
+                  ? _normalSeat(index)
+                  : _commanderTableSeat(index, target),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _commanderTableSeat(int index, int target) {
+    final theme = Theme.of(context).colorScheme;
+    final wash = Color.alphaBlend(
+      _seats[index].withValues(alpha: .20),
+      theme.surfaceContainerHighest,
+    );
+    final primary = MesaCommanderSource(index);
+    final partner = MesaCommanderSource(index, isPartner: true);
+    final damage = _table.players[target].damage;
+
+    Widget counter(MesaCommanderSource source, String label) {
+      final value = damage[source.key] ?? 0;
+      final key = '${index + 1}-${source.isPartner ? 'partner' : 'primary'}';
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                key: ValueKey('mesa-commander-minus-$key'),
+                tooltip: 'Retirar um dano: $label',
+                onPressed: value == 0
+                    ? null
+                    : () => _commander(target, source, -1),
+                icon: const Icon(Icons.remove),
+              ),
+              Text('$value', style: const TextStyle(fontSize: 28)),
+              IconButton(
+                key: ValueKey('mesa-commander-plus-$key'),
+                tooltip: 'Somar um dano: $label',
+                onPressed: () => _commander(target, source, 1),
+                icon: const Icon(Icons.add),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    return Material(
+      color: wash,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox.expand(
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: index == target
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('COMANDANTE', style: TextStyle(fontSize: 20)),
+                      const Text('DANO QUE VOCÊ RECEBEU'),
+                      TextButton.icon(
+                        onPressed: () => _showCommanderTable(null),
+                        icon: const Icon(Icons.arrow_back_rounded),
+                        label: const Text('Voltar ao jogo'),
+                      ),
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_playerNames[index] ?? 'Jogador ${index + 1}'),
+                      counter(primary, 'Comandante'),
+                      if (_partnerSeats.contains(index) ||
+                          damage.containsKey(partner.key))
+                        counter(partner, 'Parceiro'),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _normalSeat(int index) => _Seat(
+    number: index + 1,
+    name: _playerNames[index],
+    color: _seats[index],
+    player: _table.players[index],
+    fullTable: widget.fullTable,
+    lifeStreak: _lifeStreaks[index],
+    change: (delta) => _life(index, delta),
+    openDetails: () => _openDetails(index),
+    art: _seatArt[index],
+    partnerArt: _partnerSeats.contains(index) ? _partnerArt[index] : null,
+    artTools: _artToolsSeat == index,
+    openArt: () => _openArt(index),
+    openPartner: () => _openSeatArt(index, choosePartner: true),
+    openProfile: () => _openSeatProfile(index),
+    eliminate: () => _eliminateSeat(index),
+    toggleArtTools: () => setState(() {
+      _artToolsSeat = _artToolsSeat == index ? null : index;
+    }),
+    openPoison: () => _openDetails(index, _SeatDetails.poison),
+    openCommander: () => _openDetails(index, _SeatDetails.commander),
   );
 
   Widget _board(int across, int count, double gap) {
