@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'rules_translation.dart';
+
 const _cacheKey = 'miaugic.official-rules-text.v1';
 const _maxFileBytes = 2000000;
 
@@ -16,6 +18,7 @@ final _officialText = Uri.https(
 );
 
 final _ruleStart = RegExp(r'^(\d{3}\.\d+[a-z]?)\.?\s+(\S.*)$');
+final _sectionStart = RegExp(r'^([1-9]\d{2})\.\s+(\S.*)$');
 final _newSection = RegExp(r'^(?:\d{3}\.\s|Glossary\s*$|Credits\s*$)');
 
 class IndexedOfficialRule {
@@ -44,7 +47,7 @@ List<IndexedOfficialRule> indexOfficialRules(String text) {
   for (final raw in const LineSplitter().convert(text)) {
     final line = raw.trim();
     if (line.isEmpty) continue;
-    final match = _ruleStart.firstMatch(line);
+    final match = _ruleStart.firstMatch(line) ?? _sectionStart.firstMatch(line);
     if (match != null) {
       finish();
       id = match.group(1);
@@ -62,6 +65,7 @@ List<IndexedOfficialRule> indexOfficialRules(String text) {
 const _aliases = {
   'atropelar': 'trample',
   'pilha': 'stack',
+  'proliferar': 'proliferate',
   'alcance': 'reach',
   'voar': 'flying',
   'iniciativa': 'first strike',
@@ -112,10 +116,14 @@ class MiaugicOfficialRulesPage extends StatefulWidget {
     super.key,
     required this.openSource,
     this.download,
+    this.sharedQuery,
+    this.translate,
   });
 
   final VoidCallback openSource;
   final Future<String> Function()? download;
+  final String? sharedQuery;
+  final Future<String> Function(String)? translate;
 
   @override
   State<MiaugicOfficialRulesPage> createState() =>
@@ -133,6 +141,12 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
   void initState() {
     super.initState();
     unawaited(_restore());
+  }
+
+  @override
+  void didUpdateWidget(covariant MiaugicOfficialRulesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sharedQuery != widget.sharedQuery) _limit = 40;
   }
 
   @override
@@ -251,33 +265,16 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
     }
   }
 
-  Future<void> _show(IndexedOfficialRule rule) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text('Regra ${rule.id}'),
-      content: SingleChildScrollView(child: SelectableText(rule.text)),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Fechar'),
-        ),
-      ],
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
-    final matches = searchOfficialRules(_rules, _search.text);
+    final embedded = widget.sharedQuery != null;
+    final query = widget.sharedQuery ?? _search.text;
+    final matches = searchOfficialRules(_rules, query);
     final visible = matches.take(_limit).toList(growable: false);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Regras completas · EN')),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-              children: [
+    final byId = {for (final rule in _rules) rule.id: rule};
+    final translate = widget.translate ??
+        (MiaugicRulesTranslation.available ? MiaugicRulesTranslation.translate : null);
+    final children = <Widget>[
                 const Text(
                   'Busque no texto oficial em inglês por termo ou número. Ao carregar o arquivo, a consulta fica disponível offline neste aparelho.',
                 ),
@@ -328,7 +325,8 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
                 if (_notice != null) Text(_notice!),
                 if (_rules.isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  TextField(
+                  if (!embedded)
+                    TextField(
                     controller: _search,
                     key: const ValueKey('search-complete-rules'),
                     onChanged: (_) => setState(() => _limit = 40),
@@ -338,7 +336,7 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
                       prefixIcon: Icon(Icons.search),
                     ),
                   ),
-                  if (_search.text.trim().isNotEmpty)
+                  if (query.trim().isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(
@@ -348,14 +346,22 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
                       ),
                     ),
                   for (final rule in visible)
-                    ListTile(
+                    ExpansionTile(
+                      key: ValueKey('official-rule-${rule.id}-${rule.text}'),
                       title: Text('Regra ${rule.id}'),
                       subtitle: Text(
                         rule.text,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      onTap: () => _show(rule),
+                      childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                      children: [
+                        OfficialRuleTrail(
+                          original: rule,
+                          index: byId,
+                          translate: translate,
+                        ),
+                      ],
                     ),
                   if (matches.length > _limit)
                     TextButton(
@@ -363,11 +369,199 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
                       child: const Text('Mostrar mais'),
                     ),
                 ],
-              ],
+    ];
+    if (embedded) {
+      return ExpansionTile(
+        title: const Text('Regras completas'),
+        subtitle: Text(
+          _rules.isEmpty ? 'Baixe para consultar offline' : '${matches.length} resultados · original em inglês',
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        children: children,
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Regras completas')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              children: children,
             ),
           ),
         ),
       ),
     );
   }
+}
+
+final _ruleReference = RegExp(
+  r'\b(?:see|refer to|ver|veja|consulte)\s+(?:also\s+)?(?:rules?|sections?|regra|se[cç][aã]o)\s+(\d{3}(?:\.\d+[a-z]?)?)(?=[\s.,;:)\u201d]|$)',
+  caseSensitive: false,
+);
+
+List<String> officialRuleReferences(String text) => _ruleReference
+    .allMatches(text)
+    .map((match) => match.group(1)!.toLowerCase())
+    .toSet()
+    .toList();
+
+class OfficialRuleTrail extends StatefulWidget {
+  const OfficialRuleTrail({
+    super.key,
+    required this.original,
+    required this.index,
+    this.translate,
+  });
+
+  final IndexedOfficialRule original;
+  final Map<String, IndexedOfficialRule> index;
+  final Future<String> Function(String)? translate;
+
+  @override
+  State<OfficialRuleTrail> createState() => _OfficialRuleTrailState();
+}
+
+class _OfficialRuleTrailState extends State<OfficialRuleTrail> {
+  late final _trail = [widget.original];
+
+  @override
+  Widget build(BuildContext context) {
+    final firstVisible = _trail.length > 3 ? _trail.length - 3 : 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_trail.length > 1)
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton(
+                onPressed: () => setState(() => _trail.removeLast()),
+                child: const Text('Fechar este trecho'),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _trail.removeRange(1, _trail.length)),
+                child: const Text('Fechar todas as referências'),
+              ),
+            ],
+          ),
+        if (firstVisible > 0) Text('$firstVisible trecho(s) anterior(es) recolhido(s)'),
+        for (var position = firstVisible; position < _trail.length; position++) ...[
+          if (position > firstVisible) const Divider(),
+          if (position > 0)
+            Text(
+              'Regra ${_trail[position].id}',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          _RuleText(
+            key: ValueKey(_trail[position].id),
+            rule: _trail[position],
+            translate: widget.translate,
+          ),
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final id in {
+                ...officialRuleReferences(_trail[position].text),
+                if (_trail[position].id.length == 3)
+                  ...widget.index.keys
+                      .where((k) => k.startsWith('${_trail[position].id}.') &&
+                          RegExp(r'^\d{3}\.\d+$').hasMatch(k))
+                      .take(18),
+              })
+                if (widget.index.containsKey(id)) _reference(position, id),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _reference(int position, String id) {
+    final ancestor = _trail.take(position + 1).any((item) => item.id == id);
+    final open = position + 1 < _trail.length && _trail[position + 1].id == id;
+    return TextButton.icon(
+      onPressed: ancestor
+          ? null
+          : () => setState(() {
+              _trail.removeRange(position + 1, _trail.length);
+              if (!open) _trail.add(widget.index[id]!);
+            }),
+      icon: Icon(open ? Icons.expand_less : Icons.expand_more),
+      label: Text(ancestor
+          ? 'Regra $id já aberta'
+          : open
+          ? 'Recolher regra $id'
+          : 'Ver regra $id'),
+    );
+  }
+}
+
+class _RuleText extends StatefulWidget {
+  const _RuleText({super.key, required this.rule, required this.translate});
+
+  final IndexedOfficialRule rule;
+  final Future<String> Function(String)? translate;
+
+  @override
+  State<_RuleText> createState() => _RuleTextState();
+}
+
+class _RuleTextState extends State<_RuleText> {
+  String? _translation;
+  bool _showOriginal = true, _busy = false, _failed = false;
+
+  Future<void> _showTranslation() async {
+    final translate = widget.translate;
+    if (translate == null || _busy) return;
+    if (_translation != null) {
+      setState(() => _showOriginal = false);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    try {
+      final text = await translate(widget.rule.text);
+      if (!mounted) return;
+      if (text.trim().isEmpty) throw StateError('empty translation');
+      setState(() {
+        _translation = text;
+        _showOriginal = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      if (!_showOriginal) const Text('Traduzido pelo Google · não oficial'),
+      SelectableText(_showOriginal ? widget.rule.text : _translation!),
+      if (widget.translate != null)
+        TextButton(
+          onPressed: _busy
+              ? null
+              : _showOriginal
+              ? _showTranslation
+              : () => setState(() => _showOriginal = true),
+          child: Text(_busy
+              ? 'Preparando tradução…'
+              : _showOriginal
+              ? 'Traduzir para português'
+              : 'Ver original'),
+        ),
+      if (_failed)
+        const Text(
+          'A tradução não abriu. Tente no Wi-Fi. O original continua disponível.',
+        ),
+    ],
+  );
 }

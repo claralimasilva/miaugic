@@ -33,6 +33,47 @@ Example of a continuation.
     },
   );
 
+  testWidgets('follows references inline, then closes one or all', (tester) async {
+    final rules = indexOfficialRules('''
+701.34b The original. See rule 810.
+810. Linked section. See rule 810.1.
+810.1. Another text. See rule 701.34b.
+''');
+    final byId = {for (final rule in rules) rule.id: rule};
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OfficialRuleTrail(
+              original: byId['701.34b']!,
+              index: byId,
+              translate: (_) async => 'Texto traduzido.',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Ver regra 810'));
+    await tester.pumpAndSettle();
+    expect(find.text('Regra 810'), findsOneWidget);
+    await tester.tap(find.text('Ver regra 810.1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Regra 701.34b já aberta'), findsOneWidget);
+    await tester.tap(find.text('Fechar este trecho'));
+    await tester.pumpAndSettle();
+    expect(find.text('Regra 810'), findsOneWidget);
+    expect(find.text('Regra 810.1'), findsNothing);
+    await tester.tap(find.text('Fechar todas as referências'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Traduzir para português'));
+    await tester.pumpAndSettle();
+    expect(find.text('Texto traduzido.'), findsOneWidget);
+    expect(find.text('Traduzido pelo Google · não oficial'), findsOneWidget);
+    await tester.tap(find.text('Ver original'));
+    await tester.pumpAndSettle();
+    expect(find.text('The original. See rule 810.'), findsOneWidget);
+  });
+
   test('checks exact published text when provided locally', () {
     final path = Platform.environment['MIAUGIC_TEST_OFFICIAL_TXT'];
     if (path == null) return;
