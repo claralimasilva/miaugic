@@ -12,6 +12,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var accountChannel: MethodChannel? = null
+    private var pendingAccountCallback: String? = null
+
     private var channel: MethodChannel? = null
     private var wantsImmersiveMesa = false
     private var wantsKeepScreenOn = false
@@ -22,6 +25,21 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         resultsBackup.attach(flutterEngine)
+        acceptAccountCallback(intent)
+        accountChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.clara.miaugic/conta_miau",
+        ).also { messenger ->
+            messenger.setMethodCallHandler { call, result ->
+                if (call.method != "take") {
+                    result.notImplemented()
+                } else {
+                    val callback = pendingAccountCallback
+                    pendingAccountCallback = null
+                    result.success(callback)
+                }
+            }
+        }
         channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.clara.miaugic/mesao_window",
@@ -50,6 +68,9 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         resultsBackup.detach()
+        accountChannel?.setMethodCallHandler(null)
+        accountChannel = null
+        pendingAccountCallback = null
         channel?.setMethodCallHandler(null)
         channel = null
         wantsImmersiveMesa = false
@@ -57,6 +78,20 @@ class MainActivity : FlutterActivity() {
         updateKeepScreenOn()
         updateSystemBars()
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        acceptAccountCallback(intent)
+    }
+
+    private fun acceptAccountCallback(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (intent.action != Intent.ACTION_VIEW || uri.scheme != "https" ||
+            uri.host != "miau-conta.vercel.app" || uri.path != "/callback/miaugic"
+        ) return
+        if (uri.toString().length <= 16384) pendingAccountCallback = uri.toString()
+        intent.data = null
     }
 
     override fun onPostResume() {

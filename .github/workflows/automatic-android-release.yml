@@ -99,7 +99,12 @@ jobs:
           cache: false
       - run: flutter pub get --enforce-lockfile
       - name: Build release APK without release-key access
-        run: flutter build apk --release --no-pub
+        run: |
+          flutter build apk --release --no-pub \
+            --dart-define=MIAUGIC_SUPABASE_URL=https://gpdlrimrskohvgcanuod.supabase.co \
+            --dart-define=MIAUGIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_s_rss8MaInl5RhnhbaltRQ_ey0oqBMM \
+            --dart-define=MIAUGIC_OAUTH_CLIENT_ID=0b32242d-e75f-4542-b510-eb990b29db16 \
+            --dart-define=MIAUGIC_OAUTH_REDIRECT_URI=https://miau-conta.vercel.app/callback/miaugic
 
       - name: Sign and verify the APK
         env:

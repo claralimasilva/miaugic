@@ -1,0 +1,219 @@
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'mesa_results.dart';
+import 'victory_cloud_backup.dart';
+
+const _url = String.fromEnvironment('MIAUGIC_SUPABASE_URL');
+const _key = String.fromEnvironment('MIAUGIC_SUPABASE_PUBLISHABLE_KEY');
+const _client = String.fromEnvironment('MIAUGIC_OAUTH_CLIENT_ID');
+const _redirect = String.fromEnvironment('MIAUGIC_OAUTH_REDIRECT_URI');
+const _channel = MethodChannel('com.clara.miaugic/conta_miau');
+
+VictoryCloudBackup? configuredVictoryCloud() {
+  if ([_url, _key, _client, _redirect].any((value) => value.isEmpty)) {
+    return null;
+  }
+  final client = http.Client();
+  try {
+    return VictoryCloudBackup(
+      httpClient: client,
+      baseUrl: Uri.parse(_url),
+      publishableKey: _key,
+      clientId: _client,
+      redirectUri: Uri.parse(_redirect),
+    );
+  } catch (_) {
+    client.close();
+    return null;
+  }
+}
+
+class VictoryCloudDialog extends StatefulWidget {
+  const VictoryCloudDialog({
+    super.key,
+    required this.cloud,
+    required this.exportResults,
+    required this.restore,
+  });
+
+  final VictoryCloudBackup cloud;
+  final String? Function() exportResults;
+  final Future<String> Function(List<MesaMatchResult>) restore;
+
+  @override
+  State<VictoryCloudDialog> createState() => _VictoryCloudDialogState();
+}
+
+class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
+  bool _busy = false;
+  bool _awaiting = false;
+  String? _notice;
+
+  Future<void> _run(Future<String?> Function() action) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    String? notice;
+    try {
+      notice = await action();
+    } on StateError catch (error) {
+      notice = error.message;
+    } on FormatException {
+      notice = 'O backup da nuvem está inválido.';
+    } catch (_) {
+      notice =
+          'Não foi possível concluir. Verifique a conexão e tente de novo.';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _notice = notice;
+        });
+      }
+    }
+  }
+
+  Future<String?> _begin() async {
+    await _channel.invokeMethod<String>('take');
+    if (!mounted) return null;
+    final opened = await launchUrl(
+      widget.cloud.begin(),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened) throw StateError('Não consegui abrir o navegador.');
+    _awaiting = true;
+    return 'Complete no navegador, volte aqui e toque em Concluir entrada.';
+  }
+
+  Future<String?> _complete() async {
+    final result = await _channel.invokeMethod<String>('take');
+    if (!mounted) return null;
+    if (result == null) return 'O navegador ainda não concluiu a entrada.';
+    _awaiting = false;
+    await widget.cloud.complete(Uri.parse(result));
+    return null;
+  }
+
+  Future<bool> _confirm(String title, String message) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Confirmar'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  Future<String?> _save() async {
+    final payload = widget.exportResults();
+    if (payload == null) return 'Não há vitórias para salvar.';
+    final existing = await widget.cloud.read();
+    if (!mounted) return null;
+    if (!await _confirm(
+      existing == null ? 'Salvar vitórias?' : 'Substituir a cópia na nuvem?',
+      'Somente as vitórias do histórico serão enviadas para esta conta.',
+    )) {
+      return null;
+    }
+    if (!mounted) return null;
+    await widget.cloud.save(payload, expectedRevision: existing?.revision);
+    return 'Cópia salva na Conta Miau.';
+  }
+
+  Future<String?> _restore() async {
+    final result = await widget.cloud.read();
+    if (!mounted) return null;
+    if (result == null) return 'Não há backup nesta conta.';
+    return widget.restore(result.results);
+  }
+
+  Future<String?> _delete() async {
+    final existing = await widget.cloud.read();
+    if (!mounted) return null;
+    if (existing == null) return 'Não há backup nesta conta.';
+    if (!await _confirm(
+      'Apagar cópia?',
+      'As vitórias no celular serão mantidas.',
+    )) {
+      return null;
+    }
+    if (!mounted) return null;
+    await widget.cloud.delete(existing.revision);
+    return 'Cópia na nuvem apagada.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final email = widget.cloud.email;
+    return AlertDialog(
+      title: const Text('Conta Miau'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'O jogo funciona sem conta. As vitórias só são enviadas quando '
+              'você confirma um backup.',
+            ),
+            if (_notice != null) ...[
+              const SizedBox(height: 12),
+              Text(_notice!),
+            ],
+            if (_busy) const LinearProgressIndicator(),
+            if (email == null) ...[
+              TextButton(
+                onPressed: _busy ? null : () => _run(_begin),
+                child: const Text('Entrar na Conta Miau'),
+              ),
+              if (_awaiting)
+                TextButton(
+                  onPressed: _busy ? null : () => _run(_complete),
+                  child: const Text('Concluir entrada'),
+                ),
+            ] else ...[
+              Text(email),
+              TextButton(
+                onPressed: _busy ? null : () => _run(_save),
+                child: const Text('Fazer backup na nuvem'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => _run(_restore),
+                child: const Text('Restaurar backup'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => _run(_delete),
+                child: const Text('Apagar backup da nuvem'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => setState(widget.cloud.signOut),
+                child: const Text('Sair da Conta Miau'),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Fechar'),
+        ),
+      ],
+    );
+  }
+}
