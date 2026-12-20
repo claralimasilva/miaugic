@@ -256,6 +256,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          : "${PACKAGE:?missing production package}" "${VERSION:?}" "${VERSION_CODE:?}" "${CERT_SHA256:?}" "${TESTED_SHA:?}"
           tag="v$VERSION"
           # Re-download what's actually available in the stable release. This
           # also recovers a feed update on a rerun without rewriting a release.
@@ -270,13 +271,14 @@ jobs:
           cmp dist/version.json "$files/version.json"
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
-          [[ -x "$apksigner" ]]
+          aapt="${apksigner%/*}/aapt"
+          [[ -x "$apksigner" && -x "$aapt" ]]
           "$apksigner" verify --print-certs "$files/miaugic.apk" > "$files/certs"
           cert="${CERT_SHA256//:/}"
           expected="${cert,,}"
           mapfile -t signers < <(sed -nE 's/^(Signer #[0-9]+|V[1-4](\.[0-9]+)? Signer( #[0-9]+)?:?) certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\4/p' "$files/certs")
           [[ ${#signers[@]} -eq 1 && "${signers[0],,}" == "$expected" ]]
-          "${apksigner%/*}/aapt" dump badging "$files/miaugic.apk" > "$files/badging"
+          "$aapt" dump badging "$files/miaugic.apk" > "$files/badging"
           grep -Fq "package: name='$PACKAGE' versionCode='$VERSION_CODE' versionName='$VERSION'" "$files/badging"
 
           ref="repos/$GITHUB_REPOSITORY/git/ref/heads/version-feed"
