@@ -251,3 +251,66 @@ jobs:
           [[ "$current" == "$TESTED_SHA" ]] || { echo "::error::Main moved; leaving the completed draft unpublished."; exit 1; }
           [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == true ]]
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+      - name: Advance the metadata-only version feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          : "${PACKAGE:?missing production package}" "${VERSION:?}" "${VERSION_CODE:?}" "${CERT_SHA256:?}" "${TESTED_SHA:?}"
+          tag="v$VERSION"
+          # Re-download what's actually available in the stable release. This
+          # also recovers a feed update on a rerun without rewriting a release.
+          published="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName)"
+          jq -e --arg tag "$tag" '.tagName == $tag and (.isDraft | not) and (.isPrerelease | not)' <<< "$published" >/dev/null
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" == "$TESTED_SHA" ]]
+          files="$(mktemp -d)"
+          trap 'rm -rf "$files"' EXIT
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern miaugic.apk \
+            --pattern miaugic.apk.sha256 --pattern version.json --dir "$files"
+          (cd "$files" && sha256sum --check --strict miaugic.apk.sha256)
+          cmp dist/version.json "$files/version.json"
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          aapt="${apksigner%/*}/aapt"
+          [[ -x "$apksigner" && -x "$aapt" ]]
+          "$apksigner" verify --print-certs "$files/miaugic.apk" > "$files/certs"
+          cert="${CERT_SHA256//:/}"
+          expected="${cert,,}"
+          mapfile -t signers < <(sed -nE 's/^(Signer #[0-9]+|V[1-4](\.[0-9]+)? Signer( #[0-9]+)?:?) certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\4/p' "$files/certs")
+          [[ ${#signers[@]} -eq 1 && "${signers[0],,}" == "$expected" ]]
+          "$aapt" dump badging "$files/miaugic.apk" > "$files/badging"
+          grep -Fq "package: name='$PACKAGE' versionCode='$VERSION_CODE' versionName='$VERSION'" "$files/badging"
+
+          ref="repos/$GITHUB_REPOSITORY/git/ref/heads/version-feed"
+          # The isolated branch must already exist; never initialize it here.
+          parent="$(gh api "$ref" --jq .object.sha)"
+          base="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$parent" --jq .tree.sha)"
+          entries="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$base")"
+          jq -e '[.tree[] | [.path, .type, .mode]] == [["version.json","blob","100644"]]' <<< "$entries" >/dev/null
+          old="$(gh api "repos/$GITHUB_REPOSITORY/contents/version.json?ref=$parent" --jq .content | base64 -d)"
+          jq -e '
+            (keys == ["app","schema","tag","versionCode"]) and
+            .schema == 1 and .app == "miaugic" and
+            (.tag | strings | test("^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")) and
+            (.versionCode | numbers | . == floor and . > 0 and . <= 2100000000)
+          ' <<< "$old" >/dev/null
+          old_tag="$(jq -er .tag <<< "$old")"
+          old_code="$(jq -er .versionCode <<< "$old")"
+          if [[ "$old_tag" == "$tag" && "$old_code" == "$VERSION_CODE" ]]; then
+            exit 0
+          fi
+          [[ "$old_tag" != "$tag" && "$(printf '%s\n' "$old_tag" "$tag" | sort -V | tail -1)" == "$tag" ]]
+          (( VERSION_CODE > old_code ))
+
+          metadata="$(jq -n --arg tag "$tag" --argjson code "$VERSION_CODE" \
+            '{schema:1,app:"miaugic",tag:$tag,versionCode:$code}')"
+          tree="$(jq -n --arg base "$base" --arg content "$metadata"$'\n' \
+            '{base_tree:$base,tree:[{path:"version.json",mode:"100644",type:"blob",content:$content}]}' |
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/trees" --input - --jq .sha)"
+          commit="$(jq -n --arg parent "$parent" --arg tree "$tree" --arg tag "$tag" \
+            '{message:("Update Miaugic public version metadata to " + $tag),tree:$tree,parents:[$parent]}' |
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/commits" --input - --jq .sha)"
+          [[ "$(gh api "$ref" --jq .object.sha)" == "$parent" ]]
+          # No force: an advanced branch cannot be replaced by our stale commit.
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/version-feed" \
+            -f sha="$commit" -F force=false >/dev/null
