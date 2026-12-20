@@ -7,6 +7,12 @@ import 'mesa_results.dart';
 import 'mesa_results_backup.dart';
 import 'miau_oauth_client.dart';
 
+abstract interface class VictoryCloudSessionStore {
+  Future<String?> read();
+  Future<void> save(String value);
+  Future<void> clear();
+}
+
 class VictoryCloudBackup {
   VictoryCloudBackup({
     required this.httpClient,
@@ -14,6 +20,7 @@ class VictoryCloudBackup {
     required this.publishableKey,
     required String clientId,
     required Uri redirectUri,
+    this.sessionStore,
   }) : _oauth = MiauOAuthClient(
          httpClient,
          clientId: clientId,
@@ -25,15 +32,18 @@ class VictoryCloudBackup {
   final http.Client httpClient;
   final Uri baseUrl;
   final String publishableKey;
+  final VictoryCloudSessionStore? sessionStore;
+  static Future<void> _sessionWrites = Future<void>.value();
   final MiauOAuthClient _oauth;
   MiauOAuthAttempt? _pending;
   String? _accessToken;
   ({String id, String email})? _identity;
   String? get email => _identity?.email;
   int _epoch = 0;
+  DateTime? _expiresAt;
 
   Uri begin() {
-    signOut();
+    _resetMemory();
     final attempt = _oauth.begin();
     _pending = attempt;
     return attempt.authorizationUri;
@@ -45,21 +55,113 @@ class VictoryCloudBackup {
     _pending = null;
     final epoch = _epoch;
     final session = await _oauth.complete(attempt, callback);
-    if (epoch != _epoch) throw StateError('A sessão mudou.');
+    await _serialized(() async {
+      if (epoch != _epoch) throw StateError('A sessão mudou.');
+      final user = session['user'] as Map;
+      await _persist(
+        owner: user['id'] as String,
+        refreshToken: session['refresh_token'] as String,
+      );
+      if (epoch != _epoch) throw StateError('A sessão mudou.');
+      _accept(session);
+    });
+  }
+
+  Future<T> _serialized<T>(Future<T> Function() run) {
+    final next = _sessionWrites.then((_) => run());
+    _sessionWrites = next.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return next;
+  }
+
+  Future<void> _persist({
+    required String owner,
+    required String refreshToken,
+  }) async {
+    await sessionStore?.save(
+      jsonEncode({
+        'owner': owner,
+        'refresh_token': refreshToken,
+        'client_id': _oauth.clientId,
+        'project': baseUrl.toString(),
+      }),
+    );
+  }
+
+  void _accept(Map<String, dynamic> session) {
     final user = session['user'] as Map;
     _identity = (id: user['id'] as String, email: user['email'] as String);
     _accessToken = session['access_token'] as String;
+    _expiresAt = DateTime.now().add(
+      Duration(seconds: (session['expires_in'] as num).toInt()),
+    );
   }
 
-  void signOut() {
+  bool get _hasFreshAccess =>
+      _accessToken != null &&
+      (_expiresAt?.isAfter(DateTime.now().add(const Duration(seconds: 30))) ??
+          false);
+
+  Future<bool> restoreSession() {
+    if (_hasFreshAccess) return Future.value(true);
+    final generation = _epoch;
+    return _serialized(() async {
+      if (generation != _epoch || _pending != null) return false;
+      if (_hasFreshAccess) return true;
+      final raw = await sessionStore?.read();
+      if (raw == null) return false;
+      final Object? saved;
+      try {
+        saved = jsonDecode(raw);
+      } on FormatException {
+        return false;
+      }
+      if (saved is! Map ||
+          saved['client_id'] != _oauth.clientId ||
+          saved['project'] != baseUrl.toString() ||
+          saved['owner'] is! String ||
+          saved['refresh_token'] is! String) {
+        return false;
+      }
+      final owner = saved['owner'] as String;
+      final refresh = saved['refresh_token'] as String;
+      if (owner.isEmpty || refresh.isEmpty) return false;
+      try {
+        final session = await _oauth.refresh(
+          refresh,
+          expectedUser: owner,
+          onRotation: (token) => _persist(owner: owner, refreshToken: token),
+        );
+        if (generation != _epoch) return false;
+        _accept(session);
+        return true;
+      } on MiauOAuthSessionRejected {
+        await sessionStore?.clear();
+        if (generation == _epoch) _resetMemory();
+        return false;
+      }
+    });
+  }
+
+  void _resetMemory() {
     _epoch++;
     _pending = null;
     _accessToken = null;
+    _expiresAt = null;
     _identity = null;
   }
 
+  Future<void> signOut() {
+    _resetMemory();
+    return _serialized(() async {
+      await sessionStore?.clear();
+    });
+  }
+
   void close() {
-    signOut();
+    _resetMemory();
     httpClient.close();
   }
 
@@ -67,9 +169,11 @@ class VictoryCloudBackup {
     String method, {
     required String owner,
     required String token,
+    required int epoch,
     int? revision,
     Map<String, Object?>? data,
   }) async {
+    if (_epoch != epoch) throw StateError('A sessão mudou.');
     final request =
         http.Request(
             method,
@@ -90,7 +194,6 @@ class VictoryCloudBackup {
             if (method != 'GET') 'Prefer': 'return=representation',
           });
     if (data != null) request.body = jsonEncode(data);
-    final epoch = _epoch;
     final streamed = await httpClient
         .send(request)
         .timeout(const Duration(seconds: 15));
@@ -104,6 +207,10 @@ class VictoryCloudBackup {
       bytes.addAll(chunk);
     }
     if (_epoch != epoch) throw StateError('A sessão mudou.');
+    if (streamed.statusCode == 401) {
+      _accessToken = null;
+      _expiresAt = null;
+    }
     if (streamed.statusCode == 401 || streamed.statusCode == 403) {
       throw StateError('Acesso indisponível. Entre novamente na Conta Miau.');
     }
@@ -116,21 +223,23 @@ class VictoryCloudBackup {
     return http.Response.bytes(bytes, streamed.statusCode);
   }
 
-  ({String owner, String token}) _session() {
+  Future<({String owner, String token, int epoch})> _session() async {
+    if (!_hasFreshAccess) await restoreSession();
     final owner = _identity?.id;
     final token = _accessToken;
     if (owner == null || token == null) {
       throw StateError('Entre na Conta Miau.');
     }
-    return (owner: owner, token: token);
+    return (owner: owner, token: token, epoch: _epoch);
   }
 
   Future<({int revision, List<MesaMatchResult> results})?> read() async {
-    final session = _session();
+    final session = await _session();
     final response = await _request(
       'GET',
       owner: session.owner,
       token: session.token,
+      epoch: session.epoch,
     );
     final rows = jsonDecode(utf8.decode(response.bodyBytes));
     if (rows is List && rows.isEmpty) return null;
@@ -149,13 +258,14 @@ class VictoryCloudBackup {
   }
 
   Future<void> save(String payload, {int? expectedRevision}) async {
-    final session = _session();
+    final session = await _session();
     // Validate positions and format before anything leaves the device.
     decodeMesaResultsBackup(utf8.encode(payload));
     final response = await _request(
       expectedRevision == null ? 'POST' : 'PATCH',
       owner: session.owner,
       token: session.token,
+      epoch: session.epoch,
       revision: expectedRevision,
       data: {
         'owner_id': session.owner,
@@ -171,11 +281,12 @@ class VictoryCloudBackup {
   }
 
   Future<void> delete(int expectedRevision) async {
-    final session = _session();
+    final session = await _session();
     final response = await _request(
       'DELETE',
       owner: session.owner,
       token: session.token,
+      epoch: session.epoch,
       revision: expectedRevision,
     );
     final rows = jsonDecode(response.body);

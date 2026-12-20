@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -12,6 +13,21 @@ const _client = String.fromEnvironment('MIAUGIC_OAUTH_CLIENT_ID');
 const _redirect = String.fromEnvironment('MIAUGIC_OAUTH_REDIRECT_URI');
 const _channel = MethodChannel('com.clara.miaugic/conta_miau');
 
+class _AndroidVictorySessionStore implements VictoryCloudSessionStore {
+  static const _storage = FlutterSecureStorage();
+  static const _sessionKey = 'miaugic.oauth.v1.session';
+
+  @override
+  Future<void> clear() => _storage.delete(key: _sessionKey);
+
+  @override
+  Future<String?> read() => _storage.read(key: _sessionKey);
+
+  @override
+  Future<void> save(String value) =>
+      _storage.write(key: _sessionKey, value: value);
+}
+
 VictoryCloudBackup? configuredVictoryCloud() {
   if ([_url, _key, _client, _redirect].any((value) => value.isEmpty)) {
     return null;
@@ -24,6 +40,7 @@ VictoryCloudBackup? configuredVictoryCloud() {
       publishableKey: _key,
       clientId: _client,
       redirectUri: Uri.parse(_redirect),
+      sessionStore: _AndroidVictorySessionStore(),
     );
   } catch (_) {
     client.close();
@@ -51,6 +68,25 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
   bool _busy = false;
   bool _awaiting = false;
   String? _notice;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _run(_reconnect);
+    });
+  }
+
+  Future<String?> _reconnect() async {
+    await widget.cloud.restoreSession();
+    return null;
+  }
+
+  Future<String?> _signOut() async {
+    await widget.cloud.signOut();
+    _awaiting = false;
+    return null;
+  }
 
   Future<void> _run(Future<String?> Function() action) async {
     if (_busy) return;
@@ -181,6 +217,11 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
                 onPressed: _busy ? null : () => _run(_begin),
                 child: const Text('Entrar na Conta Miau'),
               ),
+              if (!_awaiting && _notice != null)
+                TextButton(
+                  onPressed: _busy ? null : () => _run(_reconnect),
+                  child: const Text('Tentar reconectar'),
+                ),
               if (_awaiting)
                 TextButton(
                   onPressed: _busy ? null : () => _run(_complete),
@@ -201,7 +242,7 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
                 child: const Text('Apagar backup da nuvem'),
               ),
               TextButton(
-                onPressed: _busy ? null : () => setState(widget.cloud.signOut),
+                onPressed: _busy ? null : () => _run(_signOut),
                 child: const Text('Sair da Conta Miau'),
               ),
             ],
