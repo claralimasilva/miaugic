@@ -18,7 +18,8 @@ jobs:
       github.repository == 'claralimasilva/miaugic' &&
       (github.event_name == 'workflow_dispatch' ||
         (github.event.pull_request.head.repo.full_name == github.repository &&
-          github.head_ref == 'feat/batch-01-mesao-regras'))
+          (github.head_ref == 'feat/batch-01-mesao-regras' ||
+           github.head_ref == 'feat/miaugic-regras-unificadas')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -37,8 +38,20 @@ jobs:
       - name: Set isolated preview identifier
         run: |
           set -euo pipefail
-          grep -Fq 'applicationId = "com.clara.miaugic"' android/app/build.gradle.kts
-          sed -i 's/applicationId = "com.clara.miaugic"/applicationId = "com.clara.miaugic.preview"/' android/app/build.gradle.kts
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("android/app/build.gradle.kts")
+          source = path.read_text()
+          modified, count = re.subn(
+              r'(?m)^([ \t]*applicationId[ \t]*=[ \t]*)"com\.clara\.miaugic(?:\.privatebeta)?"([ \t]*)$',
+              r'\1"com.clara.miaugic.preview"\2',
+              source,
+          )
+          if count != 1:
+              raise SystemExit("Pacote-base inesperado; não gerar APK de teste")
+          path.write_text(modified)
+          PY
           sed -i 's/android:label="Miaugic"/android:label="Miaugic Teste"/' android/app/src/main/AndroidManifest.xml
       - name: Build a private ARM64 test APK
         run: |

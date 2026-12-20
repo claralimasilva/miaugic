@@ -8,7 +8,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'app_update.dart';
 import 'mesa_page.dart';
-import 'official_rules_page.dart';
 import 'rules_page.dart';
 
 final _officialRules = Uri.https('magic.wizards.com', '/en/rules');
@@ -210,16 +209,7 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
                 onOpenRules: () => _select(1),
                 fullTable: fullTable,
               ),
-              MiaugicRulesPage(
-                onOpenOfficialRules: _openSource,
-                onOpenFullIndex: () => Navigator.push<void>(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (context) =>
-                        MiaugicOfficialRulesPage(openSource: _openSource),
-                  ),
-                ),
-              ),
+              MiaugicRulesPage(onOpenOfficialRules: _openSource),
             ],
           ),
           bottomNavigationBar: fullTable

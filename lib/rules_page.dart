@@ -1,16 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'official_rules_page.dart';
 import 'rules_index.dart';
 
 class MiaugicRulesPage extends StatefulWidget {
   const MiaugicRulesPage({
     super.key,
     required this.onOpenOfficialRules,
-    this.onOpenFullIndex,
+    this.downloadOfficialRules,
   });
 
   final VoidCallback onOpenOfficialRules;
-  final VoidCallback? onOpenFullIndex;
+  final Future<String> Function()? downloadOfficialRules;
 
   @override
   State<MiaugicRulesPage> createState() => _MiaugicRulesPageState();
@@ -45,19 +46,13 @@ class _MiaugicRulesPageState extends State<MiaugicRulesPage> {
               Text('Regras', style: theme.textTheme.headlineSmall),
               const SizedBox(height: 6),
               Text(
-                'Guia rápido offline em português. É um índice inicial, não substitui as regras completas.',
+                'Guia em português e regras completas na mesma aba. A busca vale para os dois.',
                 style: theme.textTheme.bodyMedium?.copyWith(color: muted),
               ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 children: [
-                  if (widget.onOpenFullIndex != null)
-                    FilledButton.icon(
-                      onPressed: widget.onOpenFullIndex,
-                      icon: const Icon(Icons.find_in_page_outlined),
-                      label: const Text('Buscar nas regras completas'),
-                    ),
                   OutlinedButton.icon(
                     onPressed: widget.onOpenOfficialRules,
                     icon: const Icon(Icons.open_in_new),
@@ -84,6 +79,13 @@ class _MiaugicRulesPageState extends State<MiaugicRulesPage> {
                           onPressed: () => setState(_query.clear),
                         ),
                 ),
+              ),
+              const SizedBox(height: 8),
+              MiaugicOfficialRulesPage(
+                key: const ValueKey('official-rules-inline'),
+                openSource: widget.onOpenOfficialRules,
+                download: widget.downloadOfficialRules,
+                sharedQuery: _query.text,
               ),
               const SizedBox(height: 12),
               Wrap(
@@ -124,7 +126,7 @@ class _MiaugicRulesPageState extends State<MiaugicRulesPage> {
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Tente o nome em português ou inglês, ou o número da regra. Para consultar qualquer seção, abra as regras oficiais e busque no PDF ou TXT.',
+                    'Tente o nome em português ou inglês, ou o número da regra. Procure também em Regras completas, nesta aba.',
                   ),
                   if (_topic != null)
                     TextButton(
