@@ -18,6 +18,7 @@ import 'mesa_results_backup.dart';
 import 'mesa_seat_profiles.dart';
 import 'mesa_session.dart';
 import 'mesa_session_record.dart';
+import 'victory_cloud_dialog.dart';
 
 const _storeKey = 'miaugic.mesao.v1';
 const _maxHistory = 40;
@@ -111,6 +112,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _undoEvents = <MesaHistoryEntry?>[];
   final _history = MesaHistory();
   final _results = MesaMatchResults();
+  final _cloud = _supportsResultsBackup ? configuredVictoryCloud() : null;
   final _playerNames = List<String?>.filled(6, null);
   bool _matchFinished = false;
   bool _sessionManaged = false;
@@ -158,6 +160,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
 
   @override
   void dispose() {
+    _cloud?.close();
     _lifecycle.dispose();
     _clearLifeStreaks();
     super.dispose();
@@ -818,6 +821,34 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
             onImport: backupEnabled
                 ? () => backup(() => _importResults(context))
                 : null,
+            onCloud: _cloud == null || backupBusy
+                ? null
+                : () async {
+                    await showDialog<void>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (_) => VictoryCloudDialog(
+                        cloud: _cloud,
+                        exportResults: () => _results.newestFirst.isEmpty
+                            ? null
+                            : encodeMesaResultsBackup(_results),
+                        restore: (results) async {
+                          if (!mounted) return 'Abra o histórico novamente.';
+                          final merged = mergeMesaResultsBackup(
+                            _results,
+                            results,
+                          );
+                          _persist();
+                          await _writes;
+                          if (_storageError) {
+                            return 'Não consegui salvar no celular. A cópia na nuvem continua disponível.';
+                          }
+                          return '${merged.added} partida(s) restaurada(s).';
+                        },
+                      ),
+                    );
+                    if (context.mounted) refresh(() {});
+                  },
             backupNotice: backupNotice,
           );
         },
@@ -2307,6 +2338,7 @@ class _ResultsSheet extends StatelessWidget {
     required this.onOpen,
     this.onExport,
     this.onImport,
+    this.onCloud,
     this.backupNotice,
   });
 
@@ -2317,7 +2349,7 @@ class _ResultsSheet extends StatelessWidget {
   final String? winner, commander;
   final VoidCallback onFinish;
   final ValueChanged<MesaMatchResult> onDelete, onOpen;
-  final VoidCallback? onExport, onImport;
+  final VoidCallback? onExport, onImport, onCloud;
   final String? backupNotice;
 
   @override
@@ -2339,7 +2371,7 @@ class _ResultsSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Resultados salvos só neste dispositivo, sem conta.',
+                  'Resultados salvos neste dispositivo. A conta é opcional.',
                 ),
                 if (_supportsResultsBackup) ...[
                   Wrap(
@@ -2355,6 +2387,12 @@ class _ResultsSheet extends StatelessWidget {
                         icon: const Icon(Icons.upload_outlined),
                         label: const Text('Importar vitórias'),
                       ),
+                      if (onCloud != null)
+                        TextButton.icon(
+                          onPressed: onCloud,
+                          icon: const Icon(Icons.cloud_outlined),
+                          label: const Text('Conta Miau'),
+                        ),
                     ],
                   ),
                   if (backupNotice case final notice?)
