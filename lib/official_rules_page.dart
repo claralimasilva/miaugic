@@ -272,109 +272,107 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
     final matches = searchOfficialRules(_rules, query);
     final visible = matches.take(_limit).toList(growable: false);
     final byId = {for (final rule in _rules) rule.id: rule};
-    final translate = widget.translate ??
-        (MiaugicRulesTranslation.available ? MiaugicRulesTranslation.translate : null);
+    final translate =
+        widget.translate ??
+        (MiaugicRulesTranslation.available
+            ? MiaugicRulesTranslation.translate
+            : null);
     final children = <Widget>[
-                const Text(
-                  'Busque no texto oficial em inglês por termo ou número. Ao carregar o arquivo, a consulta fica disponível offline neste aparelho.',
-                ),
-                if (kIsWeb && _rules.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text(
-                      'No navegador, baixe o TXT na Wizards e use Importar TXT.',
-                    ),
-                  ),
-                if (_edition != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(_edition!),
-                  ),
-                if (_rules.isNotEmpty)
-                  Text('${_rules.length} regras numeradas no índice'),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    if (!kIsWeb || widget.download != null)
-                      FilledButton(
-                        key: const ValueKey('download-complete-rules'),
-                        onPressed: _busy
-                            ? null
-                            : () => _load(widget.download ?? _download),
-                        child: Text(
-                          _rules.isEmpty
-                              ? 'Baixar texto oficial'
-                              : 'Baixar novamente',
-                        ),
-                      ),
-                    OutlinedButton(
-                      onPressed: _busy ? null : () => _load(_import),
-                      child: const Text('Importar TXT'),
-                    ),
-                    TextButton(
-                      onPressed: widget.openSource,
-                      child: const Text('Abrir fonte na Wizards'),
-                    ),
-                  ],
-                ),
-                if (_busy)
-                  const LinearProgressIndicator(
-                    semanticsLabel: 'Carregando regras',
-                  ),
-                if (_notice != null) Text(_notice!),
-                if (_rules.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  if (!embedded)
-                    TextField(
-                    controller: _search,
-                    key: const ValueKey('search-complete-rules'),
-                    onChanged: (_) => setState(() => _limit = 40),
-                    decoration: const InputDecoration(
-                      labelText: 'Buscar nas regras completas',
-                      hintText: 'Ex.: 903.10a ou commander damage',
-                      prefixIcon: Icon(Icons.search),
-                    ),
-                  ),
-                  if (query.trim().isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Text(
-                        matches.isEmpty
-                            ? 'Nenhuma regra encontrada.'
-                            : '${matches.length} resultados',
-                      ),
-                    ),
-                  for (final rule in visible)
-                    ExpansionTile(
-                      key: ValueKey('official-rule-${rule.id}-${rule.text}'),
-                      title: Text('Regra ${rule.id}'),
-                      subtitle: Text(
-                        rule.text,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                      children: [
-                        OfficialRuleTrail(
-                          original: rule,
-                          index: byId,
-                          translate: translate,
-                        ),
-                      ],
-                    ),
-                  if (matches.length > _limit)
-                    TextButton(
-                      onPressed: () => setState(() => _limit += 40),
-                      child: const Text('Mostrar mais'),
-                    ),
-                ],
+      const Text(
+        'Busque no texto oficial em inglês por termo ou número. Ao carregar o arquivo, a consulta fica disponível offline neste aparelho.',
+      ),
+      if (kIsWeb && _rules.isEmpty)
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text(
+            'No navegador, baixe o TXT na Wizards e use Importar TXT.',
+          ),
+        ),
+      if (_edition != null)
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text(_edition!)),
+      if (_rules.isNotEmpty)
+        Text('${_rules.length} regras numeradas no índice'),
+      const SizedBox(height: 10),
+      Wrap(
+        spacing: 8,
+        children: [
+          if (!kIsWeb || widget.download != null)
+            FilledButton(
+              key: const ValueKey('download-complete-rules'),
+              onPressed: _busy
+                  ? null
+                  : () => _load(widget.download ?? _download),
+              child: Text(
+                _rules.isEmpty ? 'Baixar texto oficial' : 'Baixar novamente',
+              ),
+            ),
+          OutlinedButton(
+            onPressed: _busy ? null : () => _load(_import),
+            child: const Text('Importar TXT'),
+          ),
+          TextButton(
+            onPressed: widget.openSource,
+            child: const Text('Abrir fonte na Wizards'),
+          ),
+        ],
+      ),
+      if (_busy)
+        const LinearProgressIndicator(semanticsLabel: 'Carregando regras'),
+      if (_notice != null) Text(_notice!),
+      if (_rules.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        if (!embedded)
+          TextField(
+            controller: _search,
+            key: const ValueKey('search-complete-rules'),
+            onChanged: (_) => setState(() => _limit = 40),
+            decoration: const InputDecoration(
+              labelText: 'Buscar nas regras completas',
+              hintText: 'Ex.: 903.10a ou commander damage',
+              prefixIcon: Icon(Icons.search),
+            ),
+          ),
+        if (query.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              matches.isEmpty
+                  ? 'Nenhuma regra encontrada.'
+                  : '${matches.length} resultados',
+            ),
+          ),
+        for (final rule in visible)
+          ExpansionTile(
+            key: ValueKey('official-rule-${rule.id}-${rule.text}'),
+            title: Text('Regra ${rule.id}'),
+            subtitle: Text(
+              rule.text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+            children: [
+              OfficialRuleTrail(
+                original: rule,
+                index: byId,
+                translate: translate,
+              ),
+            ],
+          ),
+        if (matches.length > _limit)
+          TextButton(
+            onPressed: () => setState(() => _limit += 40),
+            child: const Text('Mostrar mais'),
+          ),
+      ],
     ];
     if (embedded) {
       return ExpansionTile(
         title: const Text('Regras completas'),
         subtitle: Text(
-          _rules.isEmpty ? 'Baixe para consultar offline' : '${matches.length} resultados · original em inglês',
+          _rules.isEmpty
+              ? 'Baixe para consultar offline'
+              : '${matches.length} resultados · original em inglês',
         ),
         childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         children: children,
@@ -442,13 +440,19 @@ class _OfficialRuleTrailState extends State<OfficialRuleTrail> {
                 child: const Text('Fechar este trecho'),
               ),
               TextButton(
-                onPressed: () => setState(() => _trail.removeRange(1, _trail.length)),
+                onPressed: () =>
+                    setState(() => _trail.removeRange(1, _trail.length)),
                 child: const Text('Fechar todas as referências'),
               ),
             ],
           ),
-        if (firstVisible > 0) Text('$firstVisible trecho(s) anterior(es) recolhido(s)'),
-        for (var position = firstVisible; position < _trail.length; position++) ...[
+        if (firstVisible > 0)
+          Text('$firstVisible trecho(s) anterior(es) recolhido(s)'),
+        for (
+          var position = firstVisible;
+          position < _trail.length;
+          position++
+        ) ...[
           if (position > firstVisible) const Divider(),
           if (position > 0)
             Text(
@@ -467,8 +471,11 @@ class _OfficialRuleTrailState extends State<OfficialRuleTrail> {
                 ...officialRuleReferences(_trail[position].text),
                 if (_trail[position].id.length == 3)
                   ...widget.index.keys
-                      .where((k) => k.startsWith('${_trail[position].id}.') &&
-                          RegExp(r'^\d{3}\.\d+$').hasMatch(k))
+                      .where(
+                        (k) =>
+                            k.startsWith('${_trail[position].id}.') &&
+                            RegExp(r'^\d{3}\.\d+$').hasMatch(k),
+                      )
                       .take(18),
               })
                 if (widget.index.containsKey(id)) _reference(position, id),
@@ -490,11 +497,13 @@ class _OfficialRuleTrailState extends State<OfficialRuleTrail> {
               if (!open) _trail.add(widget.index[id]!);
             }),
       icon: Icon(open ? Icons.expand_less : Icons.expand_more),
-      label: Text(ancestor
-          ? 'Regra $id já aberta'
-          : open
-          ? 'Recolher regra $id'
-          : 'Ver regra $id'),
+      label: Text(
+        ancestor
+            ? 'Regra $id já aberta'
+            : open
+            ? 'Recolher regra $id'
+            : 'Ver regra $id',
+      ),
     );
   }
 }
@@ -559,11 +568,13 @@ class _RuleTextState extends State<_RuleText> {
               : _showOriginal
               ? _showTranslation
               : () => setState(() => _showOriginal = true),
-          child: Text(_busy
-              ? 'Preparando tradução…'
-              : _showOriginal
-              ? 'Traduzir com Google'
-              : 'Ver original'),
+          child: Text(
+            _busy
+                ? 'Preparando tradução…'
+                : _showOriginal
+                ? 'Traduzir com Google'
+                : 'Ver original',
+          ),
         ),
       if (_failed)
         const Text(

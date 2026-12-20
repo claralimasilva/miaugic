@@ -11,9 +11,15 @@ class MiaugicRulesTranslation {
 
   static Future<void> _prepare() async {
     final manager = OnDeviceTranslatorModelManager();
-    for (final language in [TranslateLanguage.english, TranslateLanguage.portuguese]) {
+    for (final language in [
+      TranslateLanguage.english,
+      TranslateLanguage.portuguese,
+    ]) {
       if (!await manager.isModelDownloaded(language.bcpCode) &&
-          !await manager.downloadModel(language.bcpCode, isWifiRequired: true)) {
+          !await manager.downloadModel(
+            language.bcpCode,
+            isWifiRequired: true,
+          )) {
         throw StateError('Modelo offline indisponível.');
       }
     }

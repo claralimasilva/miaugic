@@ -33,7 +33,9 @@ Example of a continuation.
     },
   );
 
-  testWidgets('follows references inline, then closes one or all', (tester) async {
+  testWidgets('follows references inline, then closes one or all', (
+    tester,
+  ) async {
     final rules = indexOfficialRules('''
 701.34b The original. See rule 810.
 810. Linked section. See rule 810.1.
