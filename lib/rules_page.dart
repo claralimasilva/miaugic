@@ -44,9 +44,11 @@ class _MiaugicRulesPageState extends State<MiaugicRulesPage> {
     Widget archive,
     List<IndexedOfficialRule> official,
     Widget Function(IndexedOfficialRule) buildOfficial,
+    bool loadingArchive,
   ) {
     final summaries = searchMiaugicRules(_query.text, topic: _topic);
     final count = summaries.length + official.length;
+    final findingOfficial = count == 0 && loadingArchive;
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     Widget label(String text) =>
@@ -112,11 +114,19 @@ class _MiaugicRulesPageState extends State<MiaugicRulesPage> {
               const SizedBox(height: 12),
               Semantics(
                 liveRegion: true,
-                child: Text(count == 1 ? '1 resultado' : '$count resultados'),
+                child: Text(
+                  findingOfficial
+                      ? 'Carregando regras oficiais…'
+                      : count == 1
+                      ? '1 resultado'
+                      : '$count resultados',
+                ),
               ),
               const SizedBox(height: 8),
             ],
           );
+        } else if (findingOfficial) {
+          item = const LinearProgressIndicator();
         } else if (count == 0) {
           item = Card(
             child: Padding(

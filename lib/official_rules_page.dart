@@ -124,6 +124,7 @@ typedef CombinedRulesBuilder = Widget Function(
   Widget archive,
   List<IndexedOfficialRule> matches,
   Widget Function(IndexedOfficialRule) buildResult,
+  bool loadingArchive,
 );
 
 class MiaugicOfficialRulesPage extends StatefulWidget {
@@ -379,7 +380,7 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
     );
     final combinedBuilder = widget.combinedBuilder;
     if (combinedBuilder != null) {
-      return combinedBuilder(archive, matches, resultCard);
+      return combinedBuilder(archive, matches, resultCard, _busy);
     }
     final children = <Widget>[
       if (showingResults)
