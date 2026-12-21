@@ -12,6 +12,24 @@ import 'package:miaugic/mesa_card_art.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('suggestion outage is safe for repeated calls', () async {
+    var requests = 0;
+    final outage = Completer<http.Response>();
+    final catalog = MesaArtSearch(
+      get: (_, _) {
+        requests++;
+        return outage.future;
+      },
+    );
+    final both = Future.wait([
+      catalog.suggestCardNames('dea'),
+      catalog.suggestCardNames('DEA'),
+    ]);
+    outage.completeError(StateError('Scryfall indisponível'));
+    expect(await both, [<String>[], <String>[]]);
+    expect(requests, 1);
+  });
+
   testWidgets('Cartas searches on submit and preserves the table on rotation', (
     tester,
   ) async {

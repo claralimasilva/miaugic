@@ -131,7 +131,13 @@ class MesaArtSearch {
       return hit.names;
     }
     final pending = _suggesting[key];
-    if (pending != null) return pending;
+    if (pending != null) {
+      try {
+        return await pending;
+      } catch (_) {
+        return const [];
+      }
+    }
     if (_suggesting.length >= 2 ||
         _pending != null ||
         (_nextRequest?.isAfter(now) ?? false)) {
