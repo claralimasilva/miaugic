@@ -1,0 +1,7 @@
+# Download privado do Miaugic (candidato, não implantado)
+
+Retorna somente o APK oficial mais recente, após verificar a Conta Miau e a lista explícita de UUIDs autorizados. Não torna o repositório ou o APK públicos; não altera o manifesto público. Função fixa: GET /functions/v1/miaugic-private-update?tag=vN.N.N. Sem redirecionamento ao cliente.
+
+Antes de ativar, configure MIAUGIC_UPDATE_ALLOWED_USER_IDS (UUIDs separados por vírgula, vazio nega acesso) e MIAUGIC_UPDATE_GITHUB_READ_TOKEN (credencial server-side expirá­vel com Contents: read limitada ao repo Miaugic). Não use chave administrativa do Supabase, credencial ampla ou publique esses valores. SUPABASE_URL e SUPABASE_ANON_KEY vêm do runtime. O Auth valida o token em /auth/v1/user. Mantenha a validação do gateway onde compatível com as chaves da Conta Miau; valide a configuração de JWT antes de habilitar clientes.
+
+Teste primeiro em projeto descartável com usuários autorizados e não autorizados. Verifique o download completo (o APK atual tem mais de 100 MB) e a instalação sobre a versão anterior. O streaming não acumula o arquivo em memória e tem deadline de 120 s; confira limites, conexões mais lentas e custo de saída no plano contratado. Se o host não suportar o teste completo, não habilite a função no app: use um serviço HTTPS privado próprio com o mesmo contrato. Consulte https://supabase.com/docs/guides/functions/limits . Essa etapa não aprova implantação, concessões de acesso nem mudança de visibilidade.

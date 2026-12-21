@@ -1,0 +1,16 @@
+name: Private updater broker
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/miaugic-private-update/**'
+      - '.github/workflows/private-update-broker.yml'
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test supabase/functions/miaugic-private-update/broker_test.mjs
