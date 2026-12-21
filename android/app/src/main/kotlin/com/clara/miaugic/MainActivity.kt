@@ -26,6 +26,10 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "miaugic/mypcards-widget",
+            MypCardsWidgetFactory(),
+        )
         resultsBackup.attach(flutterEngine)
         apkUpdate.attach(flutterEngine)
         rulesTranslation.attach(flutterEngine)

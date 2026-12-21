@@ -26,6 +26,32 @@ bool _trustedArt(Uri? uri) =>
     (uri.query.isEmpty || RegExp(r'^\d{1,16}$').hasMatch(uri.query)) &&
     _artPath.hasMatch(uri.path);
 
+Uri? _catalogImage(Object? value, String rendition) {
+  if (value is! String || value.length > 240) return null;
+  final uri = Uri.tryParse(value);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.authority != 'cards.scryfall.io' ||
+      uri.hasFragment ||
+      (uri.query.isNotEmpty && !RegExp(r'^\d{1,16}$').hasMatch(uri.query))) {
+    return null;
+  }
+  final parts = uri.pathSegments;
+  if (parts.length != 5 ||
+      parts[0] != rendition ||
+      (parts[1] != 'front' && parts[1] != 'back') ||
+      parts[2].length != 1 ||
+      parts[3].length != 1 ||
+      !parts[4].endsWith('.jpg')) {
+    return null;
+  }
+  final id = parts[4].substring(0, parts[4].length - 4);
+  if (_catalogUuid(id) != id || id[0] != parts[2] || id[1] != parts[3]) {
+    return null;
+  }
+  return uri;
+}
+
 bool _trustedSource(Uri uri) =>
     uri.scheme == 'https' &&
     uri.authority == 'scryfall.com' &&
@@ -59,6 +85,8 @@ class MesaCardArt {
     this.editionName,
     this.oracleId,
     this.typeLine,
+    this.cardThumbnail,
+    this.cardPreview,
   );
 
   static MesaCardArt? fromJson(Object? value) {
@@ -97,6 +125,8 @@ class MesaCardArt {
               : null,
           _catalogUuid(row['oracleId']),
           _catalogType(row['typeLine']),
+          _catalogImage(row['cardThumbnail'], 'small'),
+          _catalogImage(row['cardPreview'], 'normal'),
         );
       }
     }
@@ -106,6 +136,7 @@ class MesaCardArt {
   final String name, artist, catalogName;
   final String? editionName, oracleId, typeLine;
   final Uri image, source;
+  final Uri? cardThumbnail, cardPreview;
 
   Map<String, String> toJson() => {
     'name': name,
@@ -116,6 +147,9 @@ class MesaCardArt {
     'artist': artist,
     'image': image.toString(),
     'source': source.toString(),
+    if (cardThumbnail case final thumbnail?)
+      'cardThumbnail': thumbnail.toString(),
+    if (cardPreview case final preview?) 'cardPreview': preview.toString(),
   };
 }
 
@@ -208,10 +242,11 @@ class MesaArtSearch {
     if (_pending != null || (_nextRequest?.isAfter(now) ?? false)) {
       return const [];
     }
-    final future = _autocomplete(name);
+    final future = _autocomplete(name, stillCurrent: stillCurrent);
     _suggesting[key] = future;
     try {
       final names = await future;
+      if (stillCurrent?.call() == false) return const [];
       _suggestionCache[key] = (at: _now(), names: names);
       if (_suggestionCache.length > 16) {
         _suggestionCache.remove(_suggestionCache.keys.first);
@@ -224,7 +259,10 @@ class MesaArtSearch {
     }
   }
 
-  Future<List<String>> _autocomplete(String name) async {
+  Future<List<String>> _autocomplete(
+    String name, {
+    bool Function()? stillCurrent,
+  }) async {
     final uri = Uri.https('api.scryfall.com', '/cards/autocomplete', {
       'q': name,
     });
@@ -243,7 +281,7 @@ class MesaArtSearch {
     }
     final result = jsonDecode(utf8.decode(response.bodyBytes));
     if (result case {'object': 'catalog', 'data': final List values}) {
-      return List.unmodifiable(
+      final english = List<String>.unmodifiable(
         values
             .whereType<String>()
             .map((name) => name.trim())
@@ -251,6 +289,40 @@ class MesaArtSearch {
             .toSet()
             .take(5),
       );
+      final key = name.toLowerCase();
+      if (name.runes.length < 4 ||
+          english.any((match) => match.toLowerCase().startsWith(key)) ||
+          name.contains(RegExp(r'["\\]')) ||
+          stillCurrent?.call() == false) {
+        return english;
+      }
+      // Autocomplete uses English names; check one exact printed PT name.
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      if (stillCurrent?.call() == false ||
+          _pending != null ||
+          (_nextRequest?.isAfter(_now()) ?? false)) {
+        return english;
+      }
+      try {
+        final portuguese = await _search(
+          Uri.https('api.scryfall.com', '/cards/search', {
+            'q': '!"$name" lang:pt',
+            'unique': 'cards',
+          }),
+          exactName: name,
+          timeout: const Duration(seconds: 5),
+        );
+        final exact = <String, String>{
+          for (final card in portuguese)
+            if (card.name.toLowerCase() == key) card.catalogName: card.name,
+        };
+        if (exact.length == 1 && stillCurrent?.call() != false) {
+          return List<String>.unmodifiable([exact.values.single]);
+        }
+      } catch (_) {
+        // Preserve normal suggestions if the localized catalog is unavailable.
+      }
+      return english;
     }
     throw const MesaArtSearchProblem('Sugestões inválidas.');
   }
@@ -358,12 +430,16 @@ class MesaArtSearch {
     }
   }
 
-  Future<List<MesaCardArt>> _search(Uri uri, {String? exactName}) async {
+  Future<List<MesaCardArt>> _search(
+    Uri uri, {
+    String? exactName,
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
     final response = await _get(uri, const {
       'User-Agent':
           'Miaugic/0.1 (Magic life counter; github.com/claralimasilva/miaugic)',
       'Accept': 'application/json;q=0.9,*/*;q=0.8',
-    }).timeout(const Duration(seconds: 12));
+    }).timeout(timeout);
     if (response.statusCode == 429) {
       final wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 60;
       _nextRequest = _now().add(Duration(seconds: math.max(60, wait)));
@@ -402,6 +478,10 @@ class MesaArtSearch {
                 : part['name'] ?? row['name'],
             'artist': part['artist'] ?? row['artist'],
             'image': (part['image_uris'] as Map)['art_crop'],
+            if (exactName != null) ...{
+              'cardThumbnail': (part['image_uris'] as Map)['small'],
+              'cardPreview': (part['image_uris'] as Map)['normal'],
+            },
             'source': row['scryfall_uri'],
             'catalogName': row['name'],
             if (exactName != null) 'editionName': row['set_name'],
