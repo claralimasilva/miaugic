@@ -655,8 +655,7 @@ class _RuleTextState extends State<_RuleText> {
         Text(switch (failure) {
           _TranslationStage.checking =>
             'Não consegui verificar os idiomas no celular.',
-          _TranslationStage.downloading =>
-            'O download dos arquivos de idioma falhou. O original segue disponível.',
+          _TranslationStage.downloading => 'O download dos arquivos de idioma falhou. O original segue disponível.',
           _TranslationStage.translating =>
             'Os arquivos de idioma estão disponíveis, mas a tradução falhou.',
         }),
