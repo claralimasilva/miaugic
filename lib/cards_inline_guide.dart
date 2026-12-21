@@ -101,7 +101,7 @@ class _CardsInlineGuideState extends State<CardsInlineGuide> {
     }
   }
 
-  Widget _row(
+  Widget _finish(
     BuildContext context,
     String finish,
     CardsGuideSide side,
@@ -113,29 +113,38 @@ class _CardsInlineGuideState extends State<CardsInlineGuide> {
     final code = side.code!;
     final svg = glyphs?[code];
     const neutral = Icon(Icons.style_outlined, size: 18);
+    final editionLabel = '${side.name} ($code) · nº ${side.number}';
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('$finish · R\$ ${cents ~/ 100},$digits'),
-        const SizedBox(width: 6),
-        Tooltip(
-          message: '${side.name} ($code) · nº ${side.number}',
-          child: SizedBox.square(
-            dimension: 18,
-            child:
-                widget.setSymbol?.call(code) ??
-                (svg == null
-                    ? neutral
-                    : SvgPicture.string(
-                        svg,
-                        excludeFromSemantics: true,
-                        colorFilter: ColorFilter.mode(
-                          Theme.of(context).colorScheme.onSurface,
-                          BlendMode.srcIn,
-                        ),
-                        placeholderBuilder: (_) => neutral,
-                        errorBuilder: (_, _, _) => neutral,
-                      )),
+        Flexible(child: Text('$finish · R\$ ${cents ~/ 100},$digits')),
+        const SizedBox(width: 4),
+        Semantics(
+          label: 'Edição do preço $finish: $editionLabel',
+          child: Tooltip(
+            message: editionLabel,
+            triggerMode: TooltipTriggerMode.tap,
+            excludeFromSemantics: true,
+            child: Padding(
+              padding: const EdgeInsets.all(5),
+              child: SizedBox.square(
+                dimension: 18,
+                child:
+                    widget.setSymbol?.call(code) ??
+                    (svg == null
+                        ? neutral
+                        : SvgPicture.string(
+                            svg,
+                            excludeFromSemantics: true,
+                            colorFilter: ColorFilter.mode(
+                              Theme.of(context).colorScheme.onSurface,
+                              BlendMode.srcIn,
+                            ),
+                            placeholderBuilder: (_) => neutral,
+                            errorBuilder: (_, _, _) => neutral,
+                          )),
+              ),
+            ),
           ),
         ),
       ],
@@ -148,18 +157,35 @@ class _CardsInlineGuideState extends State<CardsInlineGuide> {
     final labels = MaterialLocalizations.of(context);
     final date = labels.formatShortDate(local);
     final time = labels.formatTimeOfDay(TimeOfDay.fromDateTime(local));
-    final label = widget.price.stale
-        ? 'Referência anterior em cache'
-        : 'Guia de preços';
+    final style = Theme.of(context).textTheme.bodySmall;
+    const details = 'Guia de preços. O valor não confirma oferta ou frete.';
     return FutureBuilder<Map<String, String>>(
       future: _glyphs,
       builder: (context, snapshot) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _row(context, 'Normal', widget.price.normal, snapshot.data),
-          _row(context, 'Foil', widget.price.foil, snapshot.data),
-          Text('$label · $date, $time'),
-          const Text('Não confirma oferta ou frete.'),
+          Wrap(
+            spacing: 12,
+            runSpacing: 2,
+            children: [
+              _finish(context, 'Normal', widget.price.normal, snapshot.data),
+              _finish(context, 'Foil', widget.price.foil, snapshot.data),
+            ],
+          ),
+          if (widget.price.stale)
+            Text('Referência anterior em cache · $date, $time', style: style),
+          Tooltip(
+            message: details,
+            triggerMode: TooltipTriggerMode.tap,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.info_outline, size: 14),
+                const SizedBox(width: 4),
+                Flexible(child: Text('Preço de referência', style: style)),
+              ],
+            ),
+          ),
         ],
       ),
     );

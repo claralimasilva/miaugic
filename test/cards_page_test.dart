@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/cards_inline_guide.dart';
 import 'package:miaugic/cards_page.dart';
 import 'package:miaugic/main.dart';
 import 'package:miaugic/mesa_card_art.dart';
@@ -140,7 +141,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Raio'), findsWidgets);
     expect(find.text('Lightning Bolt'), findsOneWidget);
-    expect(find.text('Magic 2010 · M10 · nº 146'), findsOneWidget);
+    expect(find.text('Magic 2010 · M10 · nº 146'), findsNothing);
 
     await tester.tap(find.text('Ver na LigaMagic'));
     await tester.pumpAndSettle();
@@ -165,6 +166,10 @@ void main() {
   }, skip: kIsWeb);
 
   testWidgets('explicit inline choice gets both finishes once', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final queries = <Map<String, String>>[];
     final links = <Uri>[];
     await tester.pumpWidget(
@@ -194,15 +199,54 @@ void main() {
     });
     expect(find.text('Normal · R\$ 7,50'), findsOneWidget);
     expect(find.text('Foil · R\$ 19,95'), findsOneWidget);
+    final normal = tester.getCenter(find.text('Normal · R\$ 7,50'));
+    final foil = tester.getCenter(find.text('Foil · R\$ 19,95'));
+    expect(normal.dy, foil.dy);
+    expect(normal.dx, lessThan(foil.dx));
     expect(find.byKey(const ValueKey('ABC')), findsOneWidget);
     expect(find.byKey(const ValueKey('DEF')), findsOneWidget);
     expect(find.textContaining('Referência anterior em cache'), findsOneWidget);
     expect(find.text('Fixture normal'), findsNothing);
+    expect(find.byTooltip('Fixture normal (ABC) · nº 123'), findsOneWidget);
+    expect(find.byTooltip('Fixture foil (DEF) · nº 23'), findsOneWidget);
     await tester.tap(find.text('Ver na LigaMagic'));
     await tester.pumpAndSettle();
     expect(links.single.queryParameters['card'], 'Deadpool, Trading Card');
     expect(find.byType(AlertDialog), findsNothing);
     expect(queries.length, 1);
+  });
+
+  testWidgets('inline prices wrap on narrow cards without losing set icons', (
+    tester,
+  ) async {
+    const name = 'Sol Ring';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 190,
+              child: CardsInlineGuide(
+                price: CardsGuidePrice.parse(_guide(name), name),
+                setSymbol: (code) => Icon(Icons.star, key: ValueKey(code)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final normal = tester.getCenter(find.text('Normal · R\$ 7,50'));
+    final foil = tester.getCenter(find.text('Foil · R\$ 19,95'));
+    expect(normal.dy, lessThan(foil.dy));
+    expect(find.byKey(const ValueKey('ABC')), findsOneWidget);
+    expect(find.byKey(const ValueKey('DEF')), findsOneWidget);
+    expect(
+      find.textContaining('Referência anterior em cache · '),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Scryfall typing never quotes; choosing a suggestion may', (
@@ -296,6 +340,79 @@ void main() {
     expect(find.text('Sol Ring'), findsWidgets);
     expect(find.text('Normal · R\$ 7,50'), findsNothing);
     expect(quotes, 1);
+  });
+
+  testWidgets('suggestions sit between the outlined field and search', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final paths = <String>[];
+    var quotes = 0;
+    await tester.pumpWidget(
+      _screen(
+        get: (uri, _) async {
+          paths.add(uri.path);
+          return uri.path == '/cards/autocomplete'
+              ? _suggestions('Yuriko, the Tiger\'s Shadow')
+              : _cards(
+                  'Yuriko',
+                  oracle: 'ab000000-0000-0000-0000-000000000001',
+                );
+        },
+        lookup: (_) async {
+          quotes++;
+          return null;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(_searchField);
+    expect(
+      field.decoration!.floatingLabelBehavior,
+      FloatingLabelBehavior.always,
+    );
+    expect(field.decoration!.enabledBorder, isA<OutlineInputBorder>());
+    expect(field.decoration!.labelText, 'Nome da carta');
+    expect(find.text('Nome da carta'), findsWidgets);
+
+    const panelKey = ValueKey('miaugic-card-suggestions');
+    const buttonKey = ValueKey('miaugic-cards-submit');
+    final panel = find.byKey(panelKey);
+    final button = find.byKey(buttonKey);
+    await tester.enterText(_searchField, 'Yur');
+    await tester.pump();
+    expect(find.text('Buscando sugestões…'), findsOneWidget);
+    expect(paths, isEmpty);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(paths, ['/cards/autocomplete']);
+    expect(find.text('Sugestões do Scryfall'), findsOneWidget);
+    final suggestion = find.widgetWithText(
+      ListTile,
+      "Yuriko, the Tiger's Shadow",
+    );
+    expect(suggestion.hitTestable(), findsOneWidget);
+    expect(
+      tester.getBottomLeft(_searchField).dy,
+      lessThan(tester.getTopLeft(panel).dy),
+    );
+    expect(
+      tester.getBottomLeft(panel).dy,
+      lessThan(tester.getTopLeft(button).dy),
+    );
+    expect(button.hitTestable(), findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(paths, ['/cards/autocomplete', '/cards/search']);
+    expect(find.widgetWithText(Card, 'Yuriko'), findsOneWidget);
+    expect(panel, findsNothing);
+    expect(quotes, 0);
   });
 
   testWidgets('submit ignores a late suggestion and never quotes', (
@@ -412,6 +529,10 @@ void main() {
       await tapVisible(category('Criaturas'));
       final favorite = card('Yuriko');
       expect(favorite, findsOneWidget);
+      expect(
+        action(favorite, find.text('Secret Lair Drop · SLD · nº 1753')),
+        findsOneWidget,
+      );
       expect(card('Island'), findsNothing);
       await tapVisible(action(favorite, find.text('Ver na LigaMagic')));
       expect(links.single.queryParameters['card'], 'Yuriko');
