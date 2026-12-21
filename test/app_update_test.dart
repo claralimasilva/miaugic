@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:miaugic/app_update.dart';
 
 const _apk =
-    'https://github.com/claralimasilva/miaugic/releases/download/v1.10.0/miaugic.apk';
+    'https://github.com/claralimasilva/miaugic-downloads/releases/download/v1.10.0/Miaugic-v1.10.0.apk';
 
 MiaugicInstalledBuild _installed({
   String package = miaugicProductionPackage,
@@ -150,6 +150,7 @@ void main() {
   ) async {
     final key = GlobalKey<MiaugicUpdateCheckState>();
     final opened = <Uri>[];
+    final download = Completer<String?>();
     final updater = MiaugicAppUpdater(
       isAndroidRelease: () => true,
       readPackage: () async => _installed(),
@@ -162,7 +163,7 @@ void main() {
           updater: updater,
           downloadApk: (release) async {
             opened.add(release.apkUrl);
-            return 'installer';
+            return download.future;
           },
           child: const Scaffold(body: Text('Mesão')),
         ),
@@ -172,6 +173,9 @@ void main() {
     expect(find.text('Miaugic 1.10.0 disponível.'), findsOneWidget);
     expect(opened, isEmpty);
     await tester.tap(find.text('Baixar no app'));
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    download.complete('installer');
     await tester.pumpAndSettle();
     expect(opened.single.toString(), _apk);
 

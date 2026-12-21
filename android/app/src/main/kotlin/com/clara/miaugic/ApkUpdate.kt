@@ -9,6 +9,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.security.MessageDigest
@@ -29,14 +31,9 @@ internal class ApkUpdate(private val activity: MainActivity) {
                 result.error("unavailable", null, null)
                 return@setMethodCallHandler
             }
-            val origin = call.argument<String>("origin")
-            val token = call.argument<String>("token")
-            val key = call.argument<String>("key")
             val version = call.argument<String>("version")
             val code = call.argument<Int>("code")
-            if (origin == null || token.isNullOrBlank() || key.isNullOrBlank() ||
-                version == null || !VERSION.matches(version) || code == null || code <= 0
-            ) {
+            if (version == null || !VERSION.matches(version) || code == null || code <= 0) {
                 result.error("unavailable", null, null)
                 return@setMethodCallHandler
             }
@@ -51,7 +48,7 @@ internal class ApkUpdate(private val activity: MainActivity) {
             }
             downloading = true
             Thread {
-                val file = runCatching { download(origin, token, key, version, code) }
+                val file = runCatching { download(version, code) }
                 activity.runOnUiThread {
                     downloading = false
                     if (channel == null || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
@@ -68,7 +65,7 @@ internal class ApkUpdate(private val activity: MainActivity) {
                             else result.error("installer", null, null)
                         },
                         onFailure = {
-                            result.error(if (it is NotEntitled) "not_entitled" else "download_failed", null, null)
+                            result.error("download_failed", null, null)
                         },
                     )
                 }
@@ -81,33 +78,89 @@ internal class ApkUpdate(private val activity: MainActivity) {
         channel = null
     }
 
-    private fun download(origin: String, token: String, key: String, version: String, code: Int): File {
-        val project = URI(origin)
-        check(project.scheme == "https" && project.port == -1 && project.rawUserInfo == null &&
-            project.rawQuery == null && project.rawFragment == null &&
-            project.rawPath in setOf("", "/") && PROJECT.matches(project.host ?: ""))
-        val endpoint = project.resolve("/functions/v1/miaugic-private-update?tag=v$version")
-        val connection = endpoint.toURL().openConnection() as HttpsURLConnection
+    private fun connect(uri: URI): HttpsURLConnection =
+        (uri.toURL().openConnection() as HttpsURLConnection).apply {
+            instanceFollowRedirects = false
+            connectTimeout = 10_000
+            readTimeout = 20_000
+            setRequestProperty("User-Agent", "Miaugic-Android-Updater")
+            setRequestProperty("Accept-Encoding", "identity")
+        }
+
+    private data class Asset(val url: URI, val digest: String, val size: Long)
+
+    private fun releaseAsset(version: String): Asset {
+        val tag = "v$version"
+        val name = "Miaugic-$tag.apk"
+        val expectedUrl = URI("https://github.com/claralimasilva/miaugic-downloads/releases/download/$tag/$name")
+        val connection = connect(URI("https://api.github.com/repos/claralimasilva/miaugic-downloads/releases/tags/$tag"))
+        try {
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            check(connection.responseCode == 200)
+            val bytes = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    check(bytes.size() + count <= 128 * 1024)
+                    bytes.write(buffer, 0, count)
+                }
+            }
+            val release = JSONObject(bytes.toString("UTF-8"))
+            check(release.getString("tag_name") == tag && !release.getBoolean("draft") &&
+                !release.getBoolean("prerelease"))
+            val assets = release.getJSONArray("assets")
+            val asset = (0 until assets.length()).map { assets.getJSONObject(it) }
+                .single { it.optString("name") == name }
+            check(asset.getString("state") == "uploaded" && asset.getString("browser_download_url") == expectedUrl.toString())
+            val digest = asset.getString("digest")
+            check(digest.startsWith("sha256:") && DIGEST.matches(digest.removePrefix("sha256:")))
+            val size = asset.getLong("size")
+            check(size in 1..MAX_APK)
+            return Asset(expectedUrl, digest.removePrefix("sha256:"), size)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    // Only the canonical release URL and GitHub's asset CDN can supply bytes.
+    private fun assetConnection(asset: Asset): HttpsURLConnection {
+        var url = asset.url
+        repeat(4) {
+            val connection = connect(url)
+            var keep = false
+            try {
+                val status = connection.responseCode
+                if (status == 200) {
+                    keep = true
+                    return connection
+                }
+                check(status in setOf(301, 302, 303, 307, 308))
+                val next = url.resolve(connection.getHeaderField("Location") ?: error("Missing redirect"))
+                check(next.scheme == "https" && next.port == -1 && next.rawUserInfo == null &&
+                    next.rawFragment == null &&
+                    next.host in setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com"))
+                url = next
+            } finally {
+                if (!keep) connection.disconnect()
+            }
+        }
+        error("Too many redirects")
+    }
+
+    private fun download(version: String, code: Int): File {
+        val asset = releaseAsset(version)
         val directory = File(activity.cacheDir, "apk-update")
         check(directory.isDirectory || directory.mkdir())
         val temporary = File.createTempFile("miaugic-", ".apk", directory)
         var verified = false
+        var activeConnection: HttpsURLConnection? = null
         try {
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 20_000
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            connection.setRequestProperty("apikey", key)
-            connection.setRequestProperty("Accept", "application/vnd.android.package-archive")
-            when (connection.responseCode) {
-                401, 403 -> throw NotEntitled()
-                200 -> Unit
-                else -> error("Unavailable")
-            }
-            val expected = connection.getHeaderField("X-Miaugic-SHA256") ?: error("Missing digest")
-            check(DIGEST.matches(expected))
-            val size = connection.getHeaderField("Content-Length")?.toLongOrNull()
-            check(size == null || size in 1..MAX_APK)
+            val connection = assetConnection(asset)
+            activeConnection = connection
+            val size = asset.size
+            check(connection.getHeaderField("Content-Length")?.toLong() in setOf(null, size))
             val hash = MessageDigest.getInstance("SHA-256")
             val deadline = android.os.SystemClock.elapsedRealtime() + 300_000
             var bytes = 0L
@@ -119,11 +172,11 @@ internal class ApkUpdate(private val activity: MainActivity) {
                         val read = source.read(buffer)
                         if (read < 0) break
                         bytes += read
-                        check(bytes <= MAX_APK && (size == null || bytes <= size))
+                        check(bytes <= MAX_APK && bytes <= size)
                         check(android.os.SystemClock.elapsedRealtime() <= deadline)
                         output.write(buffer, 0, read)
                         hash.update(buffer, 0, read)
-                        val percent = if (size == null) -1 else (bytes * 100 / size).toInt()
+                        val percent = (bytes * 100 / size).toInt()
                         if (percent != reported) {
                             reported = percent
                             activity.runOnUiThread { channel?.invokeMethod("progress", percent) }
@@ -131,14 +184,14 @@ internal class ApkUpdate(private val activity: MainActivity) {
                     }
                 }
             }
-            check(bytes > 0 && (size == null || bytes == size))
-            check(hash.digest().joinToString("") { "%02x".format(it) } == expected)
+            check(bytes == size)
+            check(hash.digest().joinToString("") { "%02x".format(it) } == asset.digest)
             verifyPackage(temporary, version, code)
             directory.listFiles()?.filter { it != temporary }?.forEach { it.delete() }
             verified = true
             return temporary
         } finally {
-            connection.disconnect()
+            activeConnection?.disconnect()
             if (!verified) temporary.delete()
         }
     }
@@ -161,11 +214,8 @@ internal class ApkUpdate(private val activity: MainActivity) {
         check(expected.isNotEmpty() && expected == signers(candidate))
     }
 
-    private class NotEntitled : IllegalStateException()
-
     companion object {
         private const val MAX_APK = 220L * 1024 * 1024
-        private val PROJECT = Regex("[a-z0-9]+\\.supabase\\.co")
         private val VERSION = Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)")
         private val DIGEST = Regex("[a-f0-9]{64}")
     }

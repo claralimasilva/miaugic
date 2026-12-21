@@ -7,8 +7,6 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
-import 'victory_cloud_dialog.dart';
-
 const miaugicProductionPackage = 'com.clara.miaugic.privatebeta';
 final miaugicUpdateManifest = Uri.parse(
   'https://miaugic-versao.vercel.app/version.json',
@@ -16,7 +14,7 @@ final miaugicUpdateManifest = Uri.parse(
 
 final miaugicReleases = Uri.https(
   'github.com',
-  '/claralimasilva/miaugic/releases',
+  '/claralimasilva/miaugic-downloads/releases',
 );
 
 typedef MiaugicInstalledBuild = ({
@@ -174,7 +172,7 @@ class MiaugicAppUpdater {
               versionCode,
               Uri.https(
                 'github.com',
-                '/claralimasilva/miaugic/releases/download/$tag/miaugic.apk',
+                '/claralimasilva/miaugic-downloads/releases/download/$tag/Miaugic-$tag.apk',
               ),
             ),
           );
@@ -238,7 +236,6 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
   bool _checking = false;
   bool _manualRequested = false;
   bool _downloading = false;
-  static const _enabled = bool.fromEnvironment('MIAUGIC_PRIVATE_UPDATE');
   static const _channel = MethodChannel('com.clara.miaugic/apk_update');
 
   @override
@@ -305,12 +302,6 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
     if (_downloading || !mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
-    if (!_enabled && widget.downloadApk == null) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Download privado ainda não configurado.')),
-      );
-      return;
-    }
     _downloading = true;
     final progress = ValueNotifier<int?>(null);
     final navigator = Navigator.of(context, rootNavigator: true);
@@ -344,38 +335,22 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
       if (injected != null) {
         result = await injected(release);
       } else {
-        final cloud = configuredVictoryCloud();
-        try {
-          if (cloud == null) throw StateError('Conta Miau indisponível.');
-          final token = await cloud.updateSessionToken();
-          _channel.setMethodCallHandler((call) async {
-            final value = call.arguments;
-            if (call.method == 'progress' && value is int) {
-              progress.value = value < 0 ? null : value;
-            }
-          });
-          result = await _channel.invokeMethod<String>('download', {
-            'origin': cloud.baseUrl.toString(),
-            'token': token,
-            'key': cloud.publishableKey,
-            'version': release.version,
-            'code': release.versionCode,
-          });
-        } finally {
-          cloud?.httpClient.close();
-        }
+        _channel.setMethodCallHandler((call) async {
+          final value = call.arguments;
+          if (call.method == 'progress' && value is int) {
+            progress.value = value < 0 ? null : value;
+          }
+        });
+        result = await _channel.invokeMethod<String>('download', {
+          'version': release.version,
+          'code': release.versionCode,
+        });
       }
       notice = result == 'permission'
           ? 'Autorize a instalação para o Miaugic no Android e tente de novo.'
           : '';
-    } on PlatformException catch (error) {
-      if (error.code == 'not_entitled') {
-        notice = 'Esta Conta Miau não tem acesso ao APK privado.';
-      }
-    } on StateError {
-      notice = 'Entre na Conta Miau pelo troféu para baixar.';
     } catch (_) {
-      // Never show token, request or server body in this UI.
+      // Do not expose raw server errors or redirect URLs.
     } finally {
       _channel.setMethodCallHandler(null);
       if (dialog.isActive) navigator.removeRoute(dialog);
