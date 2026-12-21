@@ -1973,7 +1973,11 @@ class _Seat extends StatelessWidget {
                     child: FractionallySizedBox(
                       widthFactor: player.life <= 0 ? .66 : .55,
                       child: player.life <= 0
-                          ? MesaZeroLifeCue(seat: number, life: player.life)
+                          ? MesaZeroLifeCue(
+                              seat: number,
+                              life: player.life,
+                              match: _table.match,
+                            )
                           : Semantics(
                               label: 'Vida do jogador $number: ${player.life}',
                               excludeSemantics: true,
@@ -2054,7 +2058,11 @@ class _Seat extends StatelessWidget {
               width: bounds.maxWidth * (player.life <= 0 ? .69 : .55),
               height: bounds.maxHeight * (player.life <= 0 ? .70 : .87),
               child: player.life <= 0
-                  ? MesaZeroLifeCue(seat: number, life: player.life)
+                  ? MesaZeroLifeCue(
+                      seat: number,
+                      life: player.life,
+                      match: _table.match,
+                    )
                   : Semantics(
                       label: 'Vida do jogador $number: ${player.life}',
                       excludeSemantics: true,

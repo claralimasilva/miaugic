@@ -7,20 +7,40 @@ const _phrases = [
   'CADÊ O RONROM?',
   'PATINHAS PRO AR',
   'COCHILO TÁTICO',
+  'MIAU NO CEMITÉRIO',
+  'CONTRAMÁGICA NO SACHÊ',
+  'PATADA ANULADA',
+  'RONROM EM EXÍLIO',
+  'COCHILO DE COMANDANTE',
+  'ACABOU A MANA',
+  'GATINHO EM EXÍLIO',
+  'PATINHAS NA RESERVA',
+  'MIAU SEM ESCUDOS',
+  'A PILHA MIOU',
+  'RECOLHEU AS PATINHAS',
+  'MIAU NO PRÓXIMO TURNO',
 ];
 
-String mesaZeroLifePhrase(int seat) => _phrases[(seat - 1) % _phrases.length];
+int _phraseIndex(int seat, int match) => (seat - 1 + match) % _phrases.length;
+
+String mesaZeroLifePhrase(int seat, {int match = 0}) =>
+    _phrases[_phraseIndex(seat, match)];
 
 /// Replaces the giant digit with a phrase and the real, smaller score.
 /// This is visual only: taps pass through to the same seat controls.
 class MesaZeroLifeCue extends StatelessWidget {
-  const MesaZeroLifeCue({super.key, required this.seat, required this.life});
+  const MesaZeroLifeCue({
+    super.key,
+    required this.seat,
+    required this.life,
+    this.match = 0,
+  });
 
-  final int seat, life;
+  final int seat, life, match;
 
   @override
   Widget build(BuildContext context) {
-    final phrase = mesaZeroLifePhrase(seat);
+    final phrase = mesaZeroLifePhrase(seat, match: match);
     return IgnorePointer(
       child: Semantics(
         liveRegion: true,
@@ -30,7 +50,10 @@ class MesaZeroLifeCue extends StatelessWidget {
           builder: (context, bounds) {
             final words = phrase.split(' ');
             const columns = [2, 1, 2, 1, 1, 1];
-            final split = columns[(seat - 1) % columns.length];
+            final index = _phraseIndex(seat, match);
+            final split = index < columns.length
+                ? columns[index]
+                : words.length ~/ 2;
             final phraseLines = [
               words.take(split).join(' '),
               words.skip(split).join(' '),
