@@ -334,6 +334,10 @@ void main() {
   testWidgets(
     'favorites restore offline, filter, open and remove without quotes',
     (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       var requests = 0;
       var quotes = 0;
       final links = <Uri>[];
@@ -362,9 +366,11 @@ void main() {
       await tester.pumpAndSettle();
       for (final name in ['Yuriko', 'Island']) {
         await tester.enterText(_searchField, name);
-        await tester.tap(find.text('Buscar carta'));
+        await tester.testTextInput.receiveAction(TextInputAction.search);
         await tester.pumpAndSettle();
+        expect(find.text(name), findsOneWidget);
         await tester.ensureVisible(find.byTooltip('Favoritar carta'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Favoritar carta'));
         await tester.pumpAndSettle();
       }
@@ -451,27 +457,30 @@ http.Response _suggestions(String name) => http.Response(
 );
 
 http.Response _cards(String name, {String? oracle, String? type}) =>
-    http.Response(
-      jsonEncode({
-        'object': 'list',
-        'data': [
-          {
-            'name': name,
-            'lang': 'en',
-            'oracle_id': oracle,
-            'type_line': type,
-            'set_name': 'Secret Lair Drop',
-            'artist': 'Test artist',
-            'scryfall_uri': 'https://scryfall.com/card/sld/1753/deadpool',
-            'image_uris': {
-              'art_crop':
-                  'https://cards.scryfall.io/art_crop/front/a/b/'
-                  'ab000000-0000-0000-0000-000000000001.jpg',
+    http.Response.bytes(
+      utf8.encode(
+        jsonEncode({
+          'object': 'list',
+          'data': [
+            {
+              'name': name,
+              'lang': 'en',
+              'oracle_id': oracle,
+              'type_line': type,
+              'set_name': 'Secret Lair Drop',
+              'artist': 'Test artist',
+              'scryfall_uri': 'https://scryfall.com/card/sld/1753/deadpool',
+              'image_uris': {
+                'art_crop':
+                    'https://cards.scryfall.io/art_crop/front/a/b/'
+                    'ab000000-0000-0000-0000-000000000001.jpg',
+              },
             },
-          },
-        ],
-      }),
+          ],
+        }),
+      ),
       200,
+      headers: const {'content-type': 'application/json'},
     );
 
 Map<String, Object> _guide(String name) => {
