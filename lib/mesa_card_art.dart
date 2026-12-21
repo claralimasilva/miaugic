@@ -148,10 +148,7 @@ class MesaArtSearch {
     }
   }
 
-  Future<List<MesaCardArt>> search(
-    String text, {
-    bool catalog = false,
-  }) async {
+  Future<List<MesaCardArt>> search(String text, {bool catalog = false}) async {
     final name = text
         .trim()
         .replaceAll(RegExp(r'[\x00-\x1f"\\]'), ' ')

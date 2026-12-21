@@ -43,7 +43,9 @@ void main() {
     await tester.pumpAndSettle();
     final nav = tester.widget<NavigationBar>(find.byType(NavigationBar));
     expect(
-      nav.destinations.cast<NavigationDestination>().map((entry) => entry.label),
+      nav.destinations.cast<NavigationDestination>().map(
+        (entry) => entry.label,
+      ),
       ['Cartas', 'Mesão', 'Regras'],
     );
     await tester.tap(find.text('Cartas'));
@@ -54,7 +56,10 @@ void main() {
     await tester.tap(find.text('Buscar carta'));
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
-    expect(calls.single.queryParameters['q'], 'name:"Raio" (lang:pt OR lang:en)');
+    expect(
+      calls.single.queryParameters['q'],
+      'name:"Raio" (lang:pt OR lang:en)',
+    );
 
     request.complete(
       http.Response(
@@ -69,7 +74,8 @@ void main() {
               'artist': 'Test artist',
               'scryfall_uri': 'https://scryfall.com/card/m10/146/pt/raio',
               'image_uris': {
-                'art_crop': 'https://cards.scryfall.io/art_crop/front/a/b/'
+                'art_crop':
+                    'https://cards.scryfall.io/art_crop/front/a/b/'
                     'ab000000-0000-0000-0000-000000000001.jpg',
               },
             },
