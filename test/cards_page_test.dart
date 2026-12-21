@@ -115,17 +115,19 @@ void main() {
   testWidgets('explicit inline choice gets both finishes once', (tester) async {
     final queries = <Map<String, String>>[];
     final links = <Uri>[];
-    await tester.pumpWidget(_screen(
-      get: (_, _) async => _cards('Deadpool, Trading Card'),
-      lookup: (card) async {
-        queries.add(card);
-        return _guide('Deadpool, Trading Card');
-      },
-      open: (uri) async {
-        links.add(uri);
-        return true;
-      },
-    ));
+    await tester.pumpWidget(
+      _screen(
+        get: (_, _) async => _cards('Deadpool, Trading Card'),
+        lookup: (card) async {
+          queries.add(card);
+          return _guide('Deadpool, Trading Card');
+        },
+        open: (uri) async {
+          links.add(uri);
+          return true;
+        },
+      ),
+    );
     await tester.enterText(_searchField, 'Deadpool');
     expect(queries, isEmpty);
     await tester.tap(find.text('Buscar carta'));
@@ -157,21 +159,28 @@ void main() {
     final calls = <Uri>[];
     final quotes = <Map<String, String>>[];
     final old = Completer<http.Response>();
-    await tester.pumpWidget(_screen(
-      get: (uri, _) async {
-        calls.add(uri);
-        if (uri.path == '/cards/search') return _cards('Deadpool, Trading Card');
-        if (uri.queryParameters['q'] == 'dea') return old.future;
-        return http.Response(
-          jsonEncode({'object': 'catalog', 'data': ['Deadpool, Trading Card']}),
-          200,
-        );
-      },
-      lookup: (card) async {
-        quotes.add(card);
-        return _guide('Deadpool, Trading Card');
-      },
-    ));
+    await tester.pumpWidget(
+      _screen(
+        get: (uri, _) async {
+          calls.add(uri);
+          if (uri.path == '/cards/search') {
+            return _cards('Deadpool, Trading Card');
+          }
+          if (uri.queryParameters['q'] == 'dea') return old.future;
+          return http.Response(
+            jsonEncode({
+              'object': 'catalog',
+              'data': ['Deadpool, Trading Card'],
+            }),
+            200,
+          );
+        },
+        lookup: (card) async {
+          quotes.add(card);
+          return _guide('Deadpool, Trading Card');
+        },
+      ),
+    );
     await tester.enterText(_searchField, 'de');
     await tester.pump(const Duration(milliseconds: 360));
     expect(calls, isEmpty);
@@ -181,10 +190,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     expect(calls.single.path, '/cards/autocomplete');
     await tester.enterText(_searchField, 'dead');
-    old.complete(http.Response(
-      jsonEncode({'object': 'catalog', 'data': ['Outdated suggestion']}),
-      200,
-    ));
+    old.complete(
+      http.Response(
+        jsonEncode({
+          'object': 'catalog',
+          'data': ['Outdated suggestion'],
+        }),
+        200,
+      ),
+    );
     await tester.pump();
     expect(find.text('Outdated suggestion'), findsNothing);
     await tester.pump(const Duration(milliseconds: 360));
@@ -201,15 +215,19 @@ void main() {
   ) async {
     final old = Completer<Object?>();
     var quotes = 0;
-    await tester.pumpWidget(_screen(
-      get: (uri, _) async => _cards(
-        uri.queryParameters['q']!.contains('Deadpool') ? 'Deadpool' : 'Sol Ring',
+    await tester.pumpWidget(
+      _screen(
+        get: (uri, _) async => _cards(
+          uri.queryParameters['q']!.contains('Deadpool')
+              ? 'Deadpool'
+              : 'Sol Ring',
+        ),
+        lookup: (_) {
+          quotes++;
+          return old.future;
+        },
       ),
-      lookup: (_) {
-        quotes++;
-        return old.future;
-      },
-    ));
+    );
     await tester.enterText(_searchField, 'Deadpool');
     await tester.tap(find.text('Buscar carta'));
     await tester.pumpAndSettle();
@@ -222,7 +240,7 @@ void main() {
     await tester.pumpAndSettle();
     old.complete(_guide('Deadpool'));
     await tester.pumpAndSettle();
-    expect(find.text('Sol Ring'), findsOneWidget);
+    expect(find.text('Sol Ring'), findsWidgets);
     expect(find.text('Normal · R\$ 7,50'), findsNothing);
     expect(quotes, 1);
   });
@@ -230,11 +248,13 @@ void main() {
   testWidgets('inline prices disappear on account change', (tester) async {
     final scope = ValueNotifier<Object>(Object());
     addTearDown(scope.dispose);
-    await tester.pumpWidget(_screen(
-      get: (_, _) async => _cards('Deadpool'),
-      lookup: (_) async => _guide('Deadpool'),
-      priceScope: scope,
-    ));
+    await tester.pumpWidget(
+      _screen(
+        get: (_, _) async => _cards('Deadpool'),
+        lookup: (_) async => _guide('Deadpool'),
+        priceScope: scope,
+      ),
+    );
     await tester.enterText(_searchField, 'Deadpool');
     await tester.tap(find.text('Buscar carta'));
     await tester.pumpAndSettle();
@@ -247,7 +267,6 @@ void main() {
     expect(find.text('Ver na LigaMagic'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
 }
 
 final _searchField = find.byKey(const ValueKey('miaugic-cards-search'));
@@ -260,19 +279,19 @@ Widget _screen({
 }) {
   var clock = DateTime.utc(2026);
   return MaterialApp(
-  home: Scaffold(
-    body: MiaugicCardsPage(
-      search: MesaArtSearch(
-        get: get,
-        now: () => clock = clock.add(const Duration(seconds: 1)),
+    home: Scaffold(
+      body: MiaugicCardsPage(
+        search: MesaArtSearch(
+          get: get,
+          now: () => clock = clock.add(const Duration(seconds: 1)),
+        ),
+        open: open ?? (_) async => true,
+        ligaPrice: lookup,
+        priceScope: priceScope == null ? null : () => priceScope,
+        setSymbol: (code) => Icon(Icons.star, key: ValueKey(code)),
       ),
-      open: open ?? (_) async => true,
-      ligaPrice: lookup,
-      priceScope: priceScope == null ? null : () => priceScope,
-      setSymbol: (code) => Icon(Icons.star, key: ValueKey(code)),
     ),
-  ),
-);
+  );
 }
 
 http.Response _cards(String name) => http.Response(

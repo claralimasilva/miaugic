@@ -116,7 +116,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _results = MesaMatchResults();
   final _cloud = _supportsResultsBackup ? configuredVictoryCloud() : null;
 
-  ValueListenable<Object>? get ligaMagicAccountScope => _cloud?.ligaAccountScope;
+  ValueListenable<Object>? get ligaMagicAccountScope =>
+      _cloud?.ligaAccountScope;
 
   Future<bool> canUseLigaMagicPilot() async {
     final cloud = _cloud;

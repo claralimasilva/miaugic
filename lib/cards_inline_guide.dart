@@ -3,7 +3,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'scryfall_set_glyphs.dart';
 
-typedef CardsGuideSide = ({int? cents, String? code, String? number, String? name});
+typedef CardsGuideSide = ({
+  int? cents,
+  String? code,
+  String? number,
+  String? name,
+});
 
 class CardsGuidePrice {
   const CardsGuidePrice._(this.normal, this.foil, this.observedAt, this.stale);
@@ -64,11 +69,7 @@ class CardsGuidePrice {
 }
 
 class CardsInlineGuide extends StatefulWidget {
-  const CardsInlineGuide({
-    super.key,
-    required this.price,
-    this.setSymbol,
-  });
+  const CardsInlineGuide({super.key, required this.price, this.setSymbol});
 
   final CardsGuidePrice price;
   final Widget? Function(String editionCode)? setSymbol;
@@ -94,7 +95,8 @@ class _CardsInlineGuideState extends State<CardsInlineGuide> {
   @override
   void didUpdateWidget(CardsInlineGuide oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.price != widget.price || oldWidget.setSymbol != widget.setSymbol) {
+    if (oldWidget.price != widget.price ||
+        oldWidget.setSymbol != widget.setSymbol) {
       _glyphs = _load();
     }
   }

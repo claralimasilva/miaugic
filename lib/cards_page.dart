@@ -56,7 +56,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   }
 
   void _scopeChanged() {
-    if (mounted) setState(_invalidate);
+    if (!mounted) return;
+    _invalidate();
+    scheduleMicrotask(() {
+      if (mounted) setState(() {});
+    });
   }
 
   void _watchScope() {
@@ -128,17 +132,24 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (!mounted || generation != _generation || selected == null || found == null) {
+    if (!mounted ||
+        generation != _generation ||
+        selected == null ||
+        found == null) {
       return;
     }
-    final exact = found.where((card) => card.catalogName == selected).firstOrNull;
+    final exact = found
+        .where((card) => card.catalogName == selected)
+        .firstOrNull;
     if (exact != null) await _consult(exact);
   }
 
   Future<void> _consult(MesaCardArt card) async {
     final lookup = widget.ligaPrice;
     final name = card.catalogName;
-    if (lookup == null || _denied || _prices.containsKey(name) ||
+    if (lookup == null ||
+        _denied ||
+        _prices.containsKey(name) ||
         _loadingPrices.contains(name)) {
       return;
     }
