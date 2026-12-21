@@ -67,6 +67,9 @@ const _aliases = {
   'atropelar': 'trample',
   'pilha': 'stack',
   'proliferar': 'proliferate',
+  'proliferacao': 'proliferate',
+  'prolifere': 'proliferate',
+  'impeto': 'haste',
   'alcance': 'reach',
   'voar': 'flying',
   'iniciativa': 'first strike',
@@ -117,18 +120,26 @@ typedef RulesTranslationModels = ({
   Future<void> Function() download,
 });
 
+typedef CombinedRulesBuilder = Widget Function(
+  Widget archive,
+  List<IndexedOfficialRule> matches,
+  Widget Function(IndexedOfficialRule) buildResult,
+);
+
 class MiaugicOfficialRulesPage extends StatefulWidget {
   const MiaugicOfficialRulesPage({
     super.key,
     required this.openSource,
     this.download,
     this.sharedQuery,
+    this.combinedBuilder,
     this.translate,
   });
 
   final VoidCallback openSource;
   final Future<String> Function()? download;
   final String? sharedQuery;
+  final CombinedRulesBuilder? combinedBuilder;
   final Future<String> Function(String)? translate;
 
   @override
@@ -327,6 +338,49 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
         const LinearProgressIndicator(semanticsLabel: 'Carregando regras'),
       if (_notice != null) Text(_notice!),
     ];
+    Widget resultCard(IndexedOfficialRule rule) => Card(
+      key: ValueKey('official-rule-${rule.id}-${rule.text}'),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Regra oficial',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            OfficialRuleTrail(
+              original: rule,
+              index: byId,
+              translate: translate,
+              models: widget.translate == null && translate != null
+                  ? (
+                      ready: MiaugicRulesTranslation.modelsReady,
+                      download: MiaugicRulesTranslation.prepareModels,
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    );
+    final archive = ExpansionTile(
+      key: const PageStorageKey('official-rules-archive'),
+      title: const Text('Arquivo de regras'),
+      subtitle: Text(
+        _busy
+            ? 'Carregando arquivo…'
+            : _rules.isEmpty
+            ? 'Baixe ou importe para consultar offline'
+            : 'Disponível offline',
+      ),
+      childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      children: fileControls,
+    );
+    final combinedBuilder = widget.combinedBuilder;
+    if (combinedBuilder != null) {
+      return combinedBuilder(archive, matches, resultCard);
+    }
     final children = <Widget>[
       if (showingResults)
         ExpansionTile(
@@ -357,24 +411,7 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
                   : '${matches.length} resultados',
             ),
           ),
-        for (final rule in visible)
-          Card(
-            key: ValueKey('official-rule-${rule.id}-${rule.text}'),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: OfficialRuleTrail(
-                original: rule,
-                index: byId,
-                translate: translate,
-                models: widget.translate == null && translate != null
-                    ? (
-                        ready: MiaugicRulesTranslation.modelsReady,
-                        download: MiaugicRulesTranslation.prepareModels,
-                      )
-                    : null,
-              ),
-            ),
-          ),
+        for (final rule in visible) resultCard(rule),
         if (matches.length > _limit)
           TextButton(
             onPressed: () => setState(() => _limit += _rulePageSize),
