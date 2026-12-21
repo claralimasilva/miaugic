@@ -112,6 +112,11 @@ List<IndexedOfficialRule> searchOfficialRules(
       .toList(growable: false);
 }
 
+typedef RulesTranslationModels = ({
+  Future<bool> Function() ready,
+  Future<void> Function() download,
+});
+
 class MiaugicOfficialRulesPage extends StatefulWidget {
   const MiaugicOfficialRulesPage({
     super.key,
@@ -361,6 +366,12 @@ class _MiaugicOfficialRulesPageState extends State<MiaugicOfficialRulesPage> {
                 original: rule,
                 index: byId,
                 translate: translate,
+                models: widget.translate == null && translate != null
+                    ? (
+                        ready: MiaugicRulesTranslation.modelsReady,
+                        download: MiaugicRulesTranslation.prepareModels,
+                      )
+                    : null,
               ),
             ),
           ),
@@ -423,11 +434,13 @@ class OfficialRuleTrail extends StatefulWidget {
     required this.original,
     required this.index,
     this.translate,
+    this.models,
   });
 
   final IndexedOfficialRule original;
   final Map<String, IndexedOfficialRule> index;
   final Future<String> Function(String)? translate;
+  final RulesTranslationModels? models;
 
   @override
   State<OfficialRuleTrail> createState() => _OfficialRuleTrailState();
@@ -469,6 +482,7 @@ class _OfficialRuleTrailState extends State<OfficialRuleTrail> {
             key: ValueKey(_trail[position].id),
             rule: _trail[position],
             translate: widget.translate,
+            models: widget.models,
           ),
           Wrap(
             spacing: 6,
@@ -515,31 +529,55 @@ class _OfficialRuleTrailState extends State<OfficialRuleTrail> {
 }
 
 class _RuleText extends StatefulWidget {
-  const _RuleText({super.key, required this.rule, required this.translate});
+  const _RuleText({
+    super.key,
+    required this.rule,
+    required this.translate,
+    this.models,
+  });
 
   final IndexedOfficialRule rule;
   final Future<String> Function(String)? translate;
+  final RulesTranslationModels? models;
 
   @override
   State<_RuleText> createState() => _RuleTextState();
 }
 
+enum _TranslationStage { checking, downloading, translating }
+
 class _RuleTextState extends State<_RuleText> {
   String? _translation;
-  bool _showOriginal = true, _busy = false, _failed = false;
+  bool _showOriginal = true, _needsDownload = false;
+  _TranslationStage? _stage, _failure;
 
-  Future<void> _showTranslation() async {
+  Future<void> _showTranslation({bool download = false}) async {
     final translate = widget.translate;
-    if (translate == null || _busy) return;
+    if (translate == null || _stage != null) return;
     if (_translation != null) {
       setState(() => _showOriginal = false);
       return;
     }
     setState(() {
-      _busy = true;
-      _failed = false;
+      _stage = _TranslationStage.checking;
+      _failure = null;
     });
     try {
+      final models = widget.models;
+      if (models != null && !await models.ready()) {
+        if (!mounted) return;
+        if (!download) {
+          setState(() => _needsDownload = true);
+          return;
+        }
+        setState(() => _stage = _TranslationStage.downloading);
+        await models.download();
+      }
+      if (!mounted) return;
+      setState(() {
+        _stage = _TranslationStage.translating;
+        _needsDownload = false;
+      });
       final text = await translate(widget.rule.text);
       if (!mounted) return;
       if (text.trim().isEmpty) throw StateError('empty translation');
@@ -548,9 +586,9 @@ class _RuleTextState extends State<_RuleText> {
         _showOriginal = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(() => _failure = _stage);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _stage = null);
     }
   }
 
@@ -567,7 +605,8 @@ class _RuleTextState extends State<_RuleText> {
             ),
           ),
           TextButton(
-            onPressed: _busy || (_showOriginal && widget.translate == null)
+            onPressed:
+                _stage != null || (_showOriginal && widget.translate == null)
                 ? null
                 : _showOriginal
                 ? _showTranslation
@@ -585,7 +624,25 @@ class _RuleTextState extends State<_RuleText> {
         ],
       ),
       Text(_showOriginal ? widget.rule.text : _translation!),
-      if (_busy) const Text('Preparando português…'),
+      if (_stage case final stage?)
+        Text(switch (stage) {
+          _TranslationStage.checking => 'Verificando os idiomas…',
+          _TranslationStage.downloading => 'Baixando português…',
+          _TranslationStage.translating => 'Traduzindo no celular…',
+        }),
+      if (_showOriginal && _needsDownload && _stage == null) ...[
+        if (_failure == null)
+          const Text(
+            'Na primeira vez, o Miaugic baixa os arquivos de idioma pelo Wi-Fi. '
+            'Não é preciso instalar outro app.',
+          ),
+        TextButton(
+          onPressed: () => _showTranslation(download: true),
+          child: Text(
+            _failure == null ? 'Baixar português' : 'Tentar baixar novamente',
+          ),
+        ),
+      ],
       if (!_showOriginal) ...[
         const Text('Traduzido pelo Google · não oficial'),
         Image.asset(
@@ -594,10 +651,21 @@ class _RuleTextState extends State<_RuleText> {
           semanticLabel: 'Powered by Google Translate',
         ),
       ],
-      if (_failed)
-        const Text(
-          'A tradução não abriu. Tente no Wi-Fi. O original continua disponível.',
-        ),
+      if (_failure case final failure?) ...[
+        Text(switch (failure) {
+          _TranslationStage.checking =>
+            'Não consegui verificar os idiomas no celular.',
+          _TranslationStage.downloading =>
+            'O download dos arquivos de idioma falhou. O original segue disponível.',
+          _TranslationStage.translating =>
+            'Os arquivos de idioma estão disponíveis, mas a tradução falhou.',
+        }),
+        if (!_needsDownload && _stage == null)
+          TextButton(
+            onPressed: _showTranslation,
+            child: const Text('Tentar traduzir novamente'),
+          ),
+      ],
     ],
   );
 }

@@ -100,6 +100,53 @@ Example of a continuation.
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('asks before downloading and retries a model failure', (
+    tester,
+  ) async {
+    final rule = IndexedOfficialRule('701.34', 'Proliferate');
+    var downloaded = false;
+    var attempts = 0;
+    var translations = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OfficialRuleTrail(
+            original: rule,
+            index: {rule.id: rule},
+            models: (
+              ready: () async => downloaded,
+              download: () async {
+                if (++attempts == 1) throw StateError('model download failed');
+                downloaded = true;
+              },
+            ),
+            translate: (_) async {
+              translations++;
+              return 'Proliferar';
+            },
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('EN'));
+    await tester.pumpAndSettle();
+    expect(find.text('Baixar português'), findsOneWidget);
+    expect(attempts, 0);
+    expect(translations, 0);
+    await tester.tap(find.text('Baixar português'));
+    await tester.pumpAndSettle();
+    expect(find.text('Proliferate'), findsOneWidget);
+    expect(find.text('Tentar baixar novamente'), findsOneWidget);
+    expect(translations, 0);
+    await tester.tap(find.text('Tentar baixar novamente'));
+    await tester.pumpAndSettle();
+    expect(find.text('Proliferar'), findsOneWidget);
+    expect(find.text('PT'), findsOneWidget);
+    expect(attempts, 2);
+    expect(translations, 1);
+  });
+
   testWidgets('shows Proliferate directly in the shared search', (
     tester,
   ) async {
