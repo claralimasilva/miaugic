@@ -124,6 +124,15 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _history = MesaHistory();
   final _results = MesaMatchResults();
   final _cloud = _supportsResultsBackup ? configuredVictoryCloud() : null;
+
+  Future<Object?> lookupLowestLigaMagicPrice(Map<String, String> card) async {
+    final cloud = _cloud;
+    if (!mounted || cloud == null || card['mode'] != 'cheapest_edition') {
+      throw StateError('Consulta indisponível.');
+    }
+    return cloud.ligaMagicPrice(card);
+  }
+
   final _playerNames = List<String?>.filled(6, null);
   bool _matchFinished = false;
   bool _sessionManaged = false;

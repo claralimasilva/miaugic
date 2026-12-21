@@ -17,6 +17,7 @@ dependencies:
   flutter_secure_storage: 10.3.1
   google_mlkit_translation: 1.0.3
   http: ^1.6.0
+  flutter_svg: 2.6.0
   material_ui: 1.0.0
   miau_sdk:
     git:

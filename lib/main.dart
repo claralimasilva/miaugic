@@ -229,6 +229,19 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
               MiaugicCardsPage(
                 search: widget.cardSearch,
                 open: widget.openCardLink,
+                ligaPrice:
+                    const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') &&
+                        const bool.fromEnvironment(
+                          'MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED',
+                        )
+                    ? (card) async {
+                        final mesa = _mesa.currentState;
+                        if (mesa == null) {
+                          throw StateError('Consulta indisponível.');
+                        }
+                        return mesa.lookupLowestLigaMagicPrice(card);
+                      }
+                    : null,
               ),
               MiaugicMesaPage(
                 key: _mesa,

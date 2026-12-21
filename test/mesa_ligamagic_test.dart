@@ -47,4 +47,52 @@ void main() {
     expect(find.text('A partir de R\$ 12,34 · sem frete'), findsOneWidget);
     expect(find.text('Ver na LigaMagic'), findsOneWidget);
   });
+
+  testWidgets('shows only the winning edition symbol beside guide price', (
+    tester,
+  ) async {
+    final queries = <Map<String, String>>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LigaMagicDialog(
+          displayName: 'Raio',
+          catalogName: 'Lightning Bolt',
+          printing: Uri.parse(
+            'https://scryfall.com/card/m11/149/lightning-bolt',
+          ),
+          cheapestEdition: true,
+          setSymbol: (code) => Icon(Icons.star, key: ValueKey(code)),
+          lookup: (query) async {
+            queries.add(query);
+            return {
+              'schema': 2,
+              'mode': 'cheapest_edition',
+              'name': 'Lightning Bolt',
+              'finish': 'foil',
+              'currency': 'BRL',
+              'priceCents': 750,
+              'observedAt': '2026-12-01T13:00:00Z',
+              'edition': {'code': 'TRC', 'number': '499', 'name': 'Fixture'},
+            };
+          },
+          open: (_) async {},
+        ),
+      ),
+    );
+    await tester.tap(find.text('Foil'));
+    await tester.pump();
+    expect(queries, isEmpty);
+    await tester.tap(find.text('Consultar preço'));
+    await tester.pumpAndSettle();
+    expect(queries.single, {
+      'name': 'Lightning Bolt',
+      'mode': 'cheapest_edition',
+      'finish': 'foil',
+    });
+    expect(find.text('R\$ 7,50'), findsOneWidget);
+    expect(find.byKey(const ValueKey('TRC')), findsOneWidget);
+    expect(find.byTooltip('Fixture (TRC) · nº 499'), findsOneWidget);
+    expect(find.text('Fixture'), findsNothing);
+    expect(find.text('M11 · nº 149'), findsNothing);
+  });
 }
