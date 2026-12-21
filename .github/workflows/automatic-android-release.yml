@@ -100,7 +100,7 @@ jobs:
       - name: Build release APK without release-key access
         if: steps.prepare.outputs.eligible == 'true'
         run: |
-          flutter build apk --release --no-pub \
+          bash scripts/build_release_apks.sh unsigned \
             --build-name='${{ steps.prepare.outputs.version }}' --build-number='${{ steps.prepare.outputs.version_code }}' \
             --dart-define=MIAUGIC_SUPABASE_URL=https://gpdlrimrskohvgcanuod.supabase.co \
             --dart-define=MIAUGIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_s_rss8MaInl5RhnhbaltRQ_ey0oqBMM \
@@ -155,21 +155,17 @@ jobs:
             echo "::notice::No beta on the permanent signing line; this is a fresh installation for legacy beta users."
           fi
           mkdir -p dist
-          "$apksigner" sign --v4-signing-enabled false --ks "$files/miaugic.jks" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out dist/miaugic.apk build/app/outputs/flutter-apk/app-release.apk
-          "$apksigner" verify --verbose --print-certs dist/miaugic.apk > "$files/verified"
-          [[ "$(grep -v '^Source Stamp Signer certificate SHA-256 digest:' "$files/verified" | grep -c 'certificate SHA-256 digest:' || true)" == 1 ]] ||
-            { echo "::error::Expected one APK signing certificate."; exit 1; }
-          mapfile -t signers < <(sed -nE 's/^(Signer #[0-9]+|V[1-4](\.[0-9]+)? Signer( #[0-9]+)?:?) certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\4/p' "$files/verified")
-          [[ ${#signers[@]} -eq 1 && "${signers[0],,}" == "$expected" ]] || { echo "::error::Unexpected APK signer."; exit 1; }
-          "${apksigner%/*}/aapt" dump badging dist/miaugic.apk > "$files/badging"
-          grep -Fq "package: name='$PACKAGE' versionCode='$VERSION_CODE' versionName='$VERSION'" "$files/badging"
+          for apk in miaugic.apk miaugic-arm64-v8a.apk miaugic-armeabi-v7a.apk miaugic-x86_64.apk; do
+            "$apksigner" sign --v4-signing-enabled false --ks "$files/miaugic.jks" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+              --out "dist/$apk" "unsigned/$apk"
+          done
           (cd dist && sha256sum miaugic.apk > miaugic.apk.sha256)
           jq -n --arg version "$VERSION" --argjson code "$VERSION_CODE" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/miaugic.apk" \
             --arg cert "$expected" --arg commit "$TESTED_SHA" \
             '{version:$version,versionCode:$code,apkUrl:$url,signingCertificateSha256:$cert,sourceCommit:$commit}' > dist/version.json
+          python3 scripts/verify_release_apks.py write dist "${apksigner%/*}" "$PACKAGE" "$VERSION" "$VERSION_CODE" "$expected"
 
       - uses: actions/upload-artifact@v4
         if: steps.prepare.outputs.eligible == 'true'
@@ -193,6 +189,10 @@ jobs:
       VERSION_CODE: ${{ needs.build.outputs.version_code }}
       CERT_SHA256: ${{ vars.MIAUGIC_BETA_CERT_SHA256 }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: miaugic-signed-${{ github.run_id }}-${{ github.run_attempt }}
@@ -206,6 +206,10 @@ jobs:
           tag="v$VERSION"
           cert="${CERT_SHA256//:/}"
           cert="${cert,,}"
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          [[ -x "$apksigner" ]]
+          python3 scripts/verify_release_apks.py check dist "${apksigner%/*}" "$PACKAGE" "$VERSION" "$VERSION_CODE" "$cert"
           (cd dist && sha256sum --check --strict miaugic.apk.sha256)
           jq -e --arg version "$VERSION" --argjson code "$VERSION_CODE" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/miaugic.apk" \
@@ -216,7 +220,7 @@ jobs:
           existing="$(jq -c --arg tag "$tag" 'add // [] | map(select(.tag_name == $tag)) | first // empty' <<< "$release_list")"
           if [[ -n "$existing" ]]; then
             if jq -e '.draft == false and .prerelease == false and (
-              [.assets[].name] | sort) == ["miaugic.apk","miaugic.apk.sha256","version.json"]' <<< "$existing" >/dev/null; then
+              [.assets[].name] | sort | (. == ["miaugic.apk","miaugic.apk.sha256","version.json"] or . == ["apk-variants.json","miaugic-arm64-v8a.apk","miaugic-armeabi-v7a.apk","miaugic-x86_64.apk","miaugic.apk","miaugic.apk.sha256","version.json"]))' <<< "$existing" >/dev/null; then
               tagged="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)"
               if [[ "$tagged" == "$TESTED_SHA" ]]; then
                 echo "::notice::The tested revision already has this release."
@@ -247,9 +251,10 @@ jobs:
             exit 1
           fi
           gh release create "$tag" dist/miaugic.apk dist/miaugic.apk.sha256 dist/version.json \
+            dist/miaugic-arm64-v8a.apk dist/miaugic-armeabi-v7a.apk dist/miaugic-x86_64.apk dist/apk-variants.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Miaugic $VERSION" --generate-notes
           actual="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft)"
-          jq -e '.isDraft and ([.assets[].name] | sort) == ["miaugic.apk","miaugic.apk.sha256","version.json"]' <<< "$actual" >/dev/null
+          jq -e '.isDraft and ([.assets[].name] | sort) == ["apk-variants.json","miaugic-arm64-v8a.apk","miaugic-armeabi-v7a.apk","miaugic-x86_64.apk","miaugic.apk","miaugic.apk.sha256","version.json"]' <<< "$actual" >/dev/null
           current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           [[ "$current" == "$TESTED_SHA" ]] || { echo "::error::Main moved; leaving the completed draft unpublished."; exit 1; }
           [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == true ]]
