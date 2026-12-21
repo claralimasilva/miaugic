@@ -7,11 +7,14 @@ não inclui frete; não é preço de venda realizada nem garantia de estoque.
 Não inferir edição ou acabamento quando a origem não permite correspondência exata.
 
 [Referência ReefAPI](https://reefapi.com/docs/ligamagic) e [OpenAPI](https://api.reefapi.com/openapi/ligamagic.json)
-documentam o endpoint, mas o schema publicado não fixa a estrutura interna
-do payload card. O teste local é sintético. Antes de ativar, capturar uma amostra
-real autorizada, conferir os nomes/formatos dos campos com o parser, e comparar
-normal/foil e numerários do Scryfall com a LigaMagic; alterações de código de
-edição ou numeração devem resultar em indisponível, sem fallback por nome.
+documentam o endpoint. A demonstração pública de Lightning Bolt confirmou
+a estrutura `data.card` e `data.editions[]`: o parser exige nome exato
+(local ou inglês), `edition_code` e `number`, e lê apenas `min_brl` do
+acabamento solicitado em `price_guide`. Ofertas individuais não entram no
+cálculo. A fixture é sintética e não comprova a integração autenticada.
+Antes de ativar, validar essa integração com autorização e comparar resultados
+normal/foil e os identificadores do Scryfall com a LigaMagic. Diferenças de
+edição ou numeração retornam indisponível, sem fallback por nome.
 
 Confirme também autorização/termos da LigaMagic antes de disponibilizar os
 dados a usuários. A [ReefAPI](https://reefapi.com/terms) exige respeitar
