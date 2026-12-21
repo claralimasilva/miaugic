@@ -16,6 +16,7 @@ void main() {
   });
 
   testWidgets('filters, clears and opens official source', (tester) async {
+    SharedPreferences.setMockInitialValues({});
     var opened = 0;
     await tester.pumpWidget(
       MaterialApp(
