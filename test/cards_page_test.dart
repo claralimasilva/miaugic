@@ -12,6 +12,8 @@ import 'package:miaugic/mesa_card_art.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   test('suggestion outage is safe for repeated calls', () async {
     var requests = 0;
     final outage = Completer<http.Response>();
@@ -29,6 +31,38 @@ void main() {
     expect(await both, [<String>[], <String>[]]);
     expect(requests, 1);
   });
+
+  test(
+    'autocomplete queues only the latest request and reuses cache',
+    () async {
+      final first = Completer<http.Response>();
+      final requests = <String>[];
+      final catalog = MesaArtSearch(
+        get: (uri, _) async {
+          final name = uri.queryParameters['q']!;
+          requests.add(name);
+          if (name == 'yur') return first.future;
+          return _suggestions('Yuriko');
+        },
+      );
+      final older = catalog.suggestCardNames('yur');
+      var stillCurrent = true;
+      final superseded = catalog.suggestCardNames(
+        'yuri',
+        stillCurrent: () => stillCurrent,
+      );
+      stillCurrent = false;
+      final latest = catalog.suggestCardNames('yurik');
+      expect(requests, ['yur']);
+      first.complete(_suggestions('Yurei'));
+      expect(await older, ['Yurei']);
+      expect(await superseded, isEmpty);
+      expect(await latest, ['Yuriko']);
+      expect(requests, ['yur', 'yurik']);
+      expect(catalog.cachedCardSuggestions('YURIK'), ['Yuriko']);
+      expect(requests, ['yur', 'yurik']);
+    },
+  );
 
   testWidgets('Cartas searches on submit and preserves the table on rotation', (
     tester,
@@ -203,9 +237,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 360));
     expect(calls, isEmpty);
     await tester.enterText(_searchField, 'dea');
-    await tester.pump(const Duration(milliseconds: 340));
+    await tester.pump(const Duration(milliseconds: 199));
+    expect(find.text('Buscando sugestões…'), findsOneWidget);
     expect(calls, isEmpty);
-    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 1));
     expect(calls.single.path, '/cards/autocomplete');
     await tester.enterText(_searchField, 'dead');
     old.complete(
@@ -263,6 +298,101 @@ void main() {
     expect(quotes, 1);
   });
 
+  testWidgets('submit ignores a late suggestion and never quotes', (
+    tester,
+  ) async {
+    final lateSuggestion = Completer<http.Response>();
+    final paths = <String>[];
+    var quotes = 0;
+    await tester.pumpWidget(
+      _screen(
+        get: (uri, _) async {
+          paths.add(uri.path);
+          if (uri.path == '/cards/autocomplete') return lateSuggestion.future;
+          return _cards('Yuriko');
+        },
+        lookup: (_) async {
+          quotes++;
+          return null;
+        },
+      ),
+    );
+    await tester.enterText(_searchField, 'Yuri');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(paths, ['/cards/autocomplete']);
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    expect(find.text('Yuriko'), findsOneWidget);
+    lateSuggestion.complete(_suggestions('Sugestão antiga'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sugestão antiga'), findsNothing);
+    expect(find.text('Buscando sugestões…'), findsNothing);
+    expect(paths, ['/cards/autocomplete', '/cards/search']);
+    expect(quotes, 0);
+  });
+
+  testWidgets(
+    'favorites restore offline, filter, open and remove without quotes',
+    (tester) async {
+      var requests = 0;
+      var quotes = 0;
+      final links = <Uri>[];
+      Widget screen() => _screen(
+        get: (uri, _) async {
+          requests++;
+          final land = uri.queryParameters['q']!.contains('Island');
+          return _cards(
+            land ? 'Island' : 'Yuriko',
+            oracle: land
+                ? 'ab000000-0000-0000-0000-000000000002'
+                : 'ab000000-0000-0000-0000-000000000001',
+            type: land ? 'Basic Land — Island' : 'Legendary Creature — Ninja',
+          );
+        },
+        lookup: (_) async {
+          quotes++;
+          return null;
+        },
+        open: (uri) async {
+          links.add(uri);
+          return true;
+        },
+      );
+      await tester.pumpWidget(screen());
+      await tester.pumpAndSettle();
+      for (final name in ['Yuriko', 'Island']) {
+        await tester.enterText(_searchField, name);
+        await tester.tap(find.text('Buscar carta'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byTooltip('Favoritar carta'));
+        await tester.tap(find.byTooltip('Favoritar carta'));
+        await tester.pumpAndSettle();
+      }
+      expect(requests, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(screen());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Favoritos'));
+      await tester.pumpAndSettle();
+      expect(find.text('Todos'), findsOneWidget);
+      await tester.tap(find.text('Criaturas'));
+      await tester.pumpAndSettle();
+      expect(find.text('Yuriko'), findsOneWidget);
+      expect(find.text('Island'), findsNothing);
+      await tester.tap(find.text('Ver na LigaMagic'));
+      await tester.pumpAndSettle();
+      expect(links.single.queryParameters['card'], 'Yuriko');
+      await tester.tap(find.byTooltip('Remover dos favoritos'));
+      await tester.pumpAndSettle();
+      expect(find.text('Criaturas'), findsNothing);
+      expect(find.text('Terrenos'), findsOneWidget);
+      expect(find.text('Island'), findsOneWidget);
+      expect(requests, 2);
+      expect(quotes, 0);
+    },
+  );
+
   testWidgets('inline prices disappear on account change', (tester) async {
     final scope = ValueNotifier<Object>(Object());
     addTearDown(scope.dispose);
@@ -312,26 +442,37 @@ Widget _screen({
   );
 }
 
-http.Response _cards(String name) => http.Response(
+http.Response _suggestions(String name) => http.Response(
   jsonEncode({
-    'object': 'list',
-    'data': [
-      {
-        'name': name,
-        'lang': 'en',
-        'set_name': 'Secret Lair Drop',
-        'artist': 'Test artist',
-        'scryfall_uri': 'https://scryfall.com/card/sld/1753/deadpool',
-        'image_uris': {
-          'art_crop':
-              'https://cards.scryfall.io/art_crop/front/a/b/'
-              'ab000000-0000-0000-0000-000000000001.jpg',
-        },
-      },
-    ],
+    'object': 'catalog',
+    'data': [name],
   }),
   200,
 );
+
+http.Response _cards(String name, {String? oracle, String? type}) =>
+    http.Response(
+      jsonEncode({
+        'object': 'list',
+        'data': [
+          {
+            'name': name,
+            'lang': 'en',
+            'oracle_id': oracle,
+            'type_line': type,
+            'set_name': 'Secret Lair Drop',
+            'artist': 'Test artist',
+            'scryfall_uri': 'https://scryfall.com/card/sld/1753/deadpool',
+            'image_uris': {
+              'art_crop':
+                  'https://cards.scryfall.io/art_crop/front/a/b/'
+                  'ab000000-0000-0000-0000-000000000001.jpg',
+            },
+          },
+        ],
+      }),
+      200,
+    );
 
 Map<String, Object> _guide(String name) => {
   'schema': 3,

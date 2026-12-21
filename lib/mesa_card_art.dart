@@ -32,6 +32,23 @@ bool _trustedSource(Uri uri) =>
     !uri.hasFragment &&
     uri.path.startsWith('/card/');
 
+final _uuidPattern = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+
+String? _catalogUuid(Object? value) {
+  if (value is! String || value.length != 36) return null;
+  final uuid = value.toLowerCase();
+  return _uuidPattern.hasMatch(uuid) ? uuid : null;
+}
+
+String? _catalogType(Object? value) {
+  if (value is! String || value.length > 240 || value.trim().isEmpty) {
+    return null;
+  }
+  return value.trim();
+}
+
 class MesaCardArt {
   const MesaCardArt._(
     this.name,
@@ -40,6 +57,8 @@ class MesaCardArt {
     this.source,
     this.catalogName,
     this.editionName,
+    this.oracleId,
+    this.typeLine,
   );
 
   static MesaCardArt? fromJson(Object? value) {
@@ -76,6 +95,8 @@ class MesaCardArt {
                   edition.length <= 180
               ? edition.trim()
               : null,
+          _catalogUuid(row['oracleId']),
+          _catalogType(row['typeLine']),
         );
       }
     }
@@ -83,12 +104,15 @@ class MesaCardArt {
   }
 
   final String name, artist, catalogName;
-  final String? editionName;
+  final String? editionName, oracleId, typeLine;
   final Uri image, source;
 
   Map<String, String> toJson() => {
     'name': name,
     if (catalogName != name) 'catalogName': catalogName,
+    if (editionName case final edition?) 'editionName': edition,
+    if (oracleId case final oracle?) 'oracleId': oracle,
+    if (typeLine case final type?) 'typeLine': type,
     'artist': artist,
     'image': image.toString(),
     'source': source.toString(),
@@ -116,7 +140,21 @@ class MesaArtSearch {
   final _suggestionCache = <String, ({DateTime at, List<String> names})>{};
   final _suggesting = <String, Future<List<String>>>{};
 
-  Future<List<String>> suggestCardNames(String text) async {
+  List<String>? cachedCardSuggestions(String text) {
+    final key = text.trim().toLowerCase();
+    final hit = _suggestionCache.remove(key);
+    if (hit == null ||
+        _now().difference(hit.at) >= const Duration(minutes: 20)) {
+      return null;
+    }
+    _suggestionCache[key] = hit;
+    return hit.names;
+  }
+
+  Future<List<String>> suggestCardNames(
+    String text, {
+    bool Function()? stillCurrent,
+  }) async {
     final name = text.trim();
     if (name.runes.length < 3 ||
         name.runes.length > 80 ||
@@ -125,10 +163,15 @@ class MesaArtSearch {
     }
     final key = name.toLowerCase();
     final now = _now();
-    final hit = _suggestionCache.remove(key);
-    if (hit != null && now.difference(hit.at) < const Duration(minutes: 20)) {
-      _suggestionCache[key] = hit;
-      return hit.names;
+    if (cachedCardSuggestions(text) case final names?) return names;
+    if (_suggesting.isNotEmpty && !_suggesting.containsKey(key)) {
+      try {
+        await _suggesting.values.first;
+      } catch (_) {
+        // An unavailable autocomplete request does not block the next query.
+      }
+      if (stillCurrent?.call() == false) return const [];
+      return suggestCardNames(text, stillCurrent: stillCurrent);
     }
     final pending = _suggesting[key];
     if (pending != null) {
@@ -138,9 +181,7 @@ class MesaArtSearch {
         return const [];
       }
     }
-    if (_suggesting.length >= 2 ||
-        _pending != null ||
-        (_nextRequest?.isAfter(now) ?? false)) {
+    if (_pending != null || (_nextRequest?.isAfter(now) ?? false)) {
       return const [];
     }
     final future = _autocomplete(name);
@@ -322,6 +363,8 @@ class MesaArtSearch {
             'source': row['scryfall_uri'],
             'catalogName': row['name'],
             if (exactName != null) 'editionName': row['set_name'],
+            if (exactName != null) 'oracleId': row['oracle_id'],
+            if (exactName != null) 'typeLine': row['type_line'],
           });
           if (art == null) continue;
           if (match == null) {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
+import 'card_favorites.dart';
 import 'cards_inline_guide.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
@@ -40,6 +41,12 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   bool _denied = false;
   List<String> _suggestions = const [];
   Timer? _suggestDebounce;
+  bool _suggesting = false;
+  bool _showFavorites = false;
+  bool _favoriteBusy = true;
+  bool _favoriteLoadFailed = false;
+  FavoriteCardType? _favoriteType;
+  List<MesaCardArt> _favorites = const [];
   ValueListenable<Object>? _scope;
   final _loadingPrices = <String>{};
   final _failedPrices = <String>{};
@@ -50,6 +57,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     _allowed = false;
     _denied = false;
     _suggestions = const [];
+    _suggesting = false;
     _loadingPrices.clear();
     _failedPrices.clear();
     _prices.clear();
@@ -72,6 +80,76 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(_loadFavorites());
+  }
+
+  Future<void> _loadFavorites() async {
+    try {
+      final cards = await CardFavorites.load();
+      if (mounted) setState(() => _favorites = cards);
+    } catch (_) {
+      if (mounted) setState(() => _favoriteLoadFailed = true);
+    } finally {
+      if (mounted) setState(() => _favoriteBusy = false);
+    }
+  }
+
+  bool _isFavorite(MesaCardArt card) =>
+      _favorites.any((item) => favoriteCardKey(item) == favoriteCardKey(card));
+
+  Future<void> _toggleFavorite(MesaCardArt card) async {
+    if (_favoriteBusy || _favoriteLoadFailed) return;
+    final key = favoriteCardKey(card);
+    final exists = _isFavorite(card);
+    if (!exists && _favorites.length >= CardFavorites.capacity) {
+      _favoriteMessage('Remova um favorito antes de salvar outra carta.');
+      return;
+    }
+    final next = [
+      for (final item in _favorites)
+        if (favoriteCardKey(item) != key) item,
+      if (!exists) card,
+    ];
+    setState(() => _favoriteBusy = true);
+    try {
+      if (!await CardFavorites.save(next)) {
+        throw StateError('Favoritos indisponíveis.');
+      }
+      if (!mounted) return;
+      setState(() {
+        _favorites = next;
+        final type = _favoriteType;
+        if (type != null &&
+            !next.any((item) => FavoriteCardType.of(item) == type)) {
+          _favoriteType = null;
+        }
+      });
+    } catch (_) {
+      if (mounted) _favoriteMessage('Não foi possível salvar os favoritos.');
+    } finally {
+      if (mounted) setState(() => _favoriteBusy = false);
+    }
+  }
+
+  void _favoriteMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _changeSegment(bool favorites) {
+    if (favorites == _showFavorites) return;
+    _suggestDebounce?.cancel();
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _showFavorites = favorites;
+      _suggesting = false;
+      _suggestions = const [];
+    });
+  }
+
+  @override
   void dispose() {
     _scope?.removeListener(_scopeChanged);
     _suggestDebounce?.cancel();
@@ -81,18 +159,30 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
 
   void _editQuery(String text) {
     _suggestDebounce?.cancel();
+    final canSuggest = text.trim().runes.length >= 3;
+    final cached = canSuggest ? _catalog.cachedCardSuggestions(text) : null;
     setState(() {
       _invalidate();
       _cards = null;
       _error = null;
+      _suggestions = cached ?? const [];
+      _suggesting = canSuggest && cached == null;
     });
-    if (text.trim().runes.length < 3) return;
+    if (!_suggesting) return;
     final generation = _generation;
-    _suggestDebounce = Timer(const Duration(milliseconds: 350), () async {
-      if (!mounted || generation != _generation) return;
-      final names = await _catalog.suggestCardNames(text);
-      if (mounted && generation == _generation) {
-        setState(() => _suggestions = names);
+    bool current() =>
+        mounted && !_showFavorites && generation == _generation && _suggesting;
+    _suggestDebounce = Timer(const Duration(milliseconds: 200), () async {
+      if (!current()) return;
+      final names = await _catalog.suggestCardNames(
+        text,
+        stillCurrent: current,
+      );
+      if (current()) {
+        setState(() {
+          _suggestions = names;
+          _suggesting = false;
+        });
       }
     });
   }
@@ -134,6 +224,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     }
     if (!mounted ||
         generation != _generation ||
+        _showFavorites ||
         selected == null ||
         found == null) {
       return;
@@ -215,8 +306,151 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     return [card.editionName, code].nonNulls.join(' · ');
   }
 
+  Widget _card(BuildContext context, MesaCardArt card) {
+    final favorite = _isFavorite(card);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    card.name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  tooltip: favorite
+                      ? 'Remover dos favoritos'
+                      : 'Favoritar carta',
+                  onPressed: _favoriteBusy || _favoriteLoadFailed
+                      ? null
+                      : () => _toggleFavorite(card),
+                  icon: Icon(favorite ? Icons.favorite : Icons.favorite_border),
+                ),
+              ],
+            ),
+            if (card.catalogName != card.name) Text(card.catalogName),
+            if (_edition(card) case final edition when edition.isNotEmpty)
+              Text(edition),
+            if (_prices[card.catalogName] case final price?)
+              CardsInlineGuide(price: price, setSymbol: widget.setSymbol)
+            else if (_loadingPrices.contains(card.catalogName))
+              const LinearProgressIndicator(
+                semanticsLabel: 'Consultando preço da carta',
+              )
+            else if (widget.ligaPrice != null && !_denied) ...[
+              if (_failedPrices.contains(card.catalogName))
+                const Text('Preço de referência indisponível.'),
+              TextButton(
+                onPressed: () => _consult(card),
+                child: const Text('Consultar preço'),
+              ),
+            ],
+            TextButton.icon(
+              onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
+              icon: const Icon(Icons.local_offer_outlined),
+              label: const Text('Ver na LigaMagic'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _favoriteSection() {
+    final categories = _favorites.map(FavoriteCardType.of).toSet();
+    return [
+      if (_favoriteLoadFailed)
+        const Text('Não foi possível abrir os favoritos neste aparelho.')
+      else if (_favorites.isEmpty)
+        Text(
+          _favoriteBusy
+              ? 'Abrindo favoritos…'
+              : 'Toque no coração de uma carta para salvar aqui.',
+        )
+      else ...[
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            ChoiceChip(
+              label: const Text('Todos'),
+              selected: _favoriteType == null,
+              onSelected: (_) => setState(() => _favoriteType = null),
+            ),
+            for (final type in FavoriteCardType.values)
+              if (categories.contains(type))
+                ChoiceChip(
+                  label: Text(type.label),
+                  selected: _favoriteType == type,
+                  onSelected: (_) => setState(() => _favoriteType = type),
+                ),
+          ],
+        ),
+        const SizedBox(height: 8),
+      ],
+    ];
+  }
+
+  Widget _segment() => SegmentedButton<bool>(
+    segments: const [
+      ButtonSegment(value: false, label: Text('Buscar')),
+      ButtonSegment(value: true, label: Text('Favoritos')),
+    ],
+    selected: {_showFavorites},
+    onSelectionChanged: (values) => _changeSegment(values.single),
+  );
+
+  Widget _favoriteList(BuildContext context) {
+    final visible = _favorites
+        .where(
+          (card) =>
+              _favoriteType == null ||
+              FavoriteCardType.of(card) == _favoriteType,
+        )
+        .toList();
+    visible.sort(
+      (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+    );
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: visible.length + 2,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: _favoriteSection(),
+          );
+        }
+        if (index == visible.length + 1) return _notice(context);
+        return _card(context, visible[index - 1]);
+      },
+    );
+  }
+
+  Widget _notice(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 12),
+    child: Text(mesaArtNotice, style: Theme.of(context).textTheme.bodySmall),
+  );
+
   @override
-  Widget build(BuildContext context) => ListView(
+  Widget build(BuildContext context) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+        child: _segment(),
+      ),
+      Expanded(
+        child: _showFavorites ? _favoriteList(context) : _searchList(context),
+      ),
+    ],
+  );
+
+  Widget _searchList(BuildContext context) => ListView(
     padding: const EdgeInsets.all(16),
     children: [
       Text('Buscar cartas', style: Theme.of(context).textTheme.titleLarge),
@@ -236,6 +470,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         onChanged: _editQuery,
         onSubmitted: (_) => _search(),
       ),
+      FilledButton(
+        onPressed: _busy ? null : _search,
+        child: const Text('Buscar carta'),
+      ),
+      if (_suggesting) const Text('Buscando sugestões…'),
       for (final suggestion in _suggestions)
         ListTile(
           dense: true,
@@ -243,10 +482,6 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
           leading: const Icon(Icons.search),
           onTap: () => _selectSuggestion(suggestion),
         ),
-      FilledButton(
-        onPressed: _busy ? null : _search,
-        child: const Text('Buscar carta'),
-      ),
       const SizedBox(height: 12),
       if (_busy)
         const LinearProgressIndicator(semanticsLabel: 'Buscando cartas'),
@@ -255,42 +490,8 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         const Text(
           'Nenhuma carta encontrada. Confira o nome e tente novamente.',
         ),
-      for (final card in _cards ?? const <MesaCardArt>[])
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(card.name, style: Theme.of(context).textTheme.titleMedium),
-                if (card.catalogName != card.name) Text(card.catalogName),
-                if (_edition(card) case final edition when edition.isNotEmpty)
-                  Text(edition),
-                if (_prices[card.catalogName] case final price?)
-                  CardsInlineGuide(price: price, setSymbol: widget.setSymbol)
-                else if (_loadingPrices.contains(card.catalogName))
-                  const LinearProgressIndicator(
-                    semanticsLabel: 'Consultando preço da carta',
-                  )
-                else if (widget.ligaPrice != null && !_denied) ...[
-                  if (_failedPrices.contains(card.catalogName))
-                    const Text('Preço de referência indisponível.'),
-                  TextButton(
-                    onPressed: () => _consult(card),
-                    child: const Text('Consultar preço'),
-                  ),
-                ],
-                TextButton.icon(
-                  onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
-                  icon: const Icon(Icons.local_offer_outlined),
-                  label: const Text('Ver na LigaMagic'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      const SizedBox(height: 12),
-      Text(mesaArtNotice, style: Theme.of(context).textTheme.bodySmall),
+      for (final card in _cards ?? const <MesaCardArt>[]) _card(context, card),
+      _notice(context),
     ],
   );
 }
