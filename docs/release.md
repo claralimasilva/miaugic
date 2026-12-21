@@ -38,11 +38,17 @@ A linha estável reutiliza **os quatro segredos e a variável de certificado do 
 
 A primeira estável é `1.0.0` (`versionCode` 2000). Depois de uma mudança do app aprovada e mesclada em `main`, o workflow calcula o próximo patch e um `versionCode` maior a partir do manifesto da release assinada anterior. Não reescreve `pubspec.yaml`: o build recebe os dois números calculados e a publicação confirma que APK, tag e manifesto concordam. Uma mudança só em documentação, testes ou CI não gera APK, a menos que o PR aumente explicitamente os dois números. Para escolher uma nova versão maior ou menor, ajuste os dois números em `pubspec.yaml`; o workflow valida que a versão avança. O repositório continua privado. Para pausar a distribuição, configure a variável de repositório `MIAUGIC_RELEASE_ENABLED=false` em **Settings → Secrets and variables → Actions → Variables**. Use a proteção de `main` para exigir o check `flutter`.
 
+## Verificar o build sem publicar
+
+O check **Miaugic Android ABI smoke** compila o APK universal e os três APKs por ABI com a chave de depuração do runner, sem acesso à chave oficial ou publicação de artefatos. Verifica pacote, código de versão igual e ABI real nos APKs.
+
 ## O que sai
 
-Quando o checkout testado ainda é exatamente o HEAD de `main`, o APK é construído sem acesso à chave. Após assinar com a chave oficial, a rotina confirma o certificado, o pacote Android e a versão. Uma etapa separada verifica os três arquivos e abre a release como rascunho antes de disponibilizá-la no repositório privado:
+Quando o checkout testado ainda é exatamente o HEAD de `main`, os APKs são construídos sem acesso à chave. Cada variante usa o mesmo `versionCode`, pacote e certificado oficial; a opção Gradle `force-version-code-ignoring-abi=true` desativa o deslocamento de código da divisão `--split-per-abi`. O workflow confirma também as bibliotecas empacotadas para cada ABI. Uma etapa separada valida toda a família antes de disponibilizar a release no repositório privado:
 
-- `miaugic.apk`
+- `miaugic.apk` universal, no mesmo endereço de antes.
+- `miaugic-arm64-v8a.apk`, `miaugic-armeabi-v7a.apk` e `miaugic-x86_64.apk`, cada um com uma ABI.
+- `apk-variants.json`, com pacote, versão, `versionCode`, certificado e ABI(s), tamanho e SHA-256 de cada APK.
 - `miaugic.apk.sha256`
 - `version.json`, com `version`, `versionCode` e `apkUrl`, no caminho `releases/latest/download/version.json` que o app consulta. O manifesto também identifica o commit e o certificado da versão.
 
