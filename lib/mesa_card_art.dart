@@ -139,9 +139,33 @@ class MesaArtSearch {
   DateTime? _nextRequest;
   final _suggestionCache = <String, ({DateTime at, List<String> names})>{};
   final _suggesting = <String, Future<List<String>>>{};
+  final _localizedNames = <String, ({String printed, String canonical})>{};
+  final _ambiguousNames = <String>{};
+
+  void _rememberLocalizedName(String printed, String canonical) {
+    final key = printed.toLowerCase();
+    if (key == canonical.toLowerCase() || _ambiguousNames.contains(key)) return;
+    final previous = _localizedNames[key];
+    if (previous != null && previous.canonical != canonical) {
+      _localizedNames.remove(key);
+      if (_ambiguousNames.length < 128) _ambiguousNames.add(key);
+      return;
+    }
+    _localizedNames[key] = (printed: printed, canonical: canonical);
+    if (_localizedNames.length > 128) {
+      _localizedNames.remove(_localizedNames.keys.first);
+    }
+  }
 
   List<String>? cachedCardSuggestions(String text) {
     final key = text.trim().toLowerCase();
+    if (key.runes.length < 3) return null;
+    final local = _localizedNames.entries
+        .where((entry) => entry.key.startsWith(key))
+        .map((entry) => entry.value.printed)
+        .take(5)
+        .toList();
+    if (local.isNotEmpty) return local;
     final hit = _suggestionCache.remove(key);
     if (hit == null ||
         _now().difference(hit.at) >= const Duration(minutes: 20)) {
@@ -295,14 +319,32 @@ class MesaArtSearch {
       throw MesaArtSearchProblem('Aguarde $wait s antes de buscar novamente.');
     }
 
+    final catalogName = catalog
+        ? _localizedNames[name.toLowerCase()]?.canonical ?? name
+        : name;
+    final safeName = catalogName.replaceAll(RegExp(r'["\\]'), ' ');
     final uri = Uri.https('api.scryfall.com', '/cards/search', {
       'q': catalog
-          ? 'name:"$name" (lang:pt OR lang:en)'
+          ? 'name:"$safeName" (lang:pt OR lang:en)'
           : 'name:"$name" (is:commander OR t:planeswalker) lang:any',
       'unique': 'cards',
     });
     _nextRequest = now.add(const Duration(milliseconds: 150));
-    final future = _search(uri, exactName: catalog ? name : null);
+    final future = () async {
+      final first = await _search(uri, exactName: catalog ? name : null);
+      if (!catalog || first.isNotEmpty || catalogName != name) return first;
+
+      // A manual miss can be retried once with the Portuguese-only syntax.
+      // Keep the Scryfall interval and never bypass an active Retry-After.
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      if (_nextRequest?.isAfter(_now()) ?? false) return first;
+      final portuguese = Uri.https('api.scryfall.com', '/cards/search', {
+        'q': 'name:"$safeName" lang:pt',
+        'unique': 'cards',
+      });
+      _nextRequest = _now().add(const Duration(milliseconds: 150));
+      return _search(portuguese, exactName: name);
+    }();
     _pending = future;
     _pendingKey = key;
     try {
@@ -367,6 +409,9 @@ class MesaArtSearch {
             if (exactName != null) 'typeLine': row['type_line'],
           });
           if (art == null) continue;
+          if (match != null && row['lang'] == 'pt') {
+            _rememberLocalizedName(art.name, art.catalogName);
+          }
           if (match == null) {
             result.add(art);
             if (result.length == 8) return List.unmodifiable(result);

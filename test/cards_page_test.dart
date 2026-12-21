@@ -15,6 +15,42 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test(
+    'learns a Portuguese print alias without another autocomplete call',
+    () async {
+      final calls = <Uri>[];
+      final catalog = MesaArtSearch(
+        get: (uri, _) async {
+          calls.add(uri);
+          return _cards('Sol Ring', printed: 'Anel Solar');
+        },
+      );
+      final cards = await catalog.search('Sol Ring', catalog: true);
+      expect(cards.single.name, 'Anel Solar');
+      expect(cards.single.catalogName, 'Sol Ring');
+      expect(await catalog.suggestCardNames('Anel'), ['Anel Solar']);
+      expect(calls, hasLength(1));
+    },
+  );
+
+  test('manual search can resolve an unseen Portuguese name', () async {
+    final requests = <String>[];
+    final catalog = MesaArtSearch(
+      get: (uri, _) async {
+        requests.add(uri.queryParameters['q']!);
+        if (requests.length == 1) return http.Response('', 404);
+        return _cards('Sol Ring', printed: 'Anel Solar');
+      },
+    );
+    final cards = await catalog.search('Anel Solar', catalog: true);
+    expect(cards.single.name, 'Anel Solar');
+    expect(cards.single.catalogName, 'Sol Ring');
+    expect(requests, [
+      'name:"Anel Solar" (lang:pt OR lang:en)',
+      'name:"Anel Solar" lang:pt',
+    ]);
+  });
+
   test('suggestion outage is safe for repeated calls', () async {
     var requests = 0;
     final outage = Completer<http.Response>();
@@ -629,32 +665,37 @@ http.Response _suggestions(String name) => http.Response(
   200,
 );
 
-http.Response _cards(String name, {String? oracle, String? type}) =>
-    http.Response.bytes(
-      utf8.encode(
-        jsonEncode({
-          'object': 'list',
-          'data': [
-            {
-              'name': name,
-              'lang': 'en',
-              'oracle_id': oracle,
-              'type_line': type,
-              'set_name': 'Secret Lair Drop',
-              'artist': 'Test artist',
-              'scryfall_uri': 'https://scryfall.com/card/sld/1753/deadpool',
-              'image_uris': {
-                'art_crop':
-                    'https://cards.scryfall.io/art_crop/front/a/b/'
-                    'ab000000-0000-0000-0000-000000000001.jpg',
-              },
-            },
-          ],
-        }),
-      ),
-      200,
-      headers: const {'content-type': 'application/json'},
-    );
+http.Response _cards(
+  String name, {
+  String? oracle,
+  String? type,
+  String? printed,
+}) => http.Response.bytes(
+  utf8.encode(
+    jsonEncode({
+      'object': 'list',
+      'data': [
+        {
+          'name': name,
+          'lang': printed == null ? 'en' : 'pt',
+          if (printed != null) 'printed_name': printed,
+          'oracle_id': oracle,
+          'type_line': type,
+          'set_name': 'Secret Lair Drop',
+          'artist': 'Test artist',
+          'scryfall_uri': 'https://scryfall.com/card/sld/1753/deadpool',
+          'image_uris': {
+            'art_crop':
+                'https://cards.scryfall.io/art_crop/front/a/b/'
+                'ab000000-0000-0000-0000-000000000001.jpg',
+          },
+        },
+      ],
+    }),
+  ),
+  200,
+  headers: const {'content-type': 'application/json'},
+);
 
 Map<String, Object> _guide(String name) => {
   'schema': 3,

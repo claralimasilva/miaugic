@@ -226,3 +226,29 @@ test("hard cap, storage errors and stale fallback cannot bypass the budget", asy
     assert.equal(body.priceCents, 100);
   }
 });
+
+test("diagnostics classify failures without logging card, payload or credential", async () => {
+  for (const [expected, answer] of [
+    ["http_429", () => reply({ detail: "untrusted detail" }, 429)],
+    ["http_5xx", () => reply({}, 503)],
+    ["invalid_response", () => reply({ ok: true })],
+    ["no_valid_edition", () => reply({ ...allEditions, data: { ...allEditions.data, editions: [] } })],
+    ["title_mismatch", () => reply({ ...allEditions, data: { ...allEditions.data, card: { name: "Other" } } })],
+    ["timeout", () => { throw new DOMException("untrusted detail", "TimeoutError"); }],
+  ]) {
+    const storage = fakeStorage();
+    let reefCalls = 0;
+    const transport = fakeTransport(() => {
+      reefCalls++;
+      return answer();
+    });
+    const events = [];
+    const handler = makeHandler({
+      ...config, reefCache: cacheOf(storage),
+      reefDiagnostic: (...fields) => events.push(fields),
+    }, transport.http);
+    await handler(input("both"));
+    assert.deepEqual(events, [["reef_best_quote", expected]]);
+    assert.equal(reefCalls, 1);
+  }
+});
