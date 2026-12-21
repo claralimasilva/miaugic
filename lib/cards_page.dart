@@ -4,9 +4,17 @@ import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
 
 class MiaugicCardsPage extends StatefulWidget {
-  const MiaugicCardsPage({super.key, this.search, required this.open});
+  const MiaugicCardsPage({
+    super.key,
+    this.search,
+    this.ligaPrice,
+    this.setSymbol,
+    required this.open,
+  });
 
   final MesaArtSearch? search;
+  final LigaPriceLookup? ligaPrice;
+  final Widget? Function(String editionCode)? setSymbol;
   final Future<bool> Function(Uri) open;
 
   @override
@@ -69,7 +77,9 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       displayName: card.name,
       catalogName: card.catalogName,
       printing: card.source,
-      lookup: null,
+      lookup: widget.ligaPrice,
+      cheapestEdition: true,
+      setSymbol: widget.setSymbol,
       open: _open,
     ),
   );
@@ -125,9 +135,14 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                 if (card.catalogName != card.name) Text(card.catalogName),
                 if (_edition(card) case final edition when edition.isNotEmpty)
                   Text(edition),
-                TextButton(
+                TextButton.icon(
                   onPressed: () => _showLiga(card),
-                  child: const Text('Ver na LigaMagic'),
+                  icon: const Icon(Icons.local_offer_outlined),
+                  label: Text(
+                    widget.ligaPrice == null
+                        ? 'Ver na LigaMagic'
+                        : 'Preço na LigaMagic',
+                  ),
                 ),
               ],
             ),
