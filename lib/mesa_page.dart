@@ -1567,6 +1567,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 child: const Text('Desfazer'),
               ),
               const PopupMenuItem(
+                value: _TableAction.settings,
+                child: Text('Configurar mesa'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.groups,
+                child: Text('Mesões salvos'),
+              ),
+              const PopupMenuItem(
                 value: _TableAction.history,
                 child: Text('Histórico da mesa'),
               ),
@@ -1581,14 +1589,6 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               const PopupMenuItem(
                 value: _TableAction.art,
                 child: Text('Arte dos jogadores'),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.groups,
-                child: Text('Mesões salvos'),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.settings,
-                child: Text('Configurar mesa'),
               ),
             ],
             child: Material(
