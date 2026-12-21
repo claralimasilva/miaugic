@@ -100,23 +100,12 @@ jobs:
       - name: Build release APK without release-key access
         if: steps.prepare.outputs.eligible == 'true'
         run: |
-          set -euo pipefail
-          mkdir -p unsigned
-          build_apk() {
-            flutter build apk --release --no-pub "$@" \
-              --build-name='${{ steps.prepare.outputs.version }}' --build-number='${{ steps.prepare.outputs.version_code }}' \
-              --dart-define=MIAUGIC_SUPABASE_URL=https://gpdlrimrskohvgcanuod.supabase.co \
-              --dart-define=MIAUGIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_s_rss8MaInl5RhnhbaltRQ_ey0oqBMM \
-              --dart-define=MIAUGIC_OAUTH_CLIENT_ID=0b32242d-e75f-4542-b510-eb990b29db16 \
-              --dart-define=MIAUGIC_OAUTH_REDIRECT_URI=https://miau-conta.vercel.app/callback/miaugic
-          }
-          build_apk
-          cp build/app/outputs/flutter-apk/app-release.apk unsigned/miaugic.apk
-          for pair in 'android-arm64:arm64-v8a' 'android-arm:armeabi-v7a' 'android-x64:x86_64'; do
-            rm -f build/app/outputs/flutter-apk/app-release.apk
-            build_apk --target-platform "${pair%:*}"
-            cp build/app/outputs/flutter-apk/app-release.apk "unsigned/miaugic-${pair#*:}.apk"
-          done
+          bash scripts/build_release_apks.sh unsigned \
+            --build-name='${{ steps.prepare.outputs.version }}' --build-number='${{ steps.prepare.outputs.version_code }}' \
+            --dart-define=MIAUGIC_SUPABASE_URL=https://gpdlrimrskohvgcanuod.supabase.co \
+            --dart-define=MIAUGIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_s_rss8MaInl5RhnhbaltRQ_ey0oqBMM \
+            --dart-define=MIAUGIC_OAUTH_CLIENT_ID=0b32242d-e75f-4542-b510-eb990b29db16 \
+            --dart-define=MIAUGIC_OAUTH_REDIRECT_URI=https://miau-conta.vercel.app/callback/miaugic
 
       - name: Sign and verify the APK
         if: steps.prepare.outputs.eligible == 'true'
