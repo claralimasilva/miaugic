@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'mesa_card_art.dart';
 import 'mesa_commander_sources.dart';
+import 'mesa_groups.dart';
 import 'mesa_history.dart';
 import 'mesa_zero_life.dart';
 import 'mesa_layout.dart';
@@ -30,7 +31,16 @@ bool get _supportsResultsBackup =>
 
 enum _SeatDetails { all, poison, commander }
 
-enum _TableAction { undo, settings, history, art, results, names, session }
+enum _TableAction {
+  undo,
+  settings,
+  history,
+  art,
+  results,
+  names,
+  session,
+  groups,
+}
 
 class MiaugicMesaPage extends StatefulWidget {
   const MiaugicMesaPage({
@@ -915,6 +925,63 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     _persist();
   }
 
+  Future<void> _openGroups() async {
+    if (!_ready || _sessionSetupOpen) return;
+    final prefs = _preferences;
+    if (prefs == null) return;
+    final roster = [
+      for (var seat = 0; seat < _table.players.length; seat++)
+        MesaGroupSeat(
+          name: _playerNames[seat],
+          art: _seatArt[seat],
+          partnerArt: _partnerArt[seat],
+          hasPartner: _partnerSeats.contains(seat),
+        ),
+    ];
+    final group = await showDialog<MesaGroup>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => MesaGroupsDialog(
+        store: MesaGroupsStore(prefs),
+        roster: roster,
+        canApply: !_sessionActive,
+      ),
+    );
+    if (!mounted || group == null || _sessionActive) return;
+    setState(() {
+      _clearLifeStreaks();
+      _artToolsSeat = null;
+      _commanderTarget = null;
+      _commanderMatch = null;
+      _table = _Table.fresh(
+        group.seats.length,
+        _table.startingLife,
+        match: ++_matchSequence,
+      );
+      _layoutId = mesaLayoutFor(group.seats.length, _layoutId).id;
+      _matchFinished = false;
+      _sessionManaged = false;
+      _sessionStartedAt = null;
+      _sessionEliminations.clear();
+      _history.clear();
+      _undo.clear();
+      _undoEvents.clear();
+      _playerNames.fillRange(0, _playerNames.length, null);
+      _seatArt.clear();
+      _partnerArt.clear();
+      _partnerSeats.clear();
+      for (final (index, seat) in group.seats.indexed) {
+        _playerNames[index] = seat.name;
+        if (seat.art case final art?) _seatArt[index] = art;
+        if (seat.hasPartner) {
+          _partnerSeats.add(index);
+          if (seat.partnerArt case final art?) _partnerArt[index] = art;
+        }
+      }
+    });
+    _persist();
+  }
+
   Future<void> _openSettings() async {
     if (_lifeStreaks.isNotEmpty) setState(_clearLifeStreaks);
     final result =
@@ -1486,6 +1553,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   unawaited(_chooseSeatToRename());
                 case _TableAction.session:
                   _toggleSession();
+                case _TableAction.groups:
+                  unawaited(_openGroups());
               }
             },
             itemBuilder: (context) => [
@@ -1507,6 +1576,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 child: const Text('Desfazer'),
               ),
               const PopupMenuItem(
+                value: _TableAction.settings,
+                child: Text('Configurar mesa'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.groups,
+                child: Text('Mesões salvos'),
+              ),
+              const PopupMenuItem(
                 value: _TableAction.history,
                 child: Text('Histórico da mesa'),
               ),
@@ -1521,10 +1598,6 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               const PopupMenuItem(
                 value: _TableAction.art,
                 child: Text('Arte dos jogadores'),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.settings,
-                child: Text('Configurar mesa'),
               ),
             ],
             child: Material(
@@ -1615,6 +1688,11 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                                 MesaSessionClock(startedAt: _sessionStartedAt!),
                               ],
                             ),
+                          TextButton.icon(
+                            onPressed: _openGroups,
+                            icon: const Icon(Icons.groups_outlined),
+                            label: const Text('Mesões salvos'),
+                          ),
                           TextButton.icon(
                             onPressed: _toggleSession,
                             icon: Icon(
