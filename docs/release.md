@@ -40,9 +40,11 @@ A primeira estável é `1.0.0` (`versionCode` 2000). Depois de uma mudança do a
 
 ## O que sai
 
-Quando o checkout testado ainda é exatamente o HEAD de `main`, o APK é construído sem acesso à chave. Após assinar com a chave oficial, a rotina confirma o certificado, o pacote Android e a versão. Uma etapa separada verifica os três arquivos e abre a release como rascunho antes de disponibilizá-la no repositório privado:
+Quando o checkout testado ainda é exatamente o HEAD de `main`, os APKs são construídos sem acesso à chave. Cada variante usa o mesmo `versionCode`, pacote e certificado oficial; os builds separados evitam o deslocamento de código de versão de `--split-per-abi`. O workflow confirma também as bibliotecas empacotadas para cada ABI. Uma etapa separada valida toda a família antes de disponibilizar a release no repositório privado:
 
-- `miaugic.apk`
+- `miaugic.apk` universal, no mesmo endereço de antes.
+- `miaugic-arm64-v8a.apk`, `miaugic-armeabi-v7a.apk` e `miaugic-x86_64.apk`, cada um com uma ABI.
+- `apk-variants.json`, com pacote, versão, `versionCode`, certificado e ABI(s), tamanho e SHA-256 de cada APK.
 - `miaugic.apk.sha256`
 - `version.json`, com `version`, `versionCode` e `apkUrl`, no caminho `releases/latest/download/version.json` que o app consulta. O manifesto também identifica o commit e o certificado da versão.
 
