@@ -122,6 +122,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     }
     return cloud.ligaMagicPrice(card);
   }
+
   final _playerNames = List<String?>.filled(6, null);
   bool _matchFinished = false;
   bool _sessionManaged = false;

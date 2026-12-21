@@ -140,7 +140,8 @@ void main() {
                       'lang': 'pt',
                       'set_name': 'Magic 2010',
                       'artist': 'Test artist',
-                      'scryfall_uri': 'https://scryfall.com/card/m10/146/pt/raio',
+                      'scryfall_uri':
+                          'https://scryfall.com/card/m10/146/pt/raio',
                       'image_uris': {
                         'art_crop':
                             'https://cards.scryfall.io/art_crop/front/a/b/'
