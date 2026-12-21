@@ -16,7 +16,9 @@ void main() {
         home: LigaMagicDialog(
           displayName: 'Raio',
           catalogName: 'Lightning Bolt',
-          printing: Uri.parse('https://scryfall.com/card/m11/149/lightning-bolt'),
+          printing: Uri.parse(
+            'https://scryfall.com/card/m11/149/lightning-bolt',
+          ),
           lookup: (card) async {
             queries.add(card);
             return {

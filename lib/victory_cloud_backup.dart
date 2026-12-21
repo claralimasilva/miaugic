@@ -232,17 +232,18 @@ class VictoryCloudBackup {
       throw StateError('Consulta indisponível.');
     }
     final active = await _session();
-    final request = http.Request(
-      'POST',
-      baseUrl.replace(path: '/functions/v1/miaugic-ligamagic-price'),
-    )
-      ..followRedirects = false
-      ..headers.addAll({
-        'apikey': publishableKey,
-        'Authorization': 'Bearer ${active.token}',
-        'Content-Type': 'application/json',
-      })
-      ..body = jsonEncode(card);
+    final request =
+        http.Request(
+            'POST',
+            baseUrl.replace(path: '/functions/v1/miaugic-ligamagic-price'),
+          )
+          ..followRedirects = false
+          ..headers.addAll({
+            'apikey': publishableKey,
+            'Authorization': 'Bearer ${active.token}',
+            'Content-Type': 'application/json',
+          })
+          ..body = jsonEncode(card);
     const timeout = Duration(seconds: 15);
     final watch = Stopwatch()..start();
     final result = await httpClient.send(request).timeout(timeout);

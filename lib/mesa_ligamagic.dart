@@ -86,8 +86,7 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (hasPrinting)
-            Text('${parts[1].toUpperCase()} · nº ${parts[2]}'),
+          if (hasPrinting) Text('${parts[1].toUpperCase()} · nº ${parts[2]}'),
           if (canEstimate) ...[
             Wrap(
               spacing: 8,

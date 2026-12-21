@@ -33,7 +33,13 @@ bool _trustedSource(Uri uri) =>
     uri.path.startsWith('/card/');
 
 class MesaCardArt {
-  const MesaCardArt._(this.name, this.artist, this.image, this.source, this.catalogName);
+  const MesaCardArt._(
+    this.name,
+    this.artist,
+    this.image,
+    this.source,
+    this.catalogName,
+  );
 
   static MesaCardArt? fromJson(Object? value) {
     if (value case {
@@ -57,7 +63,8 @@ class MesaCardArt {
           artist.trim(),
           art!,
           card,
-          canonical is String && canonical.trim().isNotEmpty &&
+          canonical is String &&
+                  canonical.trim().isNotEmpty &&
                   canonical.length <= 180
               ? canonical.trim()
               : name.trim(),
