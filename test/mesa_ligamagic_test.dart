@@ -97,7 +97,9 @@ void main() {
   });
 
   for (final allowed in [true, false]) {
-    testWidgets('pilot price controls require access: $allowed', (tester) async {
+    testWidgets('pilot price controls require access: $allowed', (
+      tester,
+    ) async {
       var authChecks = 0;
       var quotes = 0;
       final links = <Uri>[];
