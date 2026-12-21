@@ -13,6 +13,10 @@
 
 *Renderização do app Flutter com dados de demonstração. Não é uma captura de aparelho físico.*
 
+## Cartas
+
+Pesquise pelo nome em português ou inglês, confira a edição e use **Ver na LigaMagic** para abrir a carta no navegador. A aba Cartas é independente da escolha de fundos do Mesão e não consulta preços dentro do app.
+
 ## Mesão
 
 O celular fica no meio da mesa. Cada pessoa tem seu próprio placar: toque em **+** ou **−** para ajustar um ponto ou segure para ajustar cinco. Em paisagem, o Android aproveita a tela cheia para a mesa, com as ferramentas no menu central. Em **Configurar mesa**, escolha de **2 a 6 jogadores**, a vida inicial, a disposição dos placares e para que lado eles ficam virados.

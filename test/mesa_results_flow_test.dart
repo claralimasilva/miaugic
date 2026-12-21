@@ -120,7 +120,7 @@ void main() {
       await _dismiss(tester, results);
       expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        1,
+        2,
       );
       await _tap(
         tester,
