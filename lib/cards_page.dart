@@ -7,6 +7,7 @@ import 'card_favorites.dart';
 import 'cards_inline_guide.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
+import 'myp_cards_popup.dart';
 
 class MiaugicCardsPage extends StatefulWidget {
   const MiaugicCardsPage({
@@ -438,6 +439,13 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
               icon: const Icon(Icons.local_offer_outlined),
               label: const Text('Ver na LigaMagic'),
             ),
+            if (showPreview)
+              TextButton.icon(
+                onPressed: () =>
+                    showMypCardsPopup(context, card: card, open: widget.open),
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Preços no MYP Cards'),
+              ),
           ],
         ),
       ),
