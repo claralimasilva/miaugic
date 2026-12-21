@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 const miaugicProductionPackage = 'com.clara.miaugic.privatebeta';
 final miaugicUpdateManifest = Uri.parse(
@@ -14,7 +14,7 @@ final miaugicUpdateManifest = Uri.parse(
 
 final miaugicReleases = Uri.https(
   'github.com',
-  '/claralimasilva/miaugic/releases',
+  '/claralimasilva/miaugic-downloads/releases',
 );
 
 typedef MiaugicInstalledBuild = ({
@@ -172,7 +172,7 @@ class MiaugicAppUpdater {
               versionCode,
               Uri.https(
                 'github.com',
-                '/claralimasilva/miaugic/releases/download/$tag/miaugic.apk',
+                '/claralimasilva/miaugic-downloads/releases/download/$tag/Miaugic-$tag.apk',
               ),
             ),
           );
@@ -219,12 +219,12 @@ class MiaugicUpdateCheck extends StatefulWidget {
     super.key,
     required this.updater,
     required this.child,
-    this.openApk,
+    this.downloadApk,
   });
 
   final MiaugicAppUpdater updater;
   final Widget child;
-  final Future<bool> Function(Uri)? openApk;
+  final Future<String?> Function(MiaugicUpdateRelease)? downloadApk;
 
   @override
   State<MiaugicUpdateCheck> createState() => MiaugicUpdateCheckState();
@@ -235,6 +235,8 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
   int? _notifiedCode;
   bool _checking = false;
   bool _manualRequested = false;
+  bool _downloading = false;
+  static const _channel = MethodChannel('com.clara.miaugic/apk_update');
 
   @override
   void initState() {
@@ -269,12 +271,10 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
         _notifiedCode = release.versionCode;
         messenger.showSnackBar(
           SnackBar(
-            content: Text(
-              'Miaugic ${release.version} disponível. Entre no GitHub para baixar.',
-            ),
+            content: Text('Miaugic ${release.version} disponível.'),
             action: SnackBarAction(
-              label: 'Abrir no GitHub',
-              onPressed: () => unawaited(_open(release.apkUrl)),
+              label: 'Baixar no app',
+              onPressed: () => unawaited(_download(release)),
             ),
           ),
         );
@@ -287,12 +287,6 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
               MiaugicUpdateStatus.unsupported => 'A busca de APK está disponível na versão oficial para Android.',
               _ => 'Não foi possível verificar a atualização.',
             }),
-            action: result.status == MiaugicUpdateStatus.unavailable
-                ? SnackBarAction(
-                    label: 'Abrir Releases',
-                    onPressed: () => unawaited(_open(miaugicReleases)),
-                  )
-                : null,
           ),
         );
       }
@@ -302,19 +296,68 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
     }
   }
 
-  Future<void> _open(Uri uri) async {
-    var opened = false;
-    try {
-      opened =
-          await (widget.openApk?.call(uri) ??
-              launchUrl(uri, mode: LaunchMode.externalApplication));
-    } catch (_) {
-      // The user can try again from the manual check.
-    }
-    if (!mounted || opened) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('Não foi possível abrir o GitHub.')),
+  Future<void> _download(MiaugicUpdateRelease release) async {
+    if (_downloading || !mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    _downloading = true;
+    final progress = ValueNotifier<int?>(null);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final dialog = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: Text('Baixando Miaugic ${release.version}'),
+          content: ValueListenableBuilder<int?>(
+            valueListenable: progress,
+            builder: (context, value, child) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(
+                  value: value == null ? null : value / 100,
+                ),
+                if (value != null) Text('$value%'),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
+    unawaited(navigator.push<void>(dialog));
+    var notice = 'Não foi possível baixar a atualização.';
+    try {
+      final injected = widget.downloadApk;
+      String? result;
+      if (injected != null) {
+        result = await injected(release);
+      } else {
+        _channel.setMethodCallHandler((call) async {
+          final value = call.arguments;
+          if (call.method == 'progress' && value is int) {
+            progress.value = value < 0 ? null : value;
+          }
+        });
+        result = await _channel.invokeMethod<String>('download', {
+          'version': release.version,
+          'code': release.versionCode,
+        });
+      }
+      notice = result == 'permission'
+          ? 'Autorize a instalação para o Miaugic no Android e tente de novo.'
+          : '';
+    } catch (_) {
+      // Do not expose raw server errors or redirect URLs.
+    } finally {
+      _channel.setMethodCallHandler(null);
+      if (dialog.isActive) navigator.removeRoute(dialog);
+      unawaited(dialog.completed.then((_) => progress.dispose()));
+      _downloading = false;
+    }
+    if (mounted && notice.isNotEmpty) {
+      messenger.showSnackBar(SnackBar(content: Text(notice)));
+    }
   }
 
   @override
