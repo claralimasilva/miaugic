@@ -71,6 +71,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
 
   ({String code, String number, String name})? _edition;
   Future<String?>? _setGlyph;
+  DateTime? _observedAt;
+  bool _stale = false;
 
   Future<void> _estimate() async {
     final lookup = widget.lookup;
@@ -83,9 +85,13 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
       _loading = true;
       _message = null;
       _edition = null;
+      _observedAt = null;
+      _stale = false;
     });
     String updated;
     ({String code, String number, String name})? selected;
+    DateTime? observedAt;
+    var stale = false;
     try {
       final data = await lookup({
         'name': widget.catalogName,
@@ -107,6 +113,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
       }
       final value = data['priceCents'];
       if (widget.cheapestEdition) {
+        observedAt = DateTime.parse(data['observedAt'] as String);
+        stale = data['stale'] == true;
         if (data['mode'] != 'cheapest_edition' ||
             data['name'] != widget.catalogName ||
             data['finish'] != _finish) {
@@ -148,6 +156,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
       }
     } catch (_) {
       selected = null;
+      observedAt = null;
+      stale = false;
       updated = 'Preço indisponível. Confira as ofertas na LigaMagic.';
     }
     if (mounted) {
@@ -156,11 +166,22 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
         _loading = false;
         _message = updated;
         _edition = edition;
+        _observedAt = observedAt;
+        _stale = stale;
         _setGlyph = edition != null && widget.setSymbol == null
             ? ScryfallSetGlyphs.shared.resolve(edition.code)
             : null;
       });
     }
+  }
+
+  String _referenceTime(BuildContext context, DateTime observedAt) {
+    final local = observedAt.toLocal();
+    final labels = MaterialLocalizations.of(context);
+    final date = labels.formatShortDate(local);
+    final time = labels.formatTimeOfDay(TimeOfDay.fromDateTime(local));
+    final description = _stale ? 'Referência anterior em cache' : 'Referência';
+    return '$description · $date, $time';
   }
 
   @override
@@ -194,6 +215,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
                             _finish = finish;
                             _message = null;
                             _edition = null;
+                            _observedAt = null;
+                            _stale = false;
                           }),
                   ),
               ],
@@ -237,6 +260,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
                 ),
                 const Text('Guia de preços · não confirma oferta ou frete.'),
               ],
+            if (_observedAt case final date?)
+              Text(_referenceTime(context, date)),
             TextButton(
               onPressed: _loading ? null : _estimate,
               child: const Text('Consultar preço'),

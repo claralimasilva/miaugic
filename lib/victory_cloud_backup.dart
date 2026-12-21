@@ -151,6 +151,7 @@ class VictoryCloudBackup {
     _accessToken = null;
     _expiresAt = null;
     _identity = null;
+    _ligaReadiness = null;
   }
 
   Future<void> signOut() {
@@ -221,6 +222,34 @@ class VictoryCloudBackup {
       throw StateError('Não foi possível acessar o backup na nuvem.');
     }
     return http.Response.bytes(bytes, streamed.statusCode);
+  }
+
+  ({int epoch, String owner, DateTime until, bool allowed})? _ligaReadiness;
+
+  Future<bool> ligaMagicPilotReady() async {
+    if (!const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') ||
+        !const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED')) {
+      return false;
+    }
+    final active = await _session();
+    final cached = _ligaReadiness;
+    final now = DateTime.now();
+    if (cached != null &&
+        cached.epoch == active.epoch &&
+        cached.owner == active.owner &&
+        now.isBefore(cached.until)) {
+      return cached.allowed;
+    }
+    final result = await ligaMagicPrice({'mode': 'pilot_access'});
+    if (_epoch != active.epoch || _identity?.id != active.owner) return false;
+    final allowed = result is Map && result['available'] == true;
+    _ligaReadiness = (
+      epoch: active.epoch,
+      owner: active.owner,
+      until: DateTime.now().add(Duration(seconds: allowed ? 45 : 10)),
+      allowed: allowed,
+    );
+    return allowed;
   }
 
   Future<Object?> ligaMagicPrice(Map<String, String> card) async {

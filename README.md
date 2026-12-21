@@ -19,12 +19,13 @@ Pesquise pelo nome em português ou inglês, confira a edição e use **Ver na L
 
 ### Piloto privado de preços
 
-O piloto fica bloqueado até a validação do cache compartilhado e do teto global de consultas. Não tente contornar esse bloqueio configurando as opções abaixo; elas são necessárias, mas não suficientes.
+O piloto permanece desligado por padrão. Antes de habilitar, valide a migração privada do cache e os RPCs de reserva. O limite é de seis consultas novas por dia UTC, compartilhado entre as instâncias; sem armazenamento disponível, o servidor não consulta a ReefAPI.
 
 - Configure no servidor, fora do Git, o segredo `MIAUGIC_REEFAPI_KEY` e uma lista `MIAUGIC_PRICE_ALLOWED_USERS` com somente a Conta Miau autorizada. Não inclua identificadores de contas no APK ou no repositório.
-- Mantenha desligado até validar: `MIAUGIC_LIGAMAGIC_PRICES_ENABLED` e `MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED` só abrem o piloto quando ambos são `true`. Configure `MIAUGIC_PRICE_CALLS_PER_HOUR` com um limite pequeno; o limite é por instância, não um teto global. Acompanhe os créditos no provedor e desligue o piloto se necessário. Não configure recarga automática.
+- Mantenha desligado até validar: `MIAUGIC_LIGAMAGIC_PRICES_ENABLED` e `MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED` só abrem o piloto quando ambos são `true`. Mantenha `MIAUGIC_PRICE_CALLS_PER_HOUR` com um valor pequeno e positivo como exigência de configuração; o piloto usa o teto global persistente, não a contagem por instância. Acompanhe os créditos no provedor e desligue o piloto se necessário. Não configure recarga automática.
 - Quando a nova distribuição privada estiver autorizada, a variável do GitHub `MIAUGIC_LIGAMAGIC_PILOT=true` inclui os dois indicadores no próximo APK assinado elegível. Sem a variável, os dois seguem falsos. O APK nunca inclui a chave ReefAPI. Um APK já instalado sem os indicadores precisa da nova versão assinada.
 - No APK do piloto, toque na etiqueta em **Cartas**. O app verifica a própria sessão e a autorização no servidor, sem consultar a ReefAPI nessa etapa. Quem não tiver acesso ainda pode abrir a LigaMagic. Somente **Consultar preço** no painel autorizado usa a fonte de preços.
+- Uma consulta válida guarda Normal e Foil juntos por 24 horas; depois disso uma referência anterior pode aparecer como **em cache**, com data, se uma nova consulta não estiver disponível. Sem cache, não há estimativa inventada.
 - Para parar imediatamente, desligue no servidor qualquer uma das duas opções de preço; remover a variável do GitHub também desativa futuros APKs. Nenhuma dessas configurações substitui a outra.
 
 

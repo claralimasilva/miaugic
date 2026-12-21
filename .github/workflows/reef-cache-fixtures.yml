@@ -1,0 +1,40 @@
+name: Reef pilot cache fixtures
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/reef-cache-fixtures.yml'
+      - 'supabase/candidates/miaugic_reef_durable_cache.sql'
+      - 'supabase/candidates/test_miaugic_reef_cache.py'
+      - 'supabase/functions/_shared/reef_cache*'
+permissions:
+  contents: read
+jobs:
+  disposable-cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: reef_cache_test
+          POSTGRES_PASSWORD: disposable-test-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d reef_cache_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGDATABASE: reef_cache_test
+      PGPASSWORD: disposable-test-only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test supabase/functions/_shared/reef_cache.test.mjs
+      - run: python3 supabase/candidates/test_miaugic_reef_cache.py

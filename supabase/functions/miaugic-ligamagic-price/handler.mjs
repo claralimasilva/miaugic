@@ -75,7 +75,7 @@ export function bestQuoteFromReef(result, { finish, name }) {
     const number = typeof item?.number === "string" || Number.isSafeInteger(item?.number)
       ? String(item.number).toUpperCase() : "";
     const label = safeLabel(item?.edition_name);
-    if (!editionCode.test(code) || !printingNumber.test(number)) continue;
+    if (!/^[A-Z0-9]{2,12}$/.test(code) || !printingNumber.test(number)) continue;
     const key = code + ":" + number;
     printingCounts.set(key, (printingCounts.get(key) || 0) + 1);
     if (!label || !Array.isArray(item.price_guide)) continue;
@@ -110,17 +110,83 @@ function respond(status, payload) {
   return Response.json(payload, { status, headers: { "Cache-Control": "private, no-store" } });
 }
 
+async function bestCacheKey(name) {
+  const key = new TextEncoder().encode("miaugic:reef:cheapest-edition:v2\u0000" + name.toLowerCase());
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", key);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function fromPriceGuide(result, name) {
+  const side = (finish) => {
+    const { priceCents, edition } = bestQuoteFromReef(result, { name, finish });
+    return { priceCents, edition };
+  };
+  return { normal: side("normal"), foil: side("foil") };
+}
+
+function respondBest(query, lookup) {
+  if (!lookup.quote) return respond(lookup.status, { error: lookup.error });
+  const { priceCents, edition } = lookup.quote[query.finish];
+  const url = new URL("https://www.ligamagic.com.br/");
+  url.search = new URLSearchParams({ view: "cards/card", card: query.name }).toString();
+  return respond(200, {
+    schema: 2, mode: "cheapest_edition", currency: "BRL",
+    name: query.name, finish: query.finish, priceCents, edition,
+    url: url.href, observedAt: lookup.quote.observedAt, stale: lookup.stale,
+  });
+}
+
 export function makeHandler(config, http = fetch, now = Date.now) {
   const cache = new Map();
   const pending = new Map();
   const usage = new Map();
   let window = 0;
   let calls = 0;
-  // Only a verified durable service adapter can supply this capability.
-  // index.ts deliberately cannot enable it through an environment flag.
-  const bestReady = config.bestEnabled === true &&
-    config.durableCacheReady === true && config.budget > 0;
+  const durable = config.reefCache;
+  const bestReady = config.bestEnabled === true && config.budget > 0 &&
+    typeof durable?.claim === "function" && typeof durable?.finish === "function";
+  const bestPending = new Map();
   const allow = new Set((config.allow || "").split(",").map((uid) => uid.trim().toLowerCase()).filter((uid) => uuid.test(uid)));
+  async function getBest(cardKey, query) {
+    // Storage errors abort before any provider request. The SQL claim atomically
+    // reserves budget and grants one time-limited, fenced worker lease.
+    const slot = await durable.claim(cardKey);
+    if (slot.state === "hit") return { quote: slot.quote, stale: false };
+    const old = slot.quote ? { quote: slot.quote, stale: true } : null;
+    if (slot.state === "pending") return old ?? { status: 409, error: "pricing_pending" };
+    if (slot.state === "capped") return old ?? { status: 429, error: "pricing_limit" };
+    if (slot.state !== "claimed" || !slot.claimToken) throw Error("missing lease");
+    let pair;
+    try {
+      const answer = await http(upstream, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(9000),
+        headers: { "Content-Type": "application/json", "x-api-key": config.key },
+        body: JSON.stringify({ game: "magic", card: query.name, offers_limit: 0 }),
+      });
+      if (!answer.ok) throw Error("provider unavailable");
+      pair = fromPriceGuide(await readJson(answer, 512 * 1024), query.name);
+    } catch {
+      // The durable reservation is never refunded. Do not return uncommitted data.
+      await durable.finish(cardKey, slot.claimToken, null).catch(() => {});
+      return old ?? { status: 503, error: "pricing_unavailable" };
+    }
+    const empty = pair.normal.priceCents === null && pair.foil.priceCents === null;
+    try {
+      if (!await durable.finish(cardKey, slot.claimToken, empty ? null : pair)) {
+        return old ?? { status: 503, error: "pricing_unavailable" };
+      }
+      if (empty) {
+        return old ?? { quote: { ...pair, observedAt: new Date(now()).toISOString() }, stale: false };
+      }
+      // Use the durable record (including its database-owned timestamp).
+      const saved = await durable.claim(cardKey);
+      if (saved.state === "hit" && saved.quote) return { quote: saved.quote, stale: false };
+    } catch {
+      // No direct provider fallback and no second paid retry on failed commit.
+    }
+    return old ?? { status: 503, error: "pricing_unavailable" };
+  }
+
   return async (request) => {
     if (request.method !== "POST") return respond(405, { error: "method_not_allowed" });
     if (!config.enabled || !config.key || !allow.size ||
@@ -173,6 +239,18 @@ export function makeHandler(config, http = fetch, now = Date.now) {
     if (best ? !bestReady : config.bestEnabled === true) {
       return respond(503, { error: "pricing_unavailable" });
     }
+    if (best) {
+      try {
+        const cardKey = await bestCacheKey(query.name);
+        if (!bestPending.has(cardKey)) {
+          if (bestPending.size >= 3) return respond(429, { error: "pricing_limit" });
+          bestPending.set(cardKey, getBest(cardKey, query).finally(() => bestPending.delete(cardKey)));
+        }
+        return respondBest(query, await bestPending.get(cardKey));
+      } catch {
+        return respond(503, { error: "pricing_unavailable" });
+      }
+    }
     const clock = now();
     const period = Math.floor(clock / 3600000);
     if (period !== window) {
@@ -180,10 +258,9 @@ export function makeHandler(config, http = fetch, now = Date.now) {
       calls = 0;
       usage.clear();
     }
-    const key = JSON.stringify(best ? { name: query.name, mode: query.mode } : query);
-    const selected = (value) => best ? value[query.finish] : value;
+    const key = JSON.stringify(query);
     const saved = cache.get(key);
-    if (saved && clock - saved.time < 60 * 60000) return respond(200, selected(saved.value));
+    if (saved && clock - saved.time < 60 * 60000) return respond(200, saved.value);
     if (!pending.has(key)) {
       const count = usage.get(user) ?? 0;
       if (calls >= config.budget || count >= 6 || pending.size >= 3) return respond(429, { error: "pricing_limit" });
@@ -195,7 +272,7 @@ export function makeHandler(config, http = fetch, now = Date.now) {
           headers: { "Content-Type": "application/json", "x-api-key": config.key },
           body: JSON.stringify({
             game: "magic", card: query.name,
-            ...(best ? {} : { edition: query.edition, number: query.collectorNumber }),
+            edition: query.edition, number: query.collectorNumber,
             offers_limit: 0,
           }),
         });
@@ -203,18 +280,14 @@ export function makeHandler(config, http = fetch, now = Date.now) {
         const time = now();
         const payload = await readJson(answer, 512 * 1024);
         const observedAt = new Date(time).toISOString();
-        const value = best
-          ? Object.fromEntries(finishes.map((finish) => [
-            finish, { ...bestQuoteFromReef(payload, { name: query.name, finish }), observedAt },
-          ]))
-          : { ...quoteFromReef(payload, query), observedAt };
+        const value = { ...quoteFromReef(payload, query), observedAt };
         if (cache.size >= 100) cache.delete(cache.keys().next().value);
         cache.set(key, { time, value });
         return value;
       })().finally(() => pending.delete(key)));
     }
     try {
-      return respond(200, selected(await pending.get(key)));
+      return respond(200, await pending.get(key));
     } catch {
       return respond(503, { error: "pricing_unavailable" });
     }

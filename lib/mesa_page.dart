@@ -118,8 +118,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   Future<bool> canUseLigaMagicPilot() async {
     final cloud = _cloud;
     if (!mounted || cloud == null) return false;
-    final result = await cloud.ligaMagicPrice({'mode': 'pilot_access'});
-    return mounted && result is Map && result['available'] == true;
+    final allowed = await cloud.ligaMagicPilotReady();
+    return mounted && allowed;
   }
 
   Future<Object?> lookupLowestLigaMagicPrice(Map<String, String> card) async {
