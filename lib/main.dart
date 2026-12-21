@@ -229,6 +229,10 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
               MiaugicCardsPage(
                 search: widget.cardSearch,
                 open: widget.openCardLink,
+                authorizePrices: () async {
+                  final mesa = _mesa.currentState;
+                  return mesa == null ? false : await mesa.canUseLigaMagicPilot();
+                },
                 ligaPrice:
                     const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') &&
                         const bool.fromEnvironment(

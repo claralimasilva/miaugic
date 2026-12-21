@@ -116,6 +116,10 @@ export function makeHandler(config, http = fetch, now = Date.now) {
   const usage = new Map();
   let window = 0;
   let calls = 0;
+  // Only a verified durable service adapter can supply this capability.
+  // index.ts deliberately cannot enable it through an environment flag.
+  const bestReady = config.bestEnabled === true &&
+    config.durableCacheReady === true && config.budget > 0;
   const allow = new Set((config.allow || "").split(",").map((uid) => uid.trim().toLowerCase()).filter((uid) => uuid.test(uid)));
   return async (request) => {
     if (request.method !== "POST") return respond(405, { error: "method_not_allowed" });
@@ -141,6 +145,12 @@ export function makeHandler(config, http = fetch, now = Date.now) {
     let query;
     try {
       const raw = await readJson(request, 1024);
+      if (raw?.mode === "pilot_access") {
+        if (Object.keys(raw).length !== 1) throw Error("invalid");
+        return respond(200, {
+          available: bestReady,
+        });
+      }
       const name = typeof raw?.name === "string" ? raw.name.normalize("NFC").trim() : "";
       const edition = typeof raw?.edition === "string" ? raw.edition.toUpperCase() : "";
       const collectorNumber = typeof raw?.collectorNumber === "string" ? raw.collectorNumber.toUpperCase() : "";
@@ -159,7 +169,10 @@ export function makeHandler(config, http = fetch, now = Date.now) {
       return respond(400, { error: "invalid_printing" });
     }
     const best = query.mode === "cheapest_edition";
-    if (best && !config.bestEnabled) return respond(503, { error: "pricing_unavailable" });
+    // Never let the legacy exact-printing route bypass the pilot budget.
+    if (best ? !bestReady : config.bestEnabled === true) {
+      return respond(503, { error: "pricing_unavailable" });
+    }
     const clock = now();
     const period = Math.floor(clock / 3600000);
     if (period !== window) {

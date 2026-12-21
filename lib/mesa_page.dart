@@ -115,6 +115,13 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _results = MesaMatchResults();
   final _cloud = _supportsResultsBackup ? configuredVictoryCloud() : null;
 
+  Future<bool> canUseLigaMagicPilot() async {
+    final cloud = _cloud;
+    if (!mounted || cloud == null) return false;
+    final result = await cloud.ligaMagicPrice({'mode': 'pilot_access'});
+    return mounted && result is Map && result['available'] == true;
+  }
+
   Future<Object?> lookupLowestLigaMagicPrice(Map<String, String> card) async {
     final cloud = _cloud;
     if (!mounted || cloud == null || card['mode'] != 'cheapest_edition') {
@@ -990,7 +997,11 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       useSafeArea: true,
       builder: (_) => MesaArtSheet(
         search: _artSearch,
-        ligaPrice: const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED')
+        ligaPrice:
+            const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') &&
+                !const bool.fromEnvironment(
+                  'MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED',
+                )
             ? _cloud?.ligaMagicPrice
             : null,
         seats: _table.players.length,

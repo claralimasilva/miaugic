@@ -19,6 +19,7 @@ class LigaMagicDialog extends StatefulWidget {
     required this.lookup,
     required this.open,
     this.cheapestEdition = false,
+    this.authorize,
     this.setSymbol,
   });
 
@@ -27,6 +28,7 @@ class LigaMagicDialog extends StatefulWidget {
   final LigaPriceLookup? lookup;
   final Future<void> Function(Uri) open;
   final bool cheapestEdition;
+  final Future<bool> Function()? authorize;
 
   /// Receives the selected set code, not the printing originally displayed.
   /// The resolver should only consult an authoritative, already cached icon.
@@ -40,12 +42,40 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
   String _finish = 'normal';
   bool _loading = false;
   String? _message;
+  late bool _authorized = widget.authorize == null;
+  bool _checking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final authorize = widget.authorize;
+    if (widget.lookup == null || authorize == null) return;
+    _checking = true;
+    _checkAccess(authorize);
+  }
+
+  Future<void> _checkAccess(Future<bool> Function() authorize) async {
+    var allowed = false;
+    try {
+      allowed = await authorize();
+    } catch (_) {
+      // Link-only mode for guests, expired sessions and unavailable pilots.
+    }
+    if (mounted) {
+      setState(() {
+        _checking = false;
+        _authorized = allowed;
+      });
+    }
+  }
+
   ({String code, String number, String name})? _edition;
   Future<String?>? _setGlyph;
 
   Future<void> _estimate() async {
     final lookup = widget.lookup;
     final parts = widget.printing.pathSegments;
+    if (!_authorized) return;
     if ((!widget.cheapestEdition && parts.length < 3) || lookup == null) {
       return;
     }
@@ -138,7 +168,9 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
     final parts = widget.printing.pathSegments;
     final hasPrinting = parts.length >= 3;
     final canEstimate =
-        (widget.cheapestEdition || hasPrinting) && widget.lookup != null;
+        (widget.cheapestEdition || hasPrinting) &&
+        widget.lookup != null &&
+        _authorized;
     final edition = _edition;
     return AlertDialog(
       title: Text(widget.displayName),
@@ -209,7 +241,9 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
               onPressed: _loading ? null : _estimate,
               child: const Text('Consultar preço'),
             ),
-          ] else
+          ] else if (_checking)
+            const LinearProgressIndicator(semanticsLabel: 'Verificando acesso')
+          else
             const Text('Preço indisponível no app.'),
         ],
       ),

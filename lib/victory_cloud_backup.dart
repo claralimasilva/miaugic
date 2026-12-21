@@ -225,7 +225,8 @@ class VictoryCloudBackup {
 
   Future<Object?> ligaMagicPrice(Map<String, String> card) async {
     if (!const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') ||
-        (card['mode'] == 'cheapest_edition' &&
+        ((card['mode'] == 'cheapest_edition' ||
+                card['mode'] == 'pilot_access') &&
             !const bool.fromEnvironment(
               'MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED',
             ))) {

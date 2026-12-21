@@ -93,10 +93,53 @@ test("best mode defaults off; both finishes share one bounded upstream request",
   });
   assert.equal((await makeHandler(config, http)(input("foil"))).status, 503);
   assert.equal(used, 0);
-  const handle = makeHandler({ ...config, bestEnabled: true }, http);
+  const handle = makeHandler({ ...config, bestEnabled: true, durableCacheReady: true }, http);
   assert.equal((await handle(input("foil", { edition: "ABC" }))).status, 400);
   const [normal, foil] = await Promise.all([handle(input("normal")), handle(input("foil"))]);
   assert.equal((await normal.json()).priceCents, 750);
   assert.equal((await foil.json()).priceCents, 300);
   assert.equal(used, 1);
+});
+
+test("pilot access checks allowlist and configuration without spending a quote", async () => {
+  const uid = "99999999-9999-4999-8999-999999999999";
+  const config = {
+    enabled: true, bestEnabled: true, durableCacheReady: true, key: "fixture-only",
+    supabase: "https://fixture.supabase.co", anon: "fixture", allow: uid, budget: 1,
+  };
+  const input = (token = "T", extra = {}) => new Request(
+    "https://fixture.supabase.co/functions/v1/miaugic-ligamagic-price", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token.repeat(40) },
+      body: JSON.stringify({ mode: "pilot_access", ...extra }),
+    },
+  );
+  const http = async (url, params) => {
+    assert.ok(url.endsWith("/auth/v1/user"), "readiness must not call ReefAPI");
+    return Response.json({
+      id: params.headers.Authorization === "Bearer " + "T".repeat(40)
+        ? uid : "88888888-8888-4888-8888-888888888888",
+    });
+  };
+  const cold = makeHandler({ ...config, durableCacheReady: false }, http);
+  assert.deepEqual(await (await cold(input())).json(), { available: false });
+  const exactRequest = new Request("https://fixture.supabase.co/functions/v1/miaugic-ligamagic-price", {
+    method: "POST", headers: { Authorization: "Bearer " + "T".repeat(40) },
+    body: JSON.stringify(query),
+  });
+  assert.equal((await cold(exactRequest)).status, 503);
+  const handle = makeHandler(config, http);
+  for (let i = 0; i < 8; i++) {
+    assert.deepEqual(await (await handle(input())).json(), { available: true });
+  }
+  assert.equal((await handle(input("D"))).status, 403);
+  assert.equal((await handle(input("T", { name: "Raio" }))).status, 400);
+  assert.deepEqual(
+    await (await makeHandler({ ...config, budget: 0 }, http)(input())).json(),
+    { available: false },
+  );
+  assert.deepEqual(
+    await (await makeHandler({ ...config, bestEnabled: false }, http)(input())).json(),
+    { available: false },
+  );
 });

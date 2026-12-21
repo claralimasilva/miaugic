@@ -8,12 +8,14 @@ class MiaugicCardsPage extends StatefulWidget {
     super.key,
     this.search,
     this.ligaPrice,
+    this.authorizePrices,
     this.setSymbol,
     required this.open,
   });
 
   final MesaArtSearch? search;
   final LigaPriceLookup? ligaPrice;
+  final Future<bool> Function()? authorizePrices;
   final Widget? Function(String editionCode)? setSymbol;
   final Future<bool> Function(Uri) open;
 
@@ -78,6 +80,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       catalogName: card.catalogName,
       printing: card.source,
       lookup: widget.ligaPrice,
+      authorize: widget.authorizePrices,
       cheapestEdition: true,
       setSymbol: widget.setSymbol,
       open: _open,
@@ -139,7 +142,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                   onPressed: () => _showLiga(card),
                   icon: const Icon(Icons.local_offer_outlined),
                   label: Text(
-                    widget.ligaPrice == null
+                    widget.ligaPrice == null || widget.authorizePrices != null
                         ? 'Ver na LigaMagic'
                         : 'Preço na LigaMagic',
                   ),
