@@ -126,9 +126,16 @@ function fromPriceGuide(result, name) {
 
 function respondBest(query, lookup) {
   if (!lookup.quote) return respond(lookup.status, { error: lookup.error });
-  const { priceCents, edition } = lookup.quote[query.finish];
   const url = new URL("https://www.ligamagic.com.br/");
   url.search = new URLSearchParams({ view: "cards/card", card: query.name }).toString();
+  if (query.finish === "both") {
+    return respond(200, {
+      schema: 3, mode: "cheapest_edition", currency: "BRL", name: query.name,
+      prices: { normal: lookup.quote.normal, foil: lookup.quote.foil },
+      url: url.href, observedAt: lookup.quote.observedAt, stale: lookup.stale,
+    });
+  }
+  const { priceCents, edition } = lookup.quote[query.finish];
   return respond(200, {
     schema: 2, mode: "cheapest_edition", currency: "BRL",
     name: query.name, finish: query.finish, priceCents, edition,
@@ -221,7 +228,10 @@ export function makeHandler(config, http = fetch, now = Date.now) {
       const edition = typeof raw?.edition === "string" ? raw.edition.toUpperCase() : "";
       const collectorNumber = typeof raw?.collectorNumber === "string" ? raw.collectorNumber.toUpperCase() : "";
       const finish = raw?.finish;
-      if (!safeLabel(name) || !finishes.includes(finish)) throw Error("invalid");
+      if (!safeLabel(name) ||
+          !(finishes.includes(finish) || (raw.mode === "cheapest_edition" && finish === "both"))) {
+        throw Error("invalid");
+      }
       if (raw.mode === "cheapest_edition") {
         if (raw.edition !== undefined || raw.collectorNumber !== undefined) throw Error("invalid");
         query = { name, finish, mode: raw.mode };

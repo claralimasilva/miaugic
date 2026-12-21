@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -114,6 +115,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _history = MesaHistory();
   final _results = MesaMatchResults();
   final _cloud = _supportsResultsBackup ? configuredVictoryCloud() : null;
+
+  ValueListenable<Object>? get ligaMagicAccountScope => _cloud?.ligaAccountScope;
 
   Future<bool> canUseLigaMagicPilot() async {
     final cloud = _cloud;

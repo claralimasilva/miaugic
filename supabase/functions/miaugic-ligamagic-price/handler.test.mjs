@@ -153,7 +153,7 @@ test("two workers and both finishes share a fenced durable quote", async () => {
   });
   const a = makeHandler({ ...config, reefCache: cacheOf(storage) }, transport.http);
   const b = makeHandler({ ...config, reefCache: cacheOf(storage) }, transport.http);
-  const r1 = a(input("foil"));
+  const r1 = a(input("both"));
   await started;
   assert.equal((await b(input("normal"))).status, 409);
   grant(reply({
@@ -164,16 +164,19 @@ test("two workers and both finishes share a fenced durable quote", async () => {
         price_guide: [{ finish: "Normal", min_brl: 2 }] },
     ] },
   }));
-  const foil = await (await r1).json();
+  const paired = await (await r1).json();
+  assert.equal(paired.schema, 3);
+  const foil = paired.prices.foil;
   const normal = await (await b(input("normal"))).json();
+  assert.deepEqual(paired.prices.normal.edition, normal.edition);
   assert.equal(upstreamCalls, 1);
   assert.deepEqual(foil.edition, { code: "ABC", number: "123", name: "First" });
   assert.equal(foil.priceCents, 300);
   assert.deepEqual(normal.edition, { code: "NOR", number: "11", name: "Other Normal" });
   assert.equal(normal.priceCents, 200);
   assert.equal(normal.observedAt, observedAt);
-  assert.equal(foil.observedAt, observedAt);
-  assert.equal(foil.stale, false);
+  assert.equal(paired.observedAt, observedAt);
+  assert.equal(paired.stale, false);
 });
 
 test("pilot access verifies the account before touching durable storage or ReefAPI", async () => {

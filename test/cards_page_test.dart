@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
-    show debugDefaultTargetPlatformOverride, kIsWeb;
+    show ValueNotifier, debugDefaultTargetPlatformOverride, kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -92,19 +92,10 @@ void main() {
 
     await tester.tap(find.text('Ver na LigaMagic'));
     await tester.pumpAndSettle();
-    expect(find.text('Preço indisponível no app.'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('Consultar preço'), findsNothing);
-    await tester.tap(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.text('Ver na LigaMagic'),
-      ),
-    );
-    await tester.pumpAndSettle();
     expect(links.single.host, 'www.ligamagic.com.br');
     expect(links.single.queryParameters['card'], 'Lightning Bolt');
-    await tester.tap(find.text('Fechar'));
-    await tester.pumpAndSettle();
 
     tester.view.physicalSize = const Size(844, 390);
     await tester.pumpAndSettle();
@@ -120,83 +111,206 @@ void main() {
     expect(find.text('Lightning Bolt'), findsOneWidget);
     expect(calls, hasLength(1));
   }, skip: kIsWeb);
-  testWidgets('Cartas tag requests the winning finish and uses its symbol', (
-    tester,
-  ) async {
+
+  testWidgets('explicit inline choice gets both finishes once', (tester) async {
     final queries = <Map<String, String>>[];
-    final requestedSets = <String>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MiaugicCardsPage(
-            search: MesaArtSearch(
-              get: (_, _) async => http.Response(
-                jsonEncode({
-                  'object': 'list',
-                  'data': [
-                    {
-                      'name': 'Lightning Bolt',
-                      'printed_name': 'Raio',
-                      'lang': 'pt',
-                      'set_name': 'Magic 2010',
-                      'artist': 'Test artist',
-                      'scryfall_uri':
-                          'https://scryfall.com/card/m10/146/pt/raio',
-                      'image_uris': {
-                        'art_crop':
-                            'https://cards.scryfall.io/art_crop/front/a/b/'
-                            'ab000000-0000-0000-0000-000000000001.jpg',
-                      },
-                    },
-                  ],
-                }),
-                200,
-              ),
-            ),
-            open: (_) async => true,
-            ligaPrice: (card) async {
-              queries.add(card);
-              return {
-                'schema': 2,
-                'mode': 'cheapest_edition',
-                'name': 'Lightning Bolt',
-                'finish': 'foil',
-                'currency': 'BRL',
-                'priceCents': 750,
-                'observedAt': '2026-12-01T13:00:00Z',
-                'edition': {'code': 'ABC', 'number': '123', 'name': 'Fixture'},
-              };
-            },
-            setSymbol: (code) {
-              requestedSets.add(code);
-              return Icon(Icons.star, key: ValueKey(code));
-            },
-          ),
-        ),
-      ),
-    );
-    await tester.enterText(
-      find.byKey(const ValueKey('miaugic-cards-search')),
-      'Raio',
-    );
+    final links = <Uri>[];
+    await tester.pumpWidget(_screen(
+      get: (_, _) async => _cards('Deadpool, Trading Card'),
+      lookup: (card) async {
+        queries.add(card);
+        return _guide('Deadpool, Trading Card');
+      },
+      open: (uri) async {
+        links.add(uri);
+        return true;
+      },
+    ));
+    await tester.enterText(_searchField, 'Deadpool');
+    expect(queries, isEmpty);
     await tester.tap(find.text('Buscar carta'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.local_offer_outlined));
-    await tester.pumpAndSettle();
     expect(queries, isEmpty);
-    expect(requestedSets, isEmpty);
-    await tester.tap(find.text('Foil'));
     await tester.tap(find.text('Consultar preço'));
     await tester.pumpAndSettle();
     expect(queries.single, {
       'mode': 'cheapest_edition',
-      'name': 'Lightning Bolt',
-      'finish': 'foil',
+      'name': 'Deadpool, Trading Card',
+      'finish': 'both',
     });
-    expect(requestedSets, isNotEmpty);
-    expect(requestedSets.toSet(), {'ABC'});
+    expect(find.text('Normal · R\$ 7,50'), findsOneWidget);
+    expect(find.text('Foil · R\$ 19,95'), findsOneWidget);
     expect(find.byKey(const ValueKey('ABC')), findsOneWidget);
-    expect(find.text('R\$ 7,50'), findsOneWidget);
-    expect(find.text('Fixture'), findsNothing);
+    expect(find.byKey(const ValueKey('DEF')), findsOneWidget);
+    expect(find.textContaining('Referência anterior em cache'), findsOneWidget);
+    expect(find.text('Fixture normal'), findsNothing);
+    await tester.tap(find.text('Ver na LigaMagic'));
+    await tester.pumpAndSettle();
+    expect(links.single.queryParameters['card'], 'Deadpool, Trading Card');
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(queries.length, 1);
   });
+
+  testWidgets('Scryfall typing never quotes; choosing a suggestion may', (
+    tester,
+  ) async {
+    final calls = <Uri>[];
+    final quotes = <Map<String, String>>[];
+    final old = Completer<http.Response>();
+    await tester.pumpWidget(_screen(
+      get: (uri, _) async {
+        calls.add(uri);
+        if (uri.path == '/cards/search') return _cards('Deadpool, Trading Card');
+        if (uri.queryParameters['q'] == 'dea') return old.future;
+        return http.Response(
+          jsonEncode({'object': 'catalog', 'data': ['Deadpool, Trading Card']}),
+          200,
+        );
+      },
+      lookup: (card) async {
+        quotes.add(card);
+        return _guide('Deadpool, Trading Card');
+      },
+    ));
+    await tester.enterText(_searchField, 'de');
+    await tester.pump(const Duration(milliseconds: 360));
+    expect(calls, isEmpty);
+    await tester.enterText(_searchField, 'dea');
+    await tester.pump(const Duration(milliseconds: 340));
+    expect(calls, isEmpty);
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(calls.single.path, '/cards/autocomplete');
+    await tester.enterText(_searchField, 'dead');
+    old.complete(http.Response(
+      jsonEncode({'object': 'catalog', 'data': ['Outdated suggestion']}),
+      200,
+    ));
+    await tester.pump();
+    expect(find.text('Outdated suggestion'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 360));
+    await tester.pumpAndSettle();
+    expect(quotes, isEmpty);
+    await tester.tap(find.text('Deadpool, Trading Card'));
+    await tester.pumpAndSettle();
+    expect(quotes.single['finish'], 'both');
+    expect(find.text('Normal · R\$ 7,50'), findsOneWidget);
+  });
+
+  testWidgets('late inline quote cannot attach to a newer search', (
+    tester,
+  ) async {
+    final old = Completer<Object?>();
+    var quotes = 0;
+    await tester.pumpWidget(_screen(
+      get: (uri, _) async => _cards(
+        uri.queryParameters['q']!.contains('Deadpool') ? 'Deadpool' : 'Sol Ring',
+      ),
+      lookup: (_) {
+        quotes++;
+        return old.future;
+      },
+    ));
+    await tester.enterText(_searchField, 'Deadpool');
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Consultar preço'));
+    await tester.pump();
+    expect(quotes, 1);
+    await tester.enterText(_searchField, 'Sol Ring');
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    old.complete(_guide('Deadpool'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sol Ring'), findsOneWidget);
+    expect(find.text('Normal · R\$ 7,50'), findsNothing);
+    expect(quotes, 1);
+  });
+
+  testWidgets('inline prices disappear on account change', (tester) async {
+    final scope = ValueNotifier<Object>(Object());
+    addTearDown(scope.dispose);
+    await tester.pumpWidget(_screen(
+      get: (_, _) async => _cards('Deadpool'),
+      lookup: (_) async => _guide('Deadpool'),
+      priceScope: scope,
+    ));
+    await tester.enterText(_searchField, 'Deadpool');
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Consultar preço'));
+    await tester.pumpAndSettle();
+    expect(find.text('Normal · R\$ 7,50'), findsOneWidget);
+    scope.value = Object();
+    await tester.pumpAndSettle();
+    expect(find.text('Normal · R\$ 7,50'), findsNothing);
+    expect(find.text('Ver na LigaMagic'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
 }
+
+final _searchField = find.byKey(const ValueKey('miaugic-cards-search'));
+
+Widget _screen({
+  required Future<http.Response> Function(Uri, Map<String, String>) get,
+  required Future<Object?> Function(Map<String, String>) lookup,
+  Future<bool> Function(Uri)? open,
+  ValueNotifier<Object>? priceScope,
+}) {
+  var clock = DateTime.utc(2026);
+  return MaterialApp(
+  home: Scaffold(
+    body: MiaugicCardsPage(
+      search: MesaArtSearch(
+        get: get,
+        now: () => clock = clock.add(const Duration(seconds: 1)),
+      ),
+      open: open ?? (_) async => true,
+      ligaPrice: lookup,
+      priceScope: priceScope == null ? null : () => priceScope,
+      setSymbol: (code) => Icon(Icons.star, key: ValueKey(code)),
+    ),
+  ),
+);
+}
+
+http.Response _cards(String name) => http.Response(
+  jsonEncode({
+    'object': 'list',
+    'data': [
+      {
+        'name': name,
+        'lang': 'en',
+        'set_name': 'Secret Lair Drop',
+        'artist': 'Test artist',
+        'scryfall_uri': 'https://scryfall.com/card/sld/1753/deadpool',
+        'image_uris': {
+          'art_crop':
+              'https://cards.scryfall.io/art_crop/front/a/b/'
+              'ab000000-0000-0000-0000-000000000001.jpg',
+        },
+      },
+    ],
+  }),
+  200,
+);
+
+Map<String, Object> _guide(String name) => {
+  'schema': 3,
+  'mode': 'cheapest_edition',
+  'name': name,
+  'currency': 'BRL',
+  'stale': true,
+  'observedAt': '2026-12-01T13:00:00Z',
+  'prices': {
+    'normal': {
+      'priceCents': 750,
+      'edition': {'code': 'ABC', 'number': '123', 'name': 'Fixture normal'},
+    },
+    'foil': {
+      'priceCents': 1995,
+      'edition': {'code': 'DEF', 'number': '23', 'name': 'Fixture foil'},
+    },
+  },
+};

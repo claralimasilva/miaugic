@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:http/http.dart' as http;
 
 import 'mesa_results.dart';
@@ -40,6 +41,8 @@ class VictoryCloudBackup {
   ({String id, String email})? _identity;
   String? get email => _identity?.email;
   int _epoch = 0;
+  final _ligaScope = ValueNotifier<Object>(Object());
+  ValueListenable<Object> get ligaAccountScope => _ligaScope;
   DateTime? _expiresAt;
 
   Uri begin() {
@@ -92,7 +95,9 @@ class VictoryCloudBackup {
 
   void _accept(Map<String, dynamic> session) {
     final user = session['user'] as Map;
-    _identity = (id: user['id'] as String, email: user['email'] as String);
+    final id = user['id'] as String;
+    if (_identity?.id != id) _ligaScope.value = Object();
+    _identity = (id: id, email: user['email'] as String);
     _accessToken = session['access_token'] as String;
     _expiresAt = DateTime.now().add(
       Duration(seconds: (session['expires_in'] as num).toInt()),
@@ -152,6 +157,7 @@ class VictoryCloudBackup {
     _expiresAt = null;
     _identity = null;
     _ligaReadiness = null;
+    _ligaScope.value = Object();
   }
 
   Future<void> signOut() {
@@ -164,6 +170,7 @@ class VictoryCloudBackup {
   void close() {
     _resetMemory();
     httpClient.close();
+    _ligaScope.dispose();
   }
 
   Future<http.Response> _request(

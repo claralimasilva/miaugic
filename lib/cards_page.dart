@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
+import 'cards_inline_guide.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
 
@@ -9,6 +13,7 @@ class MiaugicCardsPage extends StatefulWidget {
     this.search,
     this.ligaPrice,
     this.authorizePrices,
+    this.priceScope,
     this.setSymbol,
     required this.open,
   });
@@ -16,6 +21,7 @@ class MiaugicCardsPage extends StatefulWidget {
   final MesaArtSearch? search;
   final LigaPriceLookup? ligaPrice;
   final Future<bool> Function()? authorizePrices;
+  final ValueListenable<Object>? Function()? priceScope;
   final Widget? Function(String editionCode)? setSymbol;
   final Future<bool> Function(Uri) open;
 
@@ -29,26 +35,90 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   bool _busy = false;
   String? _error;
   List<MesaCardArt>? _cards;
+  int _generation = 0;
+  bool _allowed = false;
+  bool _denied = false;
+  List<String> _suggestions = const [];
+  Timer? _suggestDebounce;
+  ValueListenable<Object>? _scope;
+  final _loadingPrices = <String>{};
+  final _failedPrices = <String>{};
+  final _prices = <String, CardsGuidePrice>{};
+
+  void _invalidate() {
+    _generation++;
+    _allowed = false;
+    _denied = false;
+    _suggestions = const [];
+    _loadingPrices.clear();
+    _failedPrices.clear();
+    _prices.clear();
+  }
+
+  void _scopeChanged() {
+    if (mounted) setState(_invalidate);
+  }
+
+  void _watchScope() {
+    final scope = widget.priceScope?.call();
+    if (identical(_scope, scope)) return;
+    _scope?.removeListener(_scopeChanged);
+    _scope = scope;
+    _scope?.addListener(_scopeChanged);
+  }
 
   @override
   void dispose() {
+    _scope?.removeListener(_scopeChanged);
+    _suggestDebounce?.cancel();
     _query.dispose();
     super.dispose();
   }
 
-  Future<void> _search() async {
-    if (_busy) return;
-    FocusScope.of(context).unfocus();
+  void _editQuery(String text) {
+    _suggestDebounce?.cancel();
     setState(() {
+      _invalidate();
+      _cards = null;
+      _error = null;
+    });
+    if (text.trim().runes.length < 3) return;
+    final generation = _generation;
+    _suggestDebounce = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted || generation != _generation) return;
+      final names = await _catalog.suggestCardNames(text);
+      if (mounted && generation == _generation) {
+        setState(() => _suggestions = names);
+      }
+    });
+  }
+
+  Future<void> _selectSuggestion(String name) async {
+    _query.text = name;
+    await _search(selected: name);
+  }
+
+  Future<void> _search({String? selected}) async {
+    if (_busy) return;
+    _suggestDebounce?.cancel();
+    FocusScope.of(context).unfocus();
+    _scope?.removeListener(_scopeChanged);
+    _scope = null;
+    setState(() {
+      _invalidate();
       _busy = true;
       _error = null;
       _cards = null;
     });
+    final generation = _generation;
+    List<MesaCardArt>? found;
     try {
-      final cards = await _catalog.search(_query.text, catalog: true);
-      if (mounted) setState(() => _cards = cards);
+      found = await _catalog.search(_query.text, catalog: true);
+      if (mounted && generation == _generation) {
+        setState(() => _cards = found);
+      }
     } catch (error) {
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(
           () => _error = error is MesaArtSearchProblem
               ? error.message
@@ -57,6 +127,59 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted || generation != _generation || selected == null || found == null) {
+      return;
+    }
+    final exact = found.where((card) => card.catalogName == selected).firstOrNull;
+    if (exact != null) await _consult(exact);
+  }
+
+  Future<void> _consult(MesaCardArt card) async {
+    final lookup = widget.ligaPrice;
+    final name = card.catalogName;
+    if (lookup == null || _denied || _prices.containsKey(name) ||
+        _loadingPrices.contains(name)) {
+      return;
+    }
+    final generation = _generation;
+    bool current() => mounted && generation == _generation;
+    setState(() {
+      _loadingPrices.add(name);
+      _failedPrices.remove(name);
+    });
+    if (!_allowed) {
+      var allowed = false;
+      try {
+        allowed = await (widget.authorizePrices?.call() ?? Future.value(true));
+      } catch (_) {
+        // The direct link remains available for every result.
+      }
+      if (!current()) return;
+      if (!allowed) {
+        setState(() {
+          _denied = true;
+          _loadingPrices.remove(name);
+        });
+        return;
+      }
+      _watchScope();
+      _allowed = true;
+    }
+    final scope = _scope?.value;
+    bool active() => current() && identical(scope, _scope?.value);
+    try {
+      final value = await lookup({
+        'name': name,
+        'mode': 'cheapest_edition',
+        'finish': 'both',
+      });
+      final price = CardsGuidePrice.parse(value, name);
+      if (active()) setState(() => _prices[name] = price);
+    } catch (_) {
+      if (active()) setState(() => _failedPrices.add(name));
+    } finally {
+      if (active()) setState(() => _loadingPrices.remove(name));
     }
   }
 
@@ -72,20 +195,6 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       const SnackBar(content: Text('Não foi possível abrir a LigaMagic.')),
     );
   }
-
-  Future<void> _showLiga(MesaCardArt card) => showDialog<void>(
-    context: context,
-    builder: (_) => LigaMagicDialog(
-      displayName: card.name,
-      catalogName: card.catalogName,
-      printing: card.source,
-      lookup: widget.ligaPrice,
-      authorize: widget.authorizePrices,
-      cheapestEdition: true,
-      setSymbol: widget.setSymbol,
-      open: _open,
-    ),
-  );
 
   String _edition(MesaCardArt card) {
     final parts = card.source.pathSegments;
@@ -113,8 +222,16 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
           labelText: 'Nome da carta',
           prefixIcon: Icon(Icons.search),
         ),
+        onChanged: _editQuery,
         onSubmitted: (_) => _search(),
       ),
+      for (final suggestion in _suggestions)
+        ListTile(
+          dense: true,
+          title: Text(suggestion),
+          leading: const Icon(Icons.search),
+          onTap: () => _selectSuggestion(suggestion),
+        ),
       FilledButton(
         onPressed: _busy ? null : _search,
         child: const Text('Buscar carta'),
@@ -138,14 +255,24 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                 if (card.catalogName != card.name) Text(card.catalogName),
                 if (_edition(card) case final edition when edition.isNotEmpty)
                   Text(edition),
-                TextButton.icon(
-                  onPressed: () => _showLiga(card),
-                  icon: const Icon(Icons.local_offer_outlined),
-                  label: Text(
-                    widget.ligaPrice == null || widget.authorizePrices != null
-                        ? 'Ver na LigaMagic'
-                        : 'Preço na LigaMagic',
+                if (_prices[card.catalogName] case final price?)
+                  CardsInlineGuide(price: price, setSymbol: widget.setSymbol)
+                else if (_loadingPrices.contains(card.catalogName))
+                  const LinearProgressIndicator(
+                    semanticsLabel: 'Consultando preço da carta',
+                  )
+                else if (widget.ligaPrice != null && !_denied) ...[
+                  if (_failedPrices.contains(card.catalogName))
+                    const Text('Preço de referência indisponível.'),
+                  TextButton(
+                    onPressed: () => _consult(card),
+                    child: const Text('Consultar preço'),
                   ),
+                ],
+                TextButton.icon(
+                  onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
+                  icon: const Icon(Icons.local_offer_outlined),
+                  label: const Text('Ver na LigaMagic'),
                 ),
               ],
             ),
