@@ -31,7 +31,16 @@ bool get _supportsResultsBackup =>
 
 enum _SeatDetails { all, poison, commander }
 
-enum _TableAction { undo, settings, history, art, results, names, session, groups }
+enum _TableAction {
+  undo,
+  settings,
+  history,
+  art,
+  results,
+  names,
+  session,
+  groups,
+}
 
 class MiaugicMesaPage extends StatefulWidget {
   const MiaugicMesaPage({

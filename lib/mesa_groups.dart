@@ -16,7 +16,12 @@ String? _normalizeGroupName(String raw) {
 }
 
 class MesaGroupSeat {
-  const MesaGroupSeat({this.name, this.art, this.partnerArt, this.hasPartner = false});
+  const MesaGroupSeat({
+    this.name,
+    this.art,
+    this.partnerArt,
+    this.hasPartner = false,
+  });
 
   final String? name;
   final MesaCardArt? art, partnerArt;
@@ -171,7 +176,10 @@ class _MesaGroupsDialogState extends State<MesaGroupsDialog> {
     } else if (group.name != name) {
       await _persist([
         for (final item in _groups)
-          if (item.id == group.id) MesaGroup(item.id, name, item.seats) else item,
+          if (item.id == group.id)
+            MesaGroup(item.id, name, item.seats)
+          else
+            item,
       ]);
     }
   }
@@ -224,72 +232,84 @@ class _MesaGroupsDialogState extends State<MesaGroupsDialog> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: AlertDialog(
-    title: const Text('Mesões salvos'),
-    scrollable: true,
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Guarde os jogadores e seus fundos para voltar a jogar com o grupo.'),
-        if (!widget.canApply)
-          const Text('Encerre a partida atual para trocar de mesão.'),
-        if (_error case final error?) Text(error),
-        if (_busy) const LinearProgressIndicator(),
-        if (_groups.isEmpty && !_readFailed)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text('Nenhum mesão salvo ainda.'),
+      title: const Text('Mesões salvos'),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Guarde os jogadores e seus fundos para voltar a jogar com o grupo.',
           ),
-        if (_groups.length >= _maxGroups)
-          const Text('Limite de 24 mesões. Apague um para salvar outro.'),
-        for (final group in _groups)
-          Padding(
-            key: ValueKey('mesa-group-${group.id}'),
-            padding: const EdgeInsets.only(top: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(group.name, style: Theme.of(context).textTheme.titleMedium),
-                Text(
-                  group.seats.indexed.map(
-                    (pair) => mesaPlayerDisplayName(pair.$2.name, pair.$1),
-                  ).join(' · '),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Wrap(
-                  children: [
-                    TextButton(
-                      onPressed: widget.canApply && !_busy ? () => _apply(group) : null,
-                      child: const Text('Usar'),
-                    ),
-                    IconButton(
-                      tooltip: 'Renomear este mesão',
-                      onPressed: _busy ? null : () => _edit(group),
-                      icon: const Icon(Icons.edit_outlined),
-                    ),
-                    IconButton(
-                      tooltip: 'Apagar este mesão',
-                      onPressed: _busy ? null : () => _delete(group),
-                      icon: const Icon(Icons.delete_outline),
-                    ),
-                  ],
-                ),
-              ],
+          if (!widget.canApply)
+            const Text('Encerre a partida atual para trocar de mesão.'),
+          if (_error case final error?) Text(error),
+          if (_busy) const LinearProgressIndicator(),
+          if (_groups.isEmpty && !_readFailed)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('Nenhum mesão salvo ainda.'),
             ),
-          ),
+          if (_groups.length >= _maxGroups)
+            const Text('Limite de 24 mesões. Apague um para salvar outro.'),
+          for (final group in _groups)
+            Padding(
+              key: ValueKey('mesa-group-${group.id}'),
+              padding: const EdgeInsets.only(top: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    group.name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  Text(
+                    group.seats.indexed
+                        .map(
+                          (pair) =>
+                              mesaPlayerDisplayName(pair.$2.name, pair.$1),
+                        )
+                        .join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Wrap(
+                    children: [
+                      TextButton(
+                        onPressed: widget.canApply && !_busy
+                            ? () => _apply(group)
+                            : null,
+                        child: const Text('Usar'),
+                      ),
+                      IconButton(
+                        tooltip: 'Renomear este mesão',
+                        onPressed: _busy ? null : () => _edit(group),
+                        icon: const Icon(Icons.edit_outlined),
+                      ),
+                      IconButton(
+                        tooltip: 'Apagar este mesão',
+                        onPressed: _busy ? null : () => _delete(group),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Fechar'),
+        ),
+        FilledButton(
+          onPressed: _busy || _readFailed || _groups.length >= _maxGroups
+              ? null
+              : () => _edit(),
+          child: const Text('Salvar mesa atual'),
+        ),
       ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: _busy ? null : () => Navigator.pop(context),
-        child: const Text('Fechar'),
-      ),
-      FilledButton(
-        onPressed: _busy || _readFailed || _groups.length >= _maxGroups ? null : () => _edit(),
-        child: const Text('Salvar mesa atual'),
-      ),
-    ],
     ),
   );
 }

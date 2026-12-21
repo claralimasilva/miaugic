@@ -17,7 +17,8 @@ String _mesaFixture(
   'table': {
     'startingLife': 40,
     'players': [
-      for (final _ in names) {'life': life, 'poison': 0, 'damage': <String, int>{}},
+      for (final _ in names)
+        {'life': life, 'poison': 0, 'damage': <String, int>{}},
     ],
   },
   'playerNames': names,
@@ -66,7 +67,10 @@ void main() {
     expect(group.seats.first.toJson(), {'name': 'Ana'});
 
     await tester.pumpWidget(const SizedBox.shrink());
-    await prefs.setString(_prefsKey, _mesaFixture(['Bia', 'Nina', 'Rui'], life: 19));
+    await prefs.setString(
+      _prefsKey,
+      _mesaFixture(['Bia', 'Nina', 'Rui'], life: 19),
+    );
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('player-life-3')), findsOneWidget);
@@ -101,9 +105,14 @@ void main() {
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
     await _tap(tester, find.text('Mesões salvos'));
-    expect(find.text('Encerre a partida atual para trocar de mesão.'), findsOneWidget);
     expect(
-      tester.widgetList<TextButton>(find.widgetWithText(TextButton, 'Usar')).every((button) => button.onPressed == null),
+      find.text('Encerre a partida atual para trocar de mesão.'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widgetList<TextButton>(find.widgetWithText(TextButton, 'Usar'))
+          .every((button) => button.onPressed == null),
       isTrue,
     );
     Finder inGroup(String id, String tooltip) => find.descendant(
@@ -122,7 +131,10 @@ void main() {
     await _tap(tester, inGroup('1', 'Apagar este mesão'));
     await _tap(tester, find.text('Apagar mesão'));
     expect(store.read().single.id, '2');
-    expect(store.read().single.seats.map((seat) => seat.name), ['Clara', 'Bia']);
+    expect(store.read().single.seats.map((seat) => seat.name), [
+      'Clara',
+      'Bia',
+    ]);
     expect(prefs.getString(_prefsKey), original);
   });
 }
