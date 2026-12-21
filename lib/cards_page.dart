@@ -311,12 +311,60 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     return [card.editionName, code].nonNulls.join(' · ');
   }
 
+  Widget _previewImage(Uri uri, {required bool enlarged}) => Image.network(
+    uri.toString(),
+    fit: enlarged ? BoxFit.contain : BoxFit.cover,
+    excludeFromSemantics: true,
+    errorBuilder: (context, error, stackTrace) =>
+        const Center(child: Icon(Icons.image_not_supported_outlined)),
+  );
+
+  void _openCardPreview(MesaCardArt card, Uri uri) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        child: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(card.name),
+                trailing: IconButton(
+                  tooltip: 'Fechar prévia',
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: InteractiveViewer(
+                    maxScale: 3,
+                    child: AspectRatio(
+                      aspectRatio: 0.72,
+                      child: _previewImage(uri, enlarged: true),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _card(
     BuildContext context,
     MesaCardArt card, {
     bool showPrinting = false,
+    bool showPreview = false,
   }) {
     final favorite = _isFavorite(card);
+    final thumbnail = showPreview
+        ? card.cardThumbnail ?? card.cardPreview
+        : null;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -325,10 +373,36 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
           children: [
             Row(
               children: [
+                if (thumbnail != null) ...[
+                  Tooltip(
+                    message: 'Ampliar carta: ${card.name}',
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(7),
+                      child: InkWell(
+                        onTap: () => _openCardPreview(
+                          card,
+                          card.cardPreview ?? thumbnail,
+                        ),
+                        child: SizedBox(
+                          width: 56,
+                          height: 78,
+                          child: _previewImage(thumbnail, enlarged: false),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
                 Expanded(
-                  child: Text(
-                    card.name,
-                    style: Theme.of(context).textTheme.titleMedium,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        card.name,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      if (card.catalogName != card.name) Text(card.catalogName),
+                    ],
                   ),
                 ),
                 IconButton(
@@ -342,7 +416,6 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                 ),
               ],
             ),
-            if (card.catalogName != card.name) Text(card.catalogName),
             if (showPrinting)
               if (_edition(card) case final edition when edition.isNotEmpty)
                 Text(edition),
@@ -578,7 +651,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
             'Nenhuma carta encontrada. Confira o nome e tente novamente.',
           ),
         for (final card in _cards ?? const <MesaCardArt>[])
-          _card(context, card),
+          _card(context, card, showPreview: true),
         _notice(context),
       ],
     );
