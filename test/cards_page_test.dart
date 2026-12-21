@@ -338,12 +338,15 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+
       var requests = 0;
       var quotes = 0;
+      var offline = false;
       final links = <Uri>[];
       Widget screen() => _screen(
         get: (uri, _) async {
           requests++;
+          if (offline) throw StateError('Offline');
           final land = uri.queryParameters['q']!.contains('Island');
           return _cards(
             land ? 'Island' : 'Yuriko',
@@ -362,38 +365,63 @@ void main() {
           return true;
         },
       );
+
+      Finder card(String name) => find.widgetWithText(Card, name);
+      Finder action(Finder parent, Finder child) =>
+          find.descendant(of: parent, matching: child);
+      Finder category(String label) => find.widgetWithText(ChoiceChip, label);
+      final favoritesTab = action(
+        find.byType(SegmentedButton<bool>),
+        find.text('Favoritos'),
+      );
+      Future<void> tapVisible(Finder finder) async {
+        expect(finder, findsOneWidget);
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        expect(finder.hitTestable(), findsOneWidget);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
       await tester.pumpWidget(screen());
       await tester.pumpAndSettle();
       for (final name in ['Yuriko', 'Island']) {
         await tester.enterText(_searchField, name);
         await tester.testTextInput.receiveAction(TextInputAction.search);
         await tester.pumpAndSettle();
-        expect(find.text(name), findsOneWidget);
-        await tester.ensureVisible(find.byTooltip('Favoritar carta'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Favoritar carta'));
-        await tester.pumpAndSettle();
+        final result = card(name);
+        expect(result, findsOneWidget);
+        await tapVisible(action(result, find.byTooltip('Favoritar carta')));
+        expect(
+          action(result, find.byTooltip('Remover dos favoritos')),
+          findsOneWidget,
+        );
       }
       expect(requests, 2);
+
+      offline = true;
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
       await tester.pumpWidget(screen());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Favoritos'));
-      await tester.pumpAndSettle();
-      expect(find.text('Todos'), findsOneWidget);
-      await tester.tap(find.text('Criaturas'));
-      await tester.pumpAndSettle();
-      expect(find.text('Yuriko'), findsOneWidget);
-      expect(find.text('Island'), findsNothing);
-      await tester.tap(find.text('Ver na LigaMagic'));
-      await tester.pumpAndSettle();
+      await tapVisible(favoritesTab);
+      expect(category('Todos'), findsOneWidget);
+      expect(card('Yuriko'), findsOneWidget);
+      expect(card('Island'), findsOneWidget);
+
+      await tapVisible(category('Criaturas'));
+      final favorite = card('Yuriko');
+      expect(favorite, findsOneWidget);
+      expect(card('Island'), findsNothing);
+      await tapVisible(action(favorite, find.text('Ver na LigaMagic')));
       expect(links.single.queryParameters['card'], 'Yuriko');
-      await tester.tap(find.byTooltip('Remover dos favoritos'));
-      await tester.pumpAndSettle();
-      expect(find.text('Criaturas'), findsNothing);
-      expect(find.text('Terrenos'), findsOneWidget);
-      expect(find.text('Island'), findsOneWidget);
+      await tapVisible(
+        action(favorite, find.byTooltip('Remover dos favoritos')),
+      );
+      expect(category('Criaturas'), findsNothing);
+      expect(category('Terrenos'), findsOneWidget);
+      expect(card('Island'), findsOneWidget);
+      expect(card('Yuriko'), findsNothing);
       expect(requests, 2);
       expect(quotes, 0);
     },
