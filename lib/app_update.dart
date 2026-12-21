@@ -271,9 +271,7 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
         _notifiedCode = release.versionCode;
         messenger.showSnackBar(
           SnackBar(
-            content: Text(
-              'Miaugic ${release.version} disponível.',
-            ),
+            content: Text('Miaugic ${release.version} disponível.'),
             action: SnackBarAction(
               label: 'Baixar no app',
               onPressed: () => unawaited(_download(release)),
