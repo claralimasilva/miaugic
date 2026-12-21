@@ -2,6 +2,7 @@
 
 ## Próxima versão
 
+- **Cartas:** favorite uma carta pelo coração e encontre seus favoritos por tipo, mesmo sem internet. As sugestões da busca aparecem mais rápido, e **Buscar carta** não precisa esperar por elas.
 - **Mesão:** novas frases felinárias aparecem quando a vida chega a zero e variam de partida para partida.
 - **Mesões salvos:** guarde os lugares, nomes, fundos e parceiros de cada grupo no aparelho. Troque entre os grupos fora da partida sem cadastrar os jogadores de novo; o histórico de resultados fica intacto.
 - **Cartas:** receba sugestões do Scryfall enquanto digita ou pesquise em português ou inglês. **Ver na LigaMagic** abre a carta direto no navegador, sem confirmação intermediária. No piloto privado habilitado, Normal e Foil aparecem no cartão após uma escolha explícita; digitar ou pesquisar não consulta preços.
