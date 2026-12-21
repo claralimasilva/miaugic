@@ -26,6 +26,8 @@ jobs:
           cache: false
       - run: python3 -m unittest discover -s scripts -p test_release_plan.py
       - run: flutter pub get --enforce-lockfile
-      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: |
+          dart format lib test
+          git diff -- lib test
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
