@@ -207,8 +207,32 @@ void main() {
     expect(find.byKey(const ValueKey('DEF')), findsOneWidget);
     expect(find.textContaining('Referência anterior em cache'), findsOneWidget);
     expect(find.text('Fixture normal'), findsNothing);
-    expect(find.byTooltip('Fixture normal (ABC) · nº 123'), findsOneWidget);
-    expect(find.byTooltip('Fixture foil (DEF) · nº 23'), findsOneWidget);
+    const normalEdition = 'Fixture normal (ABC) · nº 123';
+    const foilEdition = 'Fixture foil (DEF) · nº 23';
+    Finder editionTooltip(String label) => find.byWidgetPredicate(
+      (widget) => widget is Tooltip && widget.message == label,
+    );
+    final normalTooltip = editionTooltip(normalEdition);
+    final foilTooltip = editionTooltip(foilEdition);
+    expect(
+      find.descendant(
+        of: normalTooltip,
+        matching: find.byKey(const ValueKey('ABC')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: foilTooltip,
+        matching: find.byKey(const ValueKey('DEF')),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('ABC')));
+    await tester.pumpAndSettle();
+    expect(find.text(normalEdition, findRichText: true), findsWidgets);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Ver na LigaMagic'));
     await tester.pumpAndSettle();
     expect(links.single.queryParameters['card'], 'Deadpool, Trading Card');
