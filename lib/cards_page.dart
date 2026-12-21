@@ -306,7 +306,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     return [card.editionName, code].nonNulls.join(' · ');
   }
 
-  Widget _card(BuildContext context, MesaCardArt card) {
+  Widget _card(
+    BuildContext context,
+    MesaCardArt card, {
+    bool showPrinting = false,
+  }) {
     final favorite = _isFavorite(card);
     return Card(
       child: Padding(
@@ -334,8 +338,9 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
               ],
             ),
             if (card.catalogName != card.name) Text(card.catalogName),
-            if (_edition(card) case final edition when edition.isNotEmpty)
-              Text(edition),
+            if (showPrinting)
+              if (_edition(card) case final edition when edition.isNotEmpty)
+                Text(edition),
             if (_prices[card.catalogName] case final price?)
               CardsInlineGuide(price: price, setSymbol: widget.setSymbol)
             else if (_loadingPrices.contains(card.catalogName))
@@ -427,7 +432,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
           );
         }
         if (index == visible.length + 1) return _notice(context);
-        return _card(context, visible[index - 1]);
+        return _card(context, visible[index - 1], showPrinting: true);
       },
     );
   }
@@ -450,48 +455,127 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     ],
   );
 
-  Widget _searchList(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(16),
-    children: [
-      Text('Buscar cartas', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 8),
-      const Text('Pesquise pelo nome em português ou inglês no Scryfall.'),
-      const SizedBox(height: 12),
-      TextField(
-        key: const ValueKey('miaugic-cards-search'),
-        controller: _query,
-        enabled: !_busy,
-        maxLength: 80,
-        textInputAction: TextInputAction.search,
-        decoration: const InputDecoration(
-          labelText: 'Nome da carta',
-          prefixIcon: Icon(Icons.search),
-        ),
-        onChanged: _editQuery,
-        onSubmitted: (_) => _search(),
+  Widget _suggestionPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card(
+      key: const ValueKey('miaugic-card-suggestions'),
+      margin: EdgeInsets.zero,
+      color: colors.surfaceContainerHigh,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
       ),
-      FilledButton(
-        onPressed: _busy ? null : _search,
-        child: const Text('Buscar carta'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Sugestões do Scryfall',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          if (_suggesting)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+              child: Semantics(
+                liveRegion: true,
+                child: const Text('Buscando sugestões…'),
+              ),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 156),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  children: [
+                    for (final suggestion in _suggestions)
+                      ListTile(
+                        minTileHeight: 48,
+                        title: Text(suggestion),
+                        leading: Icon(Icons.search, color: colors.primary),
+                        onTap: () => _selectSuggestion(suggestion),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
-      if (_suggesting) const Text('Buscando sugestões…'),
-      for (final suggestion in _suggestions)
-        ListTile(
-          dense: true,
-          title: Text(suggestion),
-          leading: const Icon(Icons.search),
-          onTap: () => _selectSuggestion(suggestion),
+    );
+  }
+
+  Widget _searchList(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Buscar cartas', style: theme.textTheme.titleLarge),
+        const SizedBox(height: 8),
+        const Text('Busque em português ou inglês no Scryfall.'),
+        const SizedBox(height: 12),
+        TextField(
+          key: const ValueKey('miaugic-cards-search'),
+          controller: _query,
+          enabled: !_busy,
+          maxLength: 80,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            labelText: 'Nome da carta',
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            hintText: 'Ex.: Yuriko ou Anel Solar',
+            hintStyle: TextStyle(color: colors.onSurfaceVariant),
+            floatingLabelStyle: TextStyle(
+              color: colors.onSurface,
+              fontWeight: FontWeight.w700,
+            ),
+            prefixIcon: const Icon(Icons.search),
+            counterText: '',
+            filled: true,
+            fillColor: colors.surfaceContainerHighest,
+            border: const OutlineInputBorder(),
+            enabledBorder: OutlineInputBorder(
+              borderSide: BorderSide(color: colors.outline),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderSide: BorderSide(color: colors.primary, width: 2),
+            ),
+          ),
+          onChanged: _editQuery,
+          onSubmitted: (_) => _search(),
         ),
-      const SizedBox(height: 12),
-      if (_busy)
-        const LinearProgressIndicator(semanticsLabel: 'Buscando cartas'),
-      if (_error case final error?) Text(error),
-      if (_cards?.isEmpty == true)
-        const Text(
-          'Nenhuma carta encontrada. Confira o nome e tente novamente.',
+        if (_suggesting || _suggestions.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _suggestionPanel(context),
+        ],
+        const SizedBox(height: 8),
+        FilledButton(
+          key: const ValueKey('miaugic-cards-submit'),
+          onPressed: _busy ? null : _search,
+          child: const Text('Buscar carta'),
         ),
-      for (final card in _cards ?? const <MesaCardArt>[]) _card(context, card),
-      _notice(context),
-    ],
-  );
+        const SizedBox(height: 12),
+        if (_busy)
+          const LinearProgressIndicator(semanticsLabel: 'Buscando cartas'),
+        if (_error case final error?) Text(error),
+        if (_cards?.isEmpty == true)
+          const Text(
+            'Nenhuma carta encontrada. Confira o nome e tente novamente.',
+          ),
+        for (final card in _cards ?? const <MesaCardArt>[])
+          _card(context, card),
+        _notice(context),
+      ],
+    );
+  }
 }

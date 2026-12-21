@@ -2,6 +2,8 @@
 
 ## Próxima versão
 
+- **Aparência:** Miaugic usa as mesmas cores do tema padrão dos apps Miau, no claro e no escuro. As cores dos jogadores do Mesão continuam independentes.
+- **Cartas:** a caixa de busca ficou mais fácil de localizar. As sugestões do Scryfall ficam em um painel destacado acima de **Buscar carta**. Quando há cotação, Normal e Foil aparecem juntos, com o símbolo da edição ao lado de cada preço.
 - **Cartas:** favorite uma carta pelo coração e encontre seus favoritos por tipo, mesmo sem internet. As sugestões da busca aparecem mais rápido, e **Buscar carta** não precisa esperar por elas.
 - **Mesão:** novas frases felinárias aparecem quando a vida chega a zero e variam de partida para partida.
 - **Mesões salvos:** guarde os lugares, nomes, fundos e parceiros de cada grupo no aparelho. Troque entre os grupos fora da partida sem cadastrar os jogadores de novo; o histórico de resultados fica intacto.
