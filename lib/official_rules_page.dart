@@ -602,14 +602,28 @@ class _RuleTextState extends State<_RuleText> {
     });
     try {
       final models = widget.models;
-      if (models != null && !await models.ready()) {
-        if (!mounted) return;
-        if (!download) {
-          setState(() => _needsDownload = true);
-          return;
+      if (models != null) {
+        if (download) {
+          setState(() => _stage = _TranslationStage.downloading);
+          await models.download();
+        } else {
+          try {
+            final ready = await models.ready();
+            if (!mounted) return;
+            if (!ready) {
+              setState(() => _needsDownload = true);
+              return;
+            }
+          } catch (_) {
+            if (mounted) {
+              setState(() {
+                _needsDownload = true;
+                _failure = _TranslationStage.checking;
+              });
+            }
+            return;
+          }
         }
-        setState(() => _stage = _TranslationStage.downloading);
-        await models.download();
       }
       if (!mounted) return;
       setState(() {
@@ -676,9 +690,11 @@ class _RuleTextState extends State<_RuleText> {
           ),
         TextButton(
           onPressed: () => _showTranslation(download: true),
-          child: Text(
-            _failure == null ? 'Baixar português' : 'Tentar baixar novamente',
-          ),
+          child: Text(switch (_failure) {
+            _TranslationStage.checking => 'Preparar português por Wi-Fi',
+            _TranslationStage.downloading => 'Tentar baixar novamente',
+            _ => 'Baixar português',
+          }),
         ),
       ],
       if (!_showOriginal) ...[
@@ -691,8 +707,7 @@ class _RuleTextState extends State<_RuleText> {
       ],
       if (_failure case final failure?) ...[
         Text(switch (failure) {
-          _TranslationStage.checking =>
-            'Não consegui verificar os idiomas no celular.',
+          _TranslationStage.checking => 'A verificação automática falhou. Você ainda pode preparar o português por Wi-Fi.',
           _TranslationStage.downloading => 'O download dos arquivos de idioma falhou. O original segue disponível.',
           _TranslationStage.translating =>
             'Os arquivos de idioma estão disponíveis, mas a tradução falhou.',
