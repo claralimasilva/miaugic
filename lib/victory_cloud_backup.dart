@@ -233,6 +233,9 @@ class VictoryCloudBackup {
     return (owner: owner, token: token, epoch: _epoch);
   }
 
+  /// Used only for the fixed download function on this same project.
+  Future<String> updateSessionToken() async => (await _session()).token;
+
   Future<({int revision, List<MesaMatchResult> results})?> read() async {
     final session = await _session();
     final response = await _request(

@@ -160,41 +160,32 @@ void main() {
         home: MiaugicUpdateCheck(
           key: key,
           updater: updater,
-          openApk: (uri) async {
-            opened.add(uri);
-            return true;
+          downloadApk: (release) async {
+            opened.add(release.apkUrl);
+            return 'installer';
           },
           child: const Scaffold(body: Text('Mesão')),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.text('Miaugic 1.10.0 disponível. Entre no GitHub para baixar.'),
-      findsOneWidget,
-    );
+    expect(find.text('Miaugic 1.10.0 disponível.'), findsOneWidget);
     expect(opened, isEmpty);
-    await tester.tap(find.text('Abrir no GitHub'));
+    await tester.tap(find.text('Baixar no app'));
     await tester.pumpAndSettle();
     expect(opened.single.toString(), _apk);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(
-      find.text('Miaugic 1.10.0 disponível. Entre no GitHub para baixar.'),
-      findsNothing,
-    );
+    expect(find.text('Miaugic 1.10.0 disponível.'), findsNothing);
 
     await key.currentState!.checkManually();
     await tester.pumpAndSettle();
-    expect(
-      find.text('Miaugic 1.10.0 disponível. Entre no GitHub para baixar.'),
-      findsOneWidget,
-    );
+    expect(find.text('Miaugic 1.10.0 disponível.'), findsOneWidget);
     expect(opened, hasLength(1));
   });
-  testWidgets('manual failure offers Releases without opening it by itself', (
+  testWidgets('manual failure does not redirect out of the app', (
     tester,
   ) async {
     final key = GlobalKey<MiaugicUpdateCheckState>();
@@ -208,9 +199,9 @@ void main() {
             readPackage: () async => _installed(),
             fetchManifest: (_) async => throw StateError('offline'),
           ),
-          openApk: (uri) async {
-            opened.add(uri);
-            return true;
+          downloadApk: (release) async {
+            opened.add(release.apkUrl);
+            return 'installer';
           },
           child: const Scaffold(body: Text('Mesão')),
         ),
@@ -221,11 +212,10 @@ void main() {
     await key.currentState!.checkManually();
     await tester.pumpAndSettle();
     expect(opened, isEmpty);
-    await tester.tap(find.text('Abrir Releases'));
-    await tester.pumpAndSettle();
+    expect(find.text('Abrir Releases'), findsNothing);
     expect(
-      opened.single.toString(),
-      'https://github.com/claralimasilva/miaugic/releases',
+      find.text('Não foi possível verificar a atualização.'),
+      findsOneWidget,
     );
   });
 }

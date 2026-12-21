@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
+
+import 'victory_cloud_dialog.dart';
 
 const miaugicProductionPackage = 'com.clara.miaugic.privatebeta';
 final miaugicUpdateManifest = Uri.parse(
@@ -219,12 +221,12 @@ class MiaugicUpdateCheck extends StatefulWidget {
     super.key,
     required this.updater,
     required this.child,
-    this.openApk,
+    this.downloadApk,
   });
 
   final MiaugicAppUpdater updater;
   final Widget child;
-  final Future<bool> Function(Uri)? openApk;
+  final Future<String?> Function(MiaugicUpdateRelease)? downloadApk;
 
   @override
   State<MiaugicUpdateCheck> createState() => MiaugicUpdateCheckState();
@@ -235,6 +237,9 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
   int? _notifiedCode;
   bool _checking = false;
   bool _manualRequested = false;
+  bool _downloading = false;
+  static const _enabled = bool.fromEnvironment('MIAUGIC_PRIVATE_UPDATE');
+  static const _channel = MethodChannel('com.clara.miaugic/apk_update');
 
   @override
   void initState() {
@@ -270,11 +275,11 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
         messenger.showSnackBar(
           SnackBar(
             content: Text(
-              'Miaugic ${release.version} disponível. Entre no GitHub para baixar.',
+              'Miaugic ${release.version} disponível.',
             ),
             action: SnackBarAction(
-              label: 'Abrir no GitHub',
-              onPressed: () => unawaited(_open(release.apkUrl)),
+              label: 'Baixar no app',
+              onPressed: () => unawaited(_download(release)),
             ),
           ),
         );
@@ -287,12 +292,6 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
               MiaugicUpdateStatus.unsupported => 'A busca de APK está disponível na versão oficial para Android.',
               _ => 'Não foi possível verificar a atualização.',
             }),
-            action: result.status == MiaugicUpdateStatus.unavailable
-                ? SnackBarAction(
-                    label: 'Abrir Releases',
-                    onPressed: () => unawaited(_open(miaugicReleases)),
-                  )
-                : null,
           ),
         );
       }
@@ -302,19 +301,80 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
     }
   }
 
-  Future<void> _open(Uri uri) async {
-    var opened = false;
-    try {
-      opened =
-          await (widget.openApk?.call(uri) ??
-              launchUrl(uri, mode: LaunchMode.externalApplication));
-    } catch (_) {
-      // The user can try again from the manual check.
+  Future<void> _download(MiaugicUpdateRelease release) async {
+    if (_downloading || !mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    if (!_enabled && widget.downloadApk == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Download privado ainda não configurado.')),
+      );
+      return;
     }
-    if (!mounted || opened) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('Não foi possível abrir o GitHub.')),
+    _downloading = true;
+    final progress = ValueNotifier<int?>(null);
+    messenger.hideCurrentSnackBar();
+    final status = messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(minutes: 6),
+        content: ValueListenableBuilder<int?>(
+          valueListenable: progress,
+          builder: (context, value, child) => Text(
+            value == null
+                ? 'Baixando Miaugic…'
+                : 'Baixando Miaugic… $value%',
+          ),
+        ),
+      ),
     );
+    var notice = 'Não foi possível baixar a atualização.';
+    try {
+      final injected = widget.downloadApk;
+      String? result;
+      if (injected != null) {
+        result = await injected(release);
+      } else {
+        final cloud = configuredVictoryCloud();
+        try {
+          if (cloud == null) throw StateError('Conta Miau indisponível.');
+          final token = await cloud.updateSessionToken();
+          _channel.setMethodCallHandler((call) async {
+            final value = call.arguments;
+            if (call.method == 'progress' && value is int) {
+              progress.value = value < 0 ? null : value;
+            }
+          });
+          result = await _channel.invokeMethod<String>('download', {
+            'origin': cloud.baseUrl.toString(),
+            'token': token,
+            'key': cloud.publishableKey,
+            'version': release.version,
+            'code': release.versionCode,
+          });
+        } finally {
+          cloud?.httpClient.close();
+        }
+      }
+      notice = result == 'permission'
+          ? 'Autorize a instalação para o Miaugic no Android e tente de novo.'
+          : '';
+    } on PlatformException catch (error) {
+      if (error.code == 'not_entitled') {
+        notice = 'Esta Conta Miau não tem acesso ao APK privado.';
+      }
+    } on StateError {
+      notice = 'Entre na Conta Miau pelo troféu para baixar.';
+    } catch (_) {
+      // Never show token, request or server body in this UI.
+    } finally {
+      _channel.setMethodCallHandler(null);
+      status.close();
+      unawaited(status.closed.then((_) => progress.dispose()));
+      _downloading = false;
+    }
+    if (mounted && notice.isNotEmpty) {
+      messenger.showSnackBar(SnackBar(content: Text(notice)));
+    }
   }
 
   @override

@@ -12,6 +12,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val apkUpdate = ApkUpdate(this)
     private var accountChannel: MethodChannel? = null
     private var pendingAccountCallback: String? = null
 
@@ -25,6 +26,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         resultsBackup.attach(flutterEngine)
+        apkUpdate.attach(flutterEngine)
         acceptAccountCallback(intent)
         accountChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -67,6 +69,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        apkUpdate.detach()
         resultsBackup.detach()
         accountChannel?.setMethodCallHandler(null)
         accountChannel = null
