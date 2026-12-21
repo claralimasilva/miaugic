@@ -54,9 +54,10 @@ void main() {
     testWidgets('cue stays in the affected seat and clears: $landscape', (
       tester,
     ) async {
+      final match = landscape ? 6 : 0;
       SharedPreferences.setMockInitialValues({
         'miaugic.mesao.v1':
-            '{"table":{"startingLife":1,"players":['
+            '{"table":{"startingLife":1,"match":$match,"players":['
             '{"life":1,"poison":0,"damage":{}},'
             '{"life":1,"poison":0,"damage":{}},'
             '{"life":1,"poison":0,"damage":{}},'
@@ -106,7 +107,7 @@ void main() {
       expect(tester.widget<Text>(_seat('life', 1)).data, '-1');
       expect(
         tester.widget<Text>(cue).data!.replaceAll("\n", " "),
-        mesaZeroLifePhrase(1),
+        mesaZeroLifePhrase(1, match: match),
       );
       await tester.longPress(plus);
       await tester.pumpAndSettle();

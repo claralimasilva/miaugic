@@ -1471,6 +1471,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   Widget _normalSeat(int index) => _Seat(
+    match: _table.match,
     number: index + 1,
     name: _playerNames[index],
     color: _seats[index],
@@ -1745,6 +1746,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
 class _Seat extends StatelessWidget {
   const _Seat({
     required this.number,
+    required this.match,
     required this.name,
     required this.color,
     required this.player,
@@ -1764,7 +1766,7 @@ class _Seat extends StatelessWidget {
     required this.toggleArtTools,
   });
 
-  final int number;
+  final int number, match;
   final String? name;
   final Color color;
   final _Player player;
@@ -1976,7 +1978,7 @@ class _Seat extends StatelessWidget {
                           ? MesaZeroLifeCue(
                               seat: number,
                               life: player.life,
-                              match: _table.match,
+                              match: match,
                             )
                           : Semantics(
                               label: 'Vida do jogador $number: ${player.life}',
@@ -2061,7 +2063,7 @@ class _Seat extends StatelessWidget {
                   ? MesaZeroLifeCue(
                       seat: number,
                       life: player.life,
-                      match: _table.match,
+                      match: match,
                     )
                   : Semantics(
                       label: 'Vida do jogador $number: ${player.life}',
