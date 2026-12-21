@@ -39,6 +39,7 @@ class MesaCardArt {
     this.image,
     this.source,
     this.catalogName,
+    this.editionName,
   );
 
   static MesaCardArt? fromJson(Object? value) {
@@ -57,7 +58,9 @@ class MesaCardArt {
           name.length <= 180 &&
           artist.trim().isNotEmpty &&
           artist.length <= 180) {
-        final canonical = (value as Map)['catalogName'];
+        final row = value as Map;
+        final canonical = row['catalogName'];
+        final edition = row['editionName'];
         return MesaCardArt._(
           name.trim(),
           artist.trim(),
@@ -68,6 +71,11 @@ class MesaCardArt {
                   canonical.length <= 180
               ? canonical.trim()
               : name.trim(),
+          edition is String &&
+                  edition.trim().isNotEmpty &&
+                  edition.length <= 180
+              ? edition.trim()
+              : null,
         );
       }
     }
@@ -75,6 +83,7 @@ class MesaCardArt {
   }
 
   final String name, artist, catalogName;
+  final String? editionName;
   final Uri image, source;
 
   Map<String, String> toJson() => {
@@ -139,7 +148,10 @@ class MesaArtSearch {
     }
   }
 
-  Future<List<MesaCardArt>> search(String text) async {
+  Future<List<MesaCardArt>> search(
+    String text, {
+    bool catalog = false,
+  }) async {
     final name = text
         .trim()
         .replaceAll(RegExp(r'[\x00-\x1f"\\]'), ' ')
@@ -148,7 +160,7 @@ class MesaArtSearch {
     if (name.runes.length < 2 || name.runes.length > 80) {
       throw const MesaArtSearchProblem('Digite de 2 a 80 caracteres do nome.');
     }
-    final key = name.toLowerCase();
+    final key = '${catalog ? 'catalog' : 'art'}:${name.toLowerCase()}';
     final now = _now();
     final cached = _cache.remove(key);
     if (cached != null &&
@@ -170,11 +182,13 @@ class MesaArtSearch {
     }
 
     final uri = Uri.https('api.scryfall.com', '/cards/search', {
-      'q': 'name:"$name" (is:commander OR t:planeswalker) lang:any',
+      'q': catalog
+          ? 'name:"$name" (lang:pt OR lang:en)'
+          : 'name:"$name" (is:commander OR t:planeswalker) lang:any',
       'unique': 'cards',
     });
     _nextRequest = now.add(const Duration(milliseconds: 150));
-    final future = _search(uri);
+    final future = _search(uri, exactName: catalog ? name : null);
     _pending = future;
     _pendingKey = key;
     try {
@@ -188,7 +202,7 @@ class MesaArtSearch {
     }
   }
 
-  Future<List<MesaCardArt>> _search(Uri uri) async {
+  Future<List<MesaCardArt>> _search(Uri uri, {String? exactName}) async {
     final response = await _get(uri, const {
       'User-Agent':
           'Miaugic/0.1 (Magic life counter; github.com/claralimasilva/miaugic)',
@@ -210,6 +224,9 @@ class MesaArtSearch {
     final json = jsonDecode(utf8.decode(response.bodyBytes));
     if (json case {'object': 'list', 'data': final List rows}) {
       final result = <MesaCardArt>[];
+      final exact = <MesaCardArt>[];
+      final editions = <Uri>{};
+      final match = exactName?.toLowerCase();
       for (final row in rows) {
         if (row is! Map || row['scryfall_uri'] is! String) continue;
         final faces = row['card_faces'];
@@ -231,12 +248,23 @@ class MesaArtSearch {
             'image': (part['image_uris'] as Map)['art_crop'],
             'source': row['scryfall_uri'],
             'catalogName': row['name'],
+            if (exactName != null) 'editionName': row['set_name'],
           });
-          if (art != null) result.add(art);
-          if (result.length == 8) return List.unmodifiable(result);
+          if (art == null) continue;
+          if (match == null) {
+            result.add(art);
+            if (result.length == 8) return List.unmodifiable(result);
+          } else if (editions.add(art.source)) {
+            if (art.name.toLowerCase() == match ||
+                art.catalogName.toLowerCase() == match) {
+              exact.add(art);
+            } else if (result.length < 8) {
+              result.add(art);
+            }
+          }
         }
       }
-      return List.unmodifiable(result);
+      return List.unmodifiable([...exact, ...result].take(8));
     }
     throw const MesaArtSearchProblem('Resposta inválida do Scryfall.');
   }
