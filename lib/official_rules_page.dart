@@ -707,8 +707,7 @@ class _RuleTextState extends State<_RuleText> {
       ],
       if (_failure case final failure?) ...[
         Text(switch (failure) {
-          _TranslationStage.checking =>
-            'A verificação automática falhou. Você ainda pode preparar o português por Wi-Fi.',
+          _TranslationStage.checking => 'A verificação automática falhou. Você ainda pode preparar o português por Wi-Fi.',
           _TranslationStage.downloading => 'O download dos arquivos de idioma falhou. O original segue disponível.',
           _TranslationStage.translating =>
             'Os arquivos de idioma estão disponíveis, mas a tradução falhou.',
