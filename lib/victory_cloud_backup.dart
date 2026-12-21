@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:http/http.dart' as http;
 
 import 'mesa_results.dart';
@@ -40,6 +41,8 @@ class VictoryCloudBackup {
   ({String id, String email})? _identity;
   String? get email => _identity?.email;
   int _epoch = 0;
+  final _ligaScope = ValueNotifier<Object>(Object());
+  ValueListenable<Object> get ligaAccountScope => _ligaScope;
   DateTime? _expiresAt;
 
   Uri begin() {
@@ -92,7 +95,9 @@ class VictoryCloudBackup {
 
   void _accept(Map<String, dynamic> session) {
     final user = session['user'] as Map;
-    _identity = (id: user['id'] as String, email: user['email'] as String);
+    final id = user['id'] as String;
+    if (_identity?.id != id) _ligaScope.value = Object();
+    _identity = (id: id, email: user['email'] as String);
     _accessToken = session['access_token'] as String;
     _expiresAt = DateTime.now().add(
       Duration(seconds: (session['expires_in'] as num).toInt()),
@@ -151,6 +156,8 @@ class VictoryCloudBackup {
     _accessToken = null;
     _expiresAt = null;
     _identity = null;
+    _ligaReadiness = null;
+    _ligaScope.value = Object();
   }
 
   Future<void> signOut() {
@@ -163,6 +170,7 @@ class VictoryCloudBackup {
   void close() {
     _resetMemory();
     httpClient.close();
+    _ligaScope.dispose();
   }
 
   Future<http.Response> _request(
@@ -223,9 +231,38 @@ class VictoryCloudBackup {
     return http.Response.bytes(bytes, streamed.statusCode);
   }
 
+  ({int epoch, String owner, DateTime until, bool allowed})? _ligaReadiness;
+
+  Future<bool> ligaMagicPilotReady() async {
+    if (!const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') ||
+        !const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED')) {
+      return false;
+    }
+    final active = await _session();
+    final cached = _ligaReadiness;
+    final now = DateTime.now();
+    if (cached != null &&
+        cached.epoch == active.epoch &&
+        cached.owner == active.owner &&
+        now.isBefore(cached.until)) {
+      return cached.allowed;
+    }
+    final result = await ligaMagicPrice({'mode': 'pilot_access'});
+    if (_epoch != active.epoch || _identity?.id != active.owner) return false;
+    final allowed = result is Map && result['available'] == true;
+    _ligaReadiness = (
+      epoch: active.epoch,
+      owner: active.owner,
+      until: DateTime.now().add(Duration(seconds: allowed ? 45 : 10)),
+      allowed: allowed,
+    );
+    return allowed;
+  }
+
   Future<Object?> ligaMagicPrice(Map<String, String> card) async {
     if (!const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') ||
-        (card['mode'] == 'cheapest_edition' &&
+        ((card['mode'] == 'cheapest_edition' ||
+                card['mode'] == 'pilot_access') &&
             !const bool.fromEnvironment(
               'MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED',
             ))) {

@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -124,6 +125,16 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _history = MesaHistory();
   final _results = MesaMatchResults();
   final _cloud = _supportsResultsBackup ? configuredVictoryCloud() : null;
+
+  ValueListenable<Object>? get ligaMagicAccountScope =>
+      _cloud?.ligaAccountScope;
+
+  Future<bool> canUseLigaMagicPilot() async {
+    final cloud = _cloud;
+    if (!mounted || cloud == null) return false;
+    final allowed = await cloud.ligaMagicPilotReady();
+    return mounted && allowed;
+  }
 
   Future<Object?> lookupLowestLigaMagicPrice(Map<String, String> card) async {
     final cloud = _cloud;
@@ -1057,9 +1068,6 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       useSafeArea: true,
       builder: (_) => MesaArtSheet(
         search: _artSearch,
-        ligaPrice: const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED')
-            ? _cloud?.ligaMagicPrice
-            : null,
         seats: _table.players.length,
         selected: _seatArt,
         partners: _partnerArt,
@@ -1463,6 +1471,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   Widget _normalSeat(int index) => _Seat(
+    match: _table.match,
     number: index + 1,
     name: _playerNames[index],
     color: _seats[index],
@@ -1737,6 +1746,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
 class _Seat extends StatelessWidget {
   const _Seat({
     required this.number,
+    required this.match,
     required this.name,
     required this.color,
     required this.player,
@@ -1756,7 +1766,7 @@ class _Seat extends StatelessWidget {
     required this.toggleArtTools,
   });
 
-  final int number;
+  final int number, match;
   final String? name;
   final Color color;
   final _Player player;
@@ -1965,7 +1975,11 @@ class _Seat extends StatelessWidget {
                     child: FractionallySizedBox(
                       widthFactor: player.life <= 0 ? .66 : .55,
                       child: player.life <= 0
-                          ? MesaZeroLifeCue(seat: number, life: player.life)
+                          ? MesaZeroLifeCue(
+                              seat: number,
+                              life: player.life,
+                              match: match,
+                            )
                           : Semantics(
                               label: 'Vida do jogador $number: ${player.life}',
                               excludeSemantics: true,
@@ -2046,7 +2060,11 @@ class _Seat extends StatelessWidget {
               width: bounds.maxWidth * (player.life <= 0 ? .69 : .55),
               height: bounds.maxHeight * (player.life <= 0 ? .70 : .87),
               child: player.life <= 0
-                  ? MesaZeroLifeCue(seat: number, life: player.life)
+                  ? MesaZeroLifeCue(
+                      seat: number,
+                      life: player.life,
+                      match: match,
+                    )
                   : Semantics(
                       label: 'Vida do jogador $number: ${player.life}',
                       excludeSemantics: true,

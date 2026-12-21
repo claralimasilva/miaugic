@@ -19,6 +19,7 @@ class LigaMagicDialog extends StatefulWidget {
     required this.lookup,
     required this.open,
     this.cheapestEdition = false,
+    this.authorize,
     this.setSymbol,
   });
 
@@ -27,6 +28,7 @@ class LigaMagicDialog extends StatefulWidget {
   final LigaPriceLookup? lookup;
   final Future<void> Function(Uri) open;
   final bool cheapestEdition;
+  final Future<bool> Function()? authorize;
 
   /// Receives the selected set code, not the printing originally displayed.
   /// The resolver should only consult an authoritative, already cached icon.
@@ -40,12 +42,42 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
   String _finish = 'normal';
   bool _loading = false;
   String? _message;
+  late bool _authorized = widget.authorize == null;
+  bool _checking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final authorize = widget.authorize;
+    if (widget.lookup == null || authorize == null) return;
+    _checking = true;
+    _checkAccess(authorize);
+  }
+
+  Future<void> _checkAccess(Future<bool> Function() authorize) async {
+    var allowed = false;
+    try {
+      allowed = await authorize();
+    } catch (_) {
+      // Link-only mode for guests, expired sessions and unavailable pilots.
+    }
+    if (mounted) {
+      setState(() {
+        _checking = false;
+        _authorized = allowed;
+      });
+    }
+  }
+
   ({String code, String number, String name})? _edition;
   Future<String?>? _setGlyph;
+  DateTime? _observedAt;
+  bool _stale = false;
 
   Future<void> _estimate() async {
     final lookup = widget.lookup;
     final parts = widget.printing.pathSegments;
+    if (!_authorized) return;
     if ((!widget.cheapestEdition && parts.length < 3) || lookup == null) {
       return;
     }
@@ -53,9 +85,13 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
       _loading = true;
       _message = null;
       _edition = null;
+      _observedAt = null;
+      _stale = false;
     });
     String updated;
     ({String code, String number, String name})? selected;
+    DateTime? observedAt;
+    var stale = false;
     try {
       final data = await lookup({
         'name': widget.catalogName,
@@ -77,6 +113,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
       }
       final value = data['priceCents'];
       if (widget.cheapestEdition) {
+        observedAt = DateTime.parse(data['observedAt'] as String);
+        stale = data['stale'] == true;
         if (data['mode'] != 'cheapest_edition' ||
             data['name'] != widget.catalogName ||
             data['finish'] != _finish) {
@@ -118,6 +156,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
       }
     } catch (_) {
       selected = null;
+      observedAt = null;
+      stale = false;
       updated = 'Preço indisponível. Confira as ofertas na LigaMagic.';
     }
     if (mounted) {
@@ -126,6 +166,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
         _loading = false;
         _message = updated;
         _edition = edition;
+        _observedAt = observedAt;
+        _stale = stale;
         _setGlyph = edition != null && widget.setSymbol == null
             ? ScryfallSetGlyphs.shared.resolve(edition.code)
             : null;
@@ -133,12 +175,23 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
     }
   }
 
+  String _referenceTime(BuildContext context, DateTime observedAt) {
+    final local = observedAt.toLocal();
+    final labels = MaterialLocalizations.of(context);
+    final date = labels.formatShortDate(local);
+    final time = labels.formatTimeOfDay(TimeOfDay.fromDateTime(local));
+    final description = _stale ? 'Referência anterior em cache' : 'Referência';
+    return '$description · $date, $time';
+  }
+
   @override
   Widget build(BuildContext context) {
     final parts = widget.printing.pathSegments;
     final hasPrinting = parts.length >= 3;
     final canEstimate =
-        (widget.cheapestEdition || hasPrinting) && widget.lookup != null;
+        (widget.cheapestEdition || hasPrinting) &&
+        widget.lookup != null &&
+        _authorized;
     final edition = _edition;
     return AlertDialog(
       title: Text(widget.displayName),
@@ -162,6 +215,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
                             _finish = finish;
                             _message = null;
                             _edition = null;
+                            _observedAt = null;
+                            _stale = false;
                           }),
                   ),
               ],
@@ -205,11 +260,15 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
                 ),
                 const Text('Guia de preços · não confirma oferta ou frete.'),
               ],
+            if (_observedAt case final date?)
+              Text(_referenceTime(context, date)),
             TextButton(
               onPressed: _loading ? null : _estimate,
               child: const Text('Consultar preço'),
             ),
-          ] else
+          ] else if (_checking)
+            const LinearProgressIndicator(semanticsLabel: 'Verificando acesso')
+          else
             const Text('Preço indisponível no app.'),
         ],
       ),

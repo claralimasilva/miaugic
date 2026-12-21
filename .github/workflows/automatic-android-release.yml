@@ -99,8 +99,17 @@ jobs:
         if: steps.prepare.outputs.eligible == 'true'
       - name: Build release APK without release-key access
         if: steps.prepare.outputs.eligible == 'true'
+        env:
+          LIGAMAGIC_PILOT_SETTING: ${{ vars.MIAUGIC_LIGAMAGIC_PILOT }}
         run: |
+          set -euo pipefail
+          liga_pilot=false
+          if [[ "$LIGAMAGIC_PILOT_SETTING" == true ]]; then
+            liga_pilot=true
+          fi
           bash scripts/build_release_apks.sh unsigned \
+            --dart-define=MIAUGIC_LIGAMAGIC_ENABLED="$liga_pilot" \
+            --dart-define=MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED="$liga_pilot" \
             --build-name='${{ steps.prepare.outputs.version }}' --build-number='${{ steps.prepare.outputs.version_code }}' \
             --dart-define=MIAUGIC_SUPABASE_URL=https://gpdlrimrskohvgcanuod.supabase.co \
             --dart-define=MIAUGIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_s_rss8MaInl5RhnhbaltRQ_ey0oqBMM \

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { bestQuoteFromReef, makeHandler, quoteFromReef } from "./handler.mjs";
+import { createReefCache } from "../_shared/reef_cache.mjs";
 const query = { name: "Lightning Bolt", edition: "M10", collectorNumber: "146", finish: "foil" };
 // Synthetic values in the shape observed in the public Lightning Bolt demo.
 const sample = { ok: true, data: {
@@ -76,27 +77,152 @@ test("best edition is a single exact card/finish; ties, unknown codes and duplic
   assert.equal(bestQuoteFromReef(allEditions, { name: "Raio X", finish: "foil" }).priceCents, null);
 });
 
-test("best mode defaults off; both finishes share one bounded upstream request", async () => {
-  const uid = "99999999-9999-4999-8999-999999999999";
-  const config = { enabled: true, key:"fixture-only", supabase:"https://fixture.supabase.co", anon:"fixture", allow:uid, budget:1 };
-  let used = 0;
-  const http = async (url, params) => {
-    if (url.endsWith("/auth/v1/user")) return Response.json({ id: uid });
-    used++;
-    assert.equal(params.headers.Authorization, undefined);
-    assert.deepEqual(JSON.parse(params.body), { game:"magic", card:"Lightning Bolt", offers_limit:0 });
-    return Response.json(allEditions);
-  };
-  const input = (finish, extra = {}) => new Request("https://fixture.supabase.co/functions/v1/miaugic-ligamagic-price", {
-    method: "POST", headers: { Authorization: "Bearer " + "T".repeat(40) },
+
+const uid = "99999999-9999-4999-8999-999999999999";
+const lease = "11111111-1111-4111-8111-111111111111";
+const observedAt = "2026-12-20T16:00:00.000Z";
+const config = {
+  enabled: true, bestEnabled: true, key: "fixture-only",
+  supabase: "https://fixture.supabase.co", anon: "fixture", allow: uid, budget: 1,
+};
+const reply = (body, status = 200) => Response.json(body, { status });
+const input = (finish = "foil", extra = {}, allowed = true) => new Request(
+  "https://fixture.supabase.co/functions/v1/miaugic-ligamagic-price", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + (allowed ? "T" : "D").repeat(40) },
     body: JSON.stringify({ mode: "cheapest_edition", name: "Lightning Bolt", finish, ...extra }),
+  },
+);
+function fakeStorage({ mode = "healthy", stale = null } = {}) {
+  let fetched = null, pending = false, calls = 0;
+  const fetcher = async (url, init) => {
+    calls++;
+    assert.equal(url.hostname, "fixture.supabase.co");
+    assert.equal(init.redirect, "error");
+    assert.ok(init.headers.apikey.startsWith("sb_secret_"));
+    const data = JSON.parse(init.body);
+    assert.match(data.p_card, /^[a-f0-9]{64}$/);
+    if (mode === "broken") return reply({ error: "storage" }, 503);
+    if (url.pathname.endsWith("miaugic_reef_claim")) {
+      if (mode === "cap") return reply({ state: "capped", quote: stale });
+      if (fetched) return reply({ state: "hit", quote: fetched });
+      if (pending) return reply({ state: "pending", quote: stale });
+      pending = true;
+      return reply({ state: "claimed", quote: stale, claimToken: lease });
+    }
+    assert.ok(url.pathname.endsWith("miaugic_reef_finish"));
+    assert.equal(data.p_token, lease);
+    pending = false;
+    if (mode === "fence") return reply(false);
+    fetched = data.p_quote === null ? null : { ...data.p_quote, observedAt };
+    return reply(true);
+  };
+  return { fetcher, calls: () => calls };
+}
+const cacheOf = (storage) => createReefCache({
+  url: config.supabase, secret: "sb_secret_fixture_only", fetcher: storage.fetcher,
+});
+function fakeTransport(onQuote) {
+  let calls = 0;
+  const http = async (url, params) => {
+    calls++;
+    if (url.endsWith("/auth/v1/user")) {
+      return reply({ id: params.headers.Authorization === "Bearer " + "T".repeat(40)
+        ? uid : "88888888-8888-4888-8888-888888888888" });
+    }
+    assert.equal(params.headers.Authorization, undefined);
+    assert.deepEqual(JSON.parse(params.body), {
+      game: "magic", card: "Lightning Bolt", offers_limit: 0,
+    });
+    return onQuote();
+  };
+  return { http, calls: () => calls };
+}
+
+test("two workers and both finishes share a fenced durable quote", async () => {
+  const storage = fakeStorage();
+  let upstreamCalls = 0;
+  let grant;
+  const provider = new Promise((resolve) => { grant = resolve; });
+  let reached;
+  const started = new Promise((resolve) => { reached = resolve; });
+  const transport = fakeTransport(() => {
+    upstreamCalls++;
+    reached();
+    return provider;
   });
-  assert.equal((await makeHandler(config, http)(input("foil"))).status, 503);
-  assert.equal(used, 0);
-  const handle = makeHandler({ ...config, bestEnabled: true }, http);
-  assert.equal((await handle(input("foil", { edition: "ABC" }))).status, 400);
-  const [normal, foil] = await Promise.all([handle(input("normal")), handle(input("foil"))]);
-  assert.equal((await normal.json()).priceCents, 750);
-  assert.equal((await foil.json()).priceCents, 300);
-  assert.equal(used, 1);
+  const a = makeHandler({ ...config, reefCache: cacheOf(storage) }, transport.http);
+  const b = makeHandler({ ...config, reefCache: cacheOf(storage) }, transport.http);
+  const r1 = a(input("both"));
+  await started;
+  assert.equal((await b(input("normal"))).status, 409);
+  grant(reply({
+    ...allEditions,
+    data: { ...allEditions.data, editions: [
+      ...allEditions.data.editions,
+      { edition_code: "NOR", number: "11", edition_name: "Other Normal",
+        price_guide: [{ finish: "Normal", min_brl: 2 }] },
+    ] },
+  }));
+  const paired = await (await r1).json();
+  assert.equal(paired.schema, 3);
+  const foil = paired.prices.foil;
+  const normal = await (await b(input("normal"))).json();
+  assert.deepEqual(paired.prices.normal.edition, normal.edition);
+  assert.equal(upstreamCalls, 1);
+  assert.deepEqual(foil.edition, { code: "ABC", number: "123", name: "First" });
+  assert.equal(foil.priceCents, 300);
+  assert.deepEqual(normal.edition, { code: "NOR", number: "11", name: "Other Normal" });
+  assert.equal(normal.priceCents, 200);
+  assert.equal(normal.observedAt, observedAt);
+  assert.equal(paired.observedAt, observedAt);
+  assert.equal(paired.stale, false);
+});
+
+test("pilot access verifies the account before touching durable storage or ReefAPI", async () => {
+  const storage = fakeStorage();
+  const transport = fakeTransport(() => assert.fail("must not call ReefAPI"));
+  const optIn = makeHandler({ ...config, reefCache: cacheOf(storage) }, transport.http);
+  const off = makeHandler({ ...config, enabled: false, reefCache: cacheOf(storage) }, transport.http);
+  assert.equal((await off(input("foil", { mode: "pilot_access" }))).status, 503);
+  assert.equal(transport.calls(), 0);
+  assert.equal((await optIn(input("foil", {}, false))).status, 403);
+  const request = () => new Request("https://fixture.supabase.co/prices", {
+    method: "POST", headers: { Authorization: "Bearer " + "T".repeat(40) },
+    body: JSON.stringify({ mode: "pilot_access" }),
+  });
+  assert.deepEqual(await (await optIn(request())).json(), { available: true });
+  const unconfigured = makeHandler(config, transport.http);
+  assert.deepEqual(await (await unconfigured(request())).json(), { available: false });
+  assert.equal((await unconfigured(input())).status, 503);
+  assert.equal(storage.calls(), 0);
+});
+
+test("hard cap, storage errors and stale fallback cannot bypass the budget", async () => {
+  const stale = {
+    normal: { priceCents: 100, edition: { code: "OLD", number: "3", name: "Old" } },
+    foil: { priceCents: null, edition: null },
+    observedAt,
+  };
+  for (const [mode, old, status] of [["broken", null, 503], ["cap", null, 429], ["cap", stale, 200]]) {
+    const storage = fakeStorage({ mode, stale: old });
+    const transport = fakeTransport(() => assert.fail("must not call ReefAPI"));
+    const handle = makeHandler({ ...config, reefCache: cacheOf(storage) }, transport.http);
+    const result = await handle(input("normal"));
+    assert.equal(result.status, status);
+    if (status === 200) {
+      const body = await result.json();
+      assert.equal(body.stale, true);
+      assert.equal(body.observedAt, observedAt);
+      assert.equal(body.priceCents, 100);
+    }
+  }
+  for (const mode of ["healthy", "fence"]) {
+    const storage = fakeStorage({ mode, stale });
+    const transport = fakeTransport(() => mode === "fence" ? reply(allEditions) : reply({}, 503));
+    const handle = makeHandler({ ...config, reefCache: cacheOf(storage) }, transport.http);
+    const body = await (await handle(input("normal"))).json();
+    assert.equal(body.stale, true);
+    assert.equal(body.priceCents, 100);
+  }
 });

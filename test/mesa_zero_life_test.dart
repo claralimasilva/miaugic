@@ -33,16 +33,31 @@ Future<void> _setup(WidgetTester tester, {required bool landscape}) async {
 void main() {
   test('each seat keeps a distinct playful line', () {
     expect({for (var i = 1; i <= 6; i++) mesaZeroLifePhrase(i)}, hasLength(6));
-    expect(mesaZeroLifePhrase(1), mesaZeroLifePhrase(1));
+    expect(mesaZeroLifePhrase(1), 'ACABOU O SACHÊ');
+  });
+
+  test('the same seat cycles through all 18 phrases in successive games', () {
+    final phrases = <String>{};
+    for (var match = 0; match < 18; match++) {
+      phrases.add(mesaZeroLifePhrase(1, match: match));
+      final seats = <String>{};
+      for (var seat = 1; seat <= 6; seat++) {
+        seats.add(mesaZeroLifePhrase(seat, match: match));
+      }
+      expect(seats, hasLength(6));
+    }
+    expect(phrases, hasLength(18));
+    expect(mesaZeroLifePhrase(1, match: 18), mesaZeroLifePhrase(1));
   });
 
   for (final landscape in [false, true]) {
     testWidgets('cue stays in the affected seat and clears: $landscape', (
       tester,
     ) async {
+      final match = landscape ? 6 : 0;
       SharedPreferences.setMockInitialValues({
         'miaugic.mesao.v1':
-            '{"table":{"startingLife":1,"players":['
+            '{"table":{"startingLife":1,"match":$match,"players":['
             '{"life":1,"poison":0,"damage":{}},'
             '{"life":1,"poison":0,"damage":{}},'
             '{"life":1,"poison":0,"damage":{}},'
@@ -92,7 +107,7 @@ void main() {
       expect(tester.widget<Text>(_seat('life', 1)).data, '-1');
       expect(
         tester.widget<Text>(cue).data!.replaceAll("\n", " "),
-        mesaZeroLifePhrase(1),
+        mesaZeroLifePhrase(1, match: match),
       );
       await tester.longPress(plus);
       await tester.pumpAndSettle();

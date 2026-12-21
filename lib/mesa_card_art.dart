@@ -113,6 +113,82 @@ class MesaArtSearch {
   Future<List<MesaCardArt>>? _pending;
   String? _pendingKey;
   DateTime? _nextRequest;
+  final _suggestionCache = <String, ({DateTime at, List<String> names})>{};
+  final _suggesting = <String, Future<List<String>>>{};
+
+  Future<List<String>> suggestCardNames(String text) async {
+    final name = text.trim();
+    if (name.runes.length < 3 ||
+        name.runes.length > 80 ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(name)) {
+      return const [];
+    }
+    final key = name.toLowerCase();
+    final now = _now();
+    final hit = _suggestionCache.remove(key);
+    if (hit != null && now.difference(hit.at) < const Duration(minutes: 20)) {
+      _suggestionCache[key] = hit;
+      return hit.names;
+    }
+    final pending = _suggesting[key];
+    if (pending != null) {
+      try {
+        return await pending;
+      } catch (_) {
+        return const [];
+      }
+    }
+    if (_suggesting.length >= 2 ||
+        _pending != null ||
+        (_nextRequest?.isAfter(now) ?? false)) {
+      return const [];
+    }
+    final future = _autocomplete(name);
+    _suggesting[key] = future;
+    try {
+      final names = await future;
+      _suggestionCache[key] = (at: _now(), names: names);
+      if (_suggestionCache.length > 16) {
+        _suggestionCache.remove(_suggestionCache.keys.first);
+      }
+      return names;
+    } catch (_) {
+      return const [];
+    } finally {
+      _suggesting.remove(key);
+    }
+  }
+
+  Future<List<String>> _autocomplete(String name) async {
+    final uri = Uri.https('api.scryfall.com', '/cards/autocomplete', {
+      'q': name,
+    });
+    final response = await _get(uri, const {
+      'User-Agent':
+          'Miaugic/0.1 (Magic life counter; github.com/claralimasilva/miaugic)',
+      'Accept': 'application/json;q=0.9,*/*;q=0.8',
+    }).timeout(const Duration(seconds: 5));
+    if (response.statusCode == 429) {
+      final wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 60;
+      _nextRequest = _now().add(Duration(seconds: math.max(60, wait)));
+      throw const MesaArtSearchProblem('Scryfall pediu uma pausa.');
+    }
+    if (response.statusCode != 200 || response.bodyBytes.length > 96 * 1024) {
+      throw const MesaArtSearchProblem('Sugestões indisponíveis.');
+    }
+    final result = jsonDecode(utf8.decode(response.bodyBytes));
+    if (result case {'object': 'catalog', 'data': final List values}) {
+      return List.unmodifiable(
+        values
+            .whereType<String>()
+            .map((name) => name.trim())
+            .where((name) => name.isNotEmpty && name.length <= 120)
+            .toSet()
+            .take(5),
+      );
+    }
+    throw const MesaArtSearchProblem('Sugestões inválidas.');
+  }
 
   static Future<http.Response> _fetch(
     Uri uri,
