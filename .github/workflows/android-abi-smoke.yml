@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: miaugic-abi-smoke-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
@@ -43,3 +47,4 @@ jobs:
           (cd smoke && sha256sum miaugic.apk > miaugic.apk.sha256)
           printf '{}\n' > smoke/version.json
           python3 scripts/verify_release_apks.py write smoke "${apksigner%/*}" com.clara.miaugic.privatebeta 1.2.3 2345 "${cert,,}"
+          stat --printf '%n: %s bytes\n' smoke/*.apk

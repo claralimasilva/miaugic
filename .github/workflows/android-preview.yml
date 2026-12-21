@@ -60,10 +60,10 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get --enforce-lockfile
+          flutter build apk --release --no-pub --target-platform android-arm64
           if [[ "${GITHUB_HEAD_REF:-}" == 'feat/miaugic-apks-por-processador' ]]; then
             (cd android && ./gradlew :app:testDebugUnitTest)
           fi
-          flutter build apk --release --no-pub --target-platform android-arm64
           mkdir -p preview-apk
           cp build/app/outputs/flutter-apk/app-release.apk preview-apk/Miaugic-Android-teste.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
