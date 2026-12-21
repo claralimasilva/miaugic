@@ -223,6 +223,45 @@ class VictoryCloudBackup {
     return http.Response.bytes(bytes, streamed.statusCode);
   }
 
+  Future<Object?> ligaMagicPrice(Map<String, String> card) async {
+    if (!const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED')) {
+      throw StateError('Consulta indisponível.');
+    }
+    if (baseUrl.scheme != 'https' ||
+        !RegExp(r'^[a-z0-9]+\.supabase\.co$').hasMatch(baseUrl.authority)) {
+      throw StateError('Consulta indisponível.');
+    }
+    final active = await _session();
+    final request =
+        http.Request(
+            'POST',
+            baseUrl.replace(path: '/functions/v1/miaugic-ligamagic-price'),
+          )
+          ..followRedirects = false
+          ..headers.addAll({
+            'apikey': publishableKey,
+            'Authorization': 'Bearer ${active.token}',
+            'Content-Type': 'application/json',
+          })
+          ..body = jsonEncode(card);
+    const timeout = Duration(seconds: 15);
+    final watch = Stopwatch()..start();
+    final result = await httpClient.send(request).timeout(timeout);
+    if (result.statusCode != 200) {
+      await result.stream.listen(null).cancel();
+      throw StateError('Consulta indisponível.');
+    }
+    final bytes = <int>[];
+    await for (final chunk in result.stream.timeout(timeout)) {
+      if (bytes.length + chunk.length > 8192 || watch.elapsed > timeout) {
+        throw const FormatException();
+      }
+      bytes.addAll(chunk);
+    }
+    if (_epoch != active.epoch) throw StateError('A sessão mudou.');
+    return jsonDecode(utf8.decode(bytes));
+  }
+
   Future<({String owner, String token, int epoch})> _session() async {
     if (!_hasFreshAccess) await restoreSession();
     final owner = _identity?.id;

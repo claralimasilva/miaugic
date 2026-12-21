@@ -981,6 +981,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       useSafeArea: true,
       builder: (_) => MesaArtSheet(
         search: _artSearch,
+        ligaPrice: const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED')
+            ? _cloud?.ligaMagicPrice
+            : null,
         seats: _table.players.length,
         selected: _seatArt,
         partners: _partnerArt,
