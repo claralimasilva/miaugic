@@ -229,10 +229,15 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         found == null) {
       return;
     }
-    final exact = found
-        .where((card) => card.catalogName == selected)
-        .firstOrNull;
-    if (exact != null) await _consult(exact);
+    final name = selected.trim().toLowerCase();
+    final exact = <String, MesaCardArt>{};
+    for (final card in found) {
+      if (card.catalogName.toLowerCase() == name ||
+          card.name.toLowerCase() == name) {
+        exact.putIfAbsent(card.catalogName, () => card);
+      }
+    }
+    if (exact.length == 1) await _consult(exact.values.single);
   }
 
   Future<void> _consult(MesaCardArt card) async {

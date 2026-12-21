@@ -226,3 +226,61 @@ test("hard cap, storage errors and stale fallback cannot bypass the budget", asy
     assert.equal(body.priceCents, 100);
   }
 });
+
+test("diagnostics classify failures without logging card, payload or credential", async () => {
+  for (const [expected, answer] of [
+    ["http_429", () => reply({ detail: "untrusted detail" }, 429)],
+    ["http_5xx", () => reply({}, 503)],
+    ["invalid_response", () => reply({ ok: true })],
+    ["no_valid_edition", () => reply({ ...allEditions, data: { ...allEditions.data, editions: [] } })],
+    ["title_mismatch", () => reply({ ...allEditions, data: { ...allEditions.data, card: { name: "Other" } } })],
+    ["timeout", () => { throw new DOMException("untrusted detail", "TimeoutError"); }],
+  ]) {
+    const storage = fakeStorage();
+    let reefCalls = 0;
+    const transport = fakeTransport(() => {
+      reefCalls++;
+      return answer();
+    });
+    const events = [];
+    const handler = makeHandler({
+      ...config, reefCache: cacheOf(storage),
+      reefDiagnostic: (...fields) => events.push(fields),
+    }, transport.http);
+    await handler(input("both"));
+    assert.deepEqual(events, [["reef_best_quote", expected]]);
+    assert.equal(reefCalls, 1);
+  }
+});
+
+test("one successful guide response after 12 simulated seconds fits the new deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const signals = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    const controller = new AbortController();
+    signals.push(ms);
+    setTimeout(() => controller.abort(new DOMException("Deadline", "TimeoutError")), ms);
+    return controller.signal;
+  });
+  let notifyStarted;
+  const started = new Promise((resolve) => { notifyStarted = resolve; });
+  let upstreamCalls = 0;
+  const storage = fakeStorage();
+  const handler = makeHandler({ ...config, reefCache: cacheOf(storage) }, async (url, params) => {
+    if (url.endsWith("/auth/v1/user")) return reply({ id: uid });
+    upstreamCalls++;
+    notifyStarted();
+    return new Promise((resolve, reject) => {
+      params.signal.addEventListener("abort", () => reject(params.signal.reason), { once: true });
+      setTimeout(() => resolve(reply(allEditions)), 12_000);
+    });
+  });
+  const pendingQuote = handler(input("both"));
+  await started;
+  assert.equal(signals.at(-1), 15_000);
+  t.mock.timers.tick(12_000);
+  const result = await pendingQuote;
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).prices.foil.priceCents, 300);
+  assert.equal(upstreamCalls, 1);
+});

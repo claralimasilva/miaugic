@@ -154,6 +154,13 @@ export function makeHandler(config, http = fetch, now = Date.now) {
     typeof durable?.claim === "function" && typeof durable?.finish === "function";
   const bestPending = new Map();
   const allow = new Set((config.allow || "").split(",").map((uid) => uid.trim().toLowerCase()).filter((uid) => uuid.test(uid)));
+  function report(outcome) {
+    try {
+      (config.reefDiagnostic ?? console.info)("reef_best_quote", outcome);
+    } catch {
+      // Diagnostics never affect pricing, storage or quota.
+    }
+  }
   async function getBest(cardKey, query) {
     // Storage errors abort before any provider request. The SQL claim atomically
     // reserves budget and grants one time-limited, fenced worker lease.
@@ -164,15 +171,32 @@ export function makeHandler(config, http = fetch, now = Date.now) {
     if (slot.state === "capped") return old ?? { status: 429, error: "pricing_limit" };
     if (slot.state !== "claimed" || !slot.claimToken) throw Error("missing lease");
     let pair;
+    let failure = "transport_error";
     try {
       const answer = await http(upstream, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(9000),
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
         headers: { "Content-Type": "application/json", "x-api-key": config.key },
         body: JSON.stringify({ game: "magic", card: query.name, offers_limit: 0 }),
       });
-      if (!answer.ok) throw Error("provider unavailable");
-      pair = fromPriceGuide(await readJson(answer, 512 * 1024), query.name);
-    } catch {
+      if (!answer.ok) {
+        failure = answer.status === 429 ? "http_429"
+          : answer.status >= 500 ? "http_5xx"
+          : answer.status >= 400 ? "http_4xx" : "http_other";
+        throw Error("provider unavailable");
+      }
+      failure = "invalid_response";
+      const payload = await readJson(answer, 512 * 1024);
+      pair = fromPriceGuide(payload, query.name);
+      if (pair.normal.priceCents === null && pair.foil.priceCents === null) {
+        const canonical = (value) => safeLabel(value).toLowerCase();
+        const card = payload.data?.card;
+        report([card?.name, card?.name_en].some((value) =>
+          canonical(value) === canonical(query.name))
+          ? "no_valid_edition" : "title_mismatch");
+      }
+    } catch (error) {
+      report(error?.name === "TimeoutError" || error?.name === "AbortError"
+        ? "timeout" : failure);
       // The durable reservation is never refunded. Do not return uncommitted data.
       await durable.finish(cardKey, slot.claimToken, null).catch(() => {});
       return old ?? { status: 503, error: "pricing_unavailable" };

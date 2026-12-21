@@ -268,13 +268,64 @@ jobs:
           [[ "$current" == "$TESTED_SHA" ]] || { echo "::error::Main moved; leaving the completed draft unpublished."; exit 1; }
           [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == true ]]
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+      - name: Reverify the published private release before mirroring
+        if: vars.MIAUGIC_PUBLIC_MIRROR_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == claralimasilva/miaugic ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == true ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$TESTED_SHA" ]]
+          tag="v$VERSION"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" == "$TESTED_SHA" ]]
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease |
+            jq -e --arg tag "$tag" '.tagName == $tag and (.isDraft | not) and (.isPrerelease | not)'
+          verified="$RUNNER_TEMP/miaugic-private-verified"
+          mkdir "$verified"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$verified" \
+            --pattern miaugic.apk --pattern miaugic-arm64-v8a.apk --pattern miaugic-armeabi-v7a.apk \
+            --pattern miaugic-x86_64.apk --pattern miaugic.apk.sha256 --pattern version.json --pattern apk-variants.json
+          cmp dist/version.json "$verified/version.json"
+          (cd "$verified" && sha256sum --check --strict miaugic.apk.sha256)
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          [[ -x "$apksigner" ]]
+          cert="${CERT_SHA256//:/}"
+          python3 scripts/verify_release_apks.py check "$verified" "${apksigner%/*}" "$PACKAGE" "$VERSION" "$VERSION_CODE" "${cert,,}"
+      - name: Get a Downloads-only installation token
+        if: vars.MIAUGIC_PUBLIC_MIRROR_ENABLED == 'true'
+        id: mirror-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.MIAUGIC_MIRROR_APP_ID }}
+          private-key: ${{ secrets.MIAUGIC_MIRROR_APP_PRIVATE_KEY }}
+          owner: claralimasilva
+          repositories: miaugic-downloads
+          permission-contents: write
+      - name: Mirror verified APKs to the public downloads repo
+        if: vars.MIAUGIC_PUBLIC_MIRROR_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ steps.mirror-token.outputs.token }}
+          PRIVATE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?missing mirror token}"
+          [[ "$(GH_TOKEN="$PRIVATE_TOKEN" gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$TESTED_SHA" ]]
+          unset PRIVATE_TOKEN
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          cert="${CERT_SHA256//:/}"
+          python3 scripts/mirror_release.py "$RUNNER_TEMP/miaugic-private-verified" "v$VERSION" "$VERSION_CODE" "${cert,,}" "${apksigner%/*}"
       - name: Advance the metadata-only version feed
+        if: vars.MIAUGIC_PUBLIC_MIRROR_ENABLED == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           : "${PACKAGE:?missing production package}" "${VERSION:?}" "${VERSION_CODE:?}" "${CERT_SHA256:?}" "${TESTED_SHA:?}"
           tag="v$VERSION"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$TESTED_SHA" ]]
           # Re-download what's actually available in the stable release. This
           # also recovers a feed update on a rerun without rewriting a release.
           published="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName)"

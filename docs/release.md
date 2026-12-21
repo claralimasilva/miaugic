@@ -53,3 +53,9 @@ Quando o checkout testado ainda é exatamente o HEAD de `main`, os APKs são con
 - `version.json`, com `version`, `versionCode` e `apkUrl`, no caminho `releases/latest/download/version.json` que o app consulta. O manifesto também identifica o commit e o certificado da versão.
 
 As releases ficam serializadas e nunca sobrescrevem arquivos de uma release publicada. Uma tentativa repetida do mesmo commit não publica outra cópia. Se uma execução deixar um rascunho incompleto, confirme que ele realmente não foi público, exclua apenas esse rascunho e rode novamente o workflow, desde que o commit ainda seja `main`. Não reutilize uma tag já publicada, não troque o certificado e não baixe o código Android da versão.
+
+## Espelho público de downloads (opcional)
+
+A automação não precisa de outro build. Antes de avançar o feed, ela revalida os APKs baixados da release estável privada e publica apenas os quatro binários no repositório público separado `claralimasilva/miaugic-downloads`. Nunca publica ZIP de Actions, certificado, checksums, manifestos, logs ou código privado. O GitHub exibe ZIP/tar de código automaticamente em Releases: são somente do repositório público de downloads, não deste repositório.
+
+Para habilitar, a dona deve criar um GitHub App com **Contents: read/write** e nenhuma outra permissão elevada, instalá-lo somente em `miaugic-downloads` e configurar `MIAUGIC_MIRROR_APP_ID` e o segredo `MIAUGIC_MIRROR_APP_PRIVATE_KEY` no ambiente protegido `miaugic-private-beta`. Só depois habilite `MIAUGIC_PUBLIC_MIRROR_ENABLED=true`. Não cole a chave em chat ou workflow. Sem essa configuração, a release privada continua normal, mas o feed não avança automaticamente. Um rascunho incompleto criado pela automação pode ser retomado se os assets existentes conferirem; qualquer divergência bloqueia a operação, sem apagar nem sobrescrever nada.
