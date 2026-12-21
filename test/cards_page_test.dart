@@ -166,7 +166,7 @@ void main() {
   }, skip: kIsWeb);
 
   testWidgets('explicit inline choice gets both finishes once', (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = const Size(650, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);

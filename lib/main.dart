@@ -41,8 +41,8 @@ class _MiaugicAppState extends State<MiaugicApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Miaugic',
     debugShowCheckedModeBanner: false,
-    theme: miauTheme(Brightness.light, palette: MiauPalette.lavender),
-    darkTheme: miauTheme(Brightness.dark, palette: MiauPalette.lavender),
+    theme: miauTheme(Brightness.light, palette: MiauPalette.original),
+    darkTheme: miauTheme(Brightness.dark, palette: MiauPalette.original),
     themeMode: _mode,
     supportedLocales: const [Locale('pt', 'BR'), Locale('en')],
     locale: const Locale('pt', 'BR'),
