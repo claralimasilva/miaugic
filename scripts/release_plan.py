@@ -6,6 +6,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from verify_release_apks import LEGACY_ASSETS, RELEASE_ASSETS
+
 SEMVER = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 LIMIT = 2_100_000_000
 ID = re.compile(r"[0-9a-f]{40}")
@@ -44,7 +46,7 @@ def verified_previous(release, payload, tagged, repo, cert):
     tag = release["tag_name"]
     manifest_asset = next((a for a in release["assets"] if a["name"] == "version.json"), None)
     assets = {a["name"]: a for a in release["assets"]}
-    if set(assets) != {"miaugic.apk", "miaugic.apk.sha256", "version.json"} or any(
+    if len(assets) != len(release["assets"]) or set(assets) not in (LEGACY_ASSETS, RELEASE_ASSETS) or any(
         a.get("state") != "uploaded" or not isinstance(a.get("size"), int) or a["size"] <= 0
         for a in assets.values()
     ):

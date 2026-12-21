@@ -91,8 +91,6 @@ internal class ApkUpdate(private val activity: MainActivity) {
 
     private fun releaseAsset(version: String): Asset {
         val tag = "v$version"
-        val name = "Miaugic-$tag.apk"
-        val expectedUrl = URI("https://github.com/claralimasilva/miaugic-downloads/releases/download/$tag/$name")
         val connection = connect(URI("https://api.github.com/repos/claralimasilva/miaugic-downloads/releases/tags/$tag"))
         try {
             connection.setRequestProperty("Accept", "application/vnd.github+json")
@@ -111,8 +109,11 @@ internal class ApkUpdate(private val activity: MainActivity) {
             check(release.getString("tag_name") == tag && !release.getBoolean("draft") &&
                 !release.getBoolean("prerelease"))
             val assets = release.getJSONArray("assets")
-            val asset = (0 until assets.length()).map { assets.getJSONObject(it) }
-                .single { it.optString("name") == name }
+            val entries = (0 until assets.length()).map { assets.getJSONObject(it) }
+            val selected = selectApkAsset(tag, Build.SUPPORTED_ABIS.asList(), entries.map { it.optString("name") })
+            val asset = entries[selected]
+            val name = asset.getString("name")
+            val expectedUrl = URI("https://github.com/claralimasilva/miaugic-downloads/releases/download/$tag/$name")
             check(asset.getString("state") == "uploaded" && asset.getString("browser_download_url") == expectedUrl.toString())
             val digest = asset.getString("digest")
             check(digest.startsWith("sha256:") && DIGEST.matches(digest.removePrefix("sha256:")))

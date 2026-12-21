@@ -38,7 +38,9 @@ No Android, **Traduzir com Google** usa [tradução do Google no dispositivo](ht
 
 ## Instalação e desenvolvimento
 
-Os APKs oficiais do Miaugic ficam em [Releases](https://github.com/claralimasilva/miaugic/releases). O repositório é privado: entre no GitHub com uma conta autorizada para acessar o download. O app pode avisar sobre novas versões, mas só abre o download a pedido; a instalação é confirmada no Android.
+Baixe o Miaugic em [Releases oficiais](https://github.com/claralimasilva/miaugic-downloads/releases/latest). Para a maioria dos celulares atuais, escolha **ARM64**. Se não souber qual escolher, use o **universal**.
+
+No app, vá em **Ajustes → Atualizar**. O Miaugic baixa o APK compatível com o aparelho, quando disponível, e abre o instalador do Android para você confirmar. Para manter seus dados, atualize por cima, sem desinstalar.
 
 Se você usava um dos betas antigos, abra a instalação antiga antes de desinstalar. O Android não migra o histórico para a nova instalação automaticamente. Se o troféu oferecer **Exportar vitórias**, salve o JSON e importe na versão estável.
 
