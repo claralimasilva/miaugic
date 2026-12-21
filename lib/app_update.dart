@@ -313,20 +313,30 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
     }
     _downloading = true;
     final progress = ValueNotifier<int?>(null);
-    messenger.hideCurrentSnackBar();
-    final status = messenger.showSnackBar(
-      SnackBar(
-        duration: const Duration(minutes: 6),
-        content: ValueListenableBuilder<int?>(
-          valueListenable: progress,
-          builder: (context, value, child) => Text(
-            value == null
-                ? 'Baixando Miaugic…'
-                : 'Baixando Miaugic… $value%',
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final dialog = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: Text('Baixando Miaugic ${release.version}'),
+          content: ValueListenableBuilder<int?>(
+            valueListenable: progress,
+            builder: (context, value, child) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(
+                  value: value == null ? null : value / 100,
+                ),
+                if (value != null) Text('$value%'),
+              ],
+            ),
           ),
         ),
       ),
     );
+    unawaited(navigator.push<void>(dialog));
     var notice = 'Não foi possível baixar a atualização.';
     try {
       final injected = widget.downloadApk;
@@ -368,8 +378,8 @@ class MiaugicUpdateCheckState extends State<MiaugicUpdateCheck>
       // Never show token, request or server body in this UI.
     } finally {
       _channel.setMethodCallHandler(null);
-      status.close();
-      unawaited(status.closed.then((_) => progress.dispose()));
+      if (dialog.isActive) navigator.removeRoute(dialog);
+      unawaited(dialog.completed.then((_) => progress.dispose()));
       _downloading = false;
     }
     if (mounted && notice.isNotEmpty) {
