@@ -252,3 +252,35 @@ test("diagnostics classify failures without logging card, payload or credential"
     assert.equal(reefCalls, 1);
   }
 });
+
+test("one successful guide response after 12 simulated seconds fits the new deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const signals = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    const controller = new AbortController();
+    signals.push(ms);
+    setTimeout(() => controller.abort(new DOMException("Deadline", "TimeoutError")), ms);
+    return controller.signal;
+  });
+  let notifyStarted;
+  const started = new Promise((resolve) => { notifyStarted = resolve; });
+  let upstreamCalls = 0;
+  const storage = fakeStorage();
+  const handler = makeHandler({ ...config, reefCache: cacheOf(storage) }, async (url, params) => {
+    if (url.endsWith("/auth/v1/user")) return reply({ id: uid });
+    upstreamCalls++;
+    notifyStarted();
+    return new Promise((resolve, reject) => {
+      params.signal.addEventListener("abort", () => reject(params.signal.reason), { once: true });
+      setTimeout(() => resolve(reply(allEditions)), 12_000);
+    });
+  });
+  const pendingQuote = handler(input("both"));
+  await started;
+  assert.equal(signals.at(-1), 15_000);
+  t.mock.timers.tick(12_000);
+  const result = await pendingQuote;
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).prices.foil.priceCents, 300);
+  assert.equal(upstreamCalls, 1);
+});

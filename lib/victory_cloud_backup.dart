@@ -285,7 +285,11 @@ class VictoryCloudBackup {
             'Content-Type': 'application/json',
           })
           ..body = jsonEncode(card);
-    const timeout = Duration(seconds: 15);
+    // Best-edition pricing includes Edge auth, a 15s Reef call and up to
+    // three short database operations. Keep readiness and legacy unchanged.
+    final timeout = Duration(
+      seconds: card['mode'] == 'cheapest_edition' ? 30 : 15,
+    );
     final watch = Stopwatch()..start();
     final result = await httpClient.send(request).timeout(timeout);
     if (result.statusCode != 200) {

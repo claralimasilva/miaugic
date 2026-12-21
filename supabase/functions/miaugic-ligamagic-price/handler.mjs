@@ -174,7 +174,7 @@ export function makeHandler(config, http = fetch, now = Date.now) {
     let failure = "transport_error";
     try {
       const answer = await http(upstream, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(9000),
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
         headers: { "Content-Type": "application/json", "x-api-key": config.key },
         body: JSON.stringify({ game: "magic", card: query.name, offers_limit: 0 }),
       });
