@@ -7,6 +7,8 @@ import 'package:miau_sdk/miau_sdk.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_update.dart';
+import 'cards_page.dart';
+import 'mesa_card_art.dart';
 import 'mesa_page.dart';
 import 'rules_page.dart';
 
@@ -16,10 +18,17 @@ const _mesaWindow = MethodChannel('com.clara.miaugic/mesao_window');
 void main() => runApp(const MiaugicApp());
 
 class MiaugicApp extends StatefulWidget {
-  const MiaugicApp({super.key, this.openOfficialRules});
+  const MiaugicApp({
+    super.key,
+    this.openOfficialRules,
+    this.cardSearch,
+    this.openCardLink,
+  });
 
   /// Defaults to opening the official source. Tests supply a fake launcher.
   final Future<bool> Function(Uri)? openOfficialRules;
+  final MesaArtSearch? cardSearch;
+  final Future<bool> Function(Uri)? openCardLink;
 
   @override
   State<MiaugicApp> createState() => _MiaugicAppState();
@@ -45,6 +54,8 @@ class _MiaugicAppState extends State<MiaugicApp> {
             : ThemeMode.dark,
       ),
       launchRules: widget.openOfficialRules ?? _launchRules,
+      cardSearch: widget.cardSearch,
+      openCardLink: widget.openCardLink ?? _launchRules,
     ),
   );
 
@@ -53,17 +64,27 @@ class _MiaugicAppState extends State<MiaugicApp> {
 }
 
 class _MiaugicHome extends StatefulWidget {
-  const _MiaugicHome({required this.toggleTheme, required this.launchRules});
+  const _MiaugicHome({
+    required this.toggleTheme,
+    required this.launchRules,
+    required this.cardSearch,
+    required this.openCardLink,
+  });
 
   final ValueChanged<Brightness> toggleTheme;
   final Future<bool> Function(Uri) launchRules;
+  final MesaArtSearch? cardSearch;
+  final Future<bool> Function(Uri) openCardLink;
 
   @override
   State<_MiaugicHome> createState() => _MiaugicHomeState();
 }
 
 class _MiaugicHomeState extends State<_MiaugicHome> {
-  int _tab = 0;
+  static const _cardsTab = 0;
+  static const _mesaTab = 1;
+  static const _rulesTab = 2;
+  int _tab = _mesaTab;
   final _updater = MiaugicAppUpdater();
   final _updateCheck = GlobalKey<MiaugicUpdateCheckState>();
   final _mesa = GlobalKey<MiaugicMesaPageState>();
@@ -110,7 +131,9 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   }
 
   void _select(int target) {
-    if (_tab != target) setState(() => _tab = target);
+    if (_tab == target) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _tab = target);
   }
 
   Future<void> _openSource() async {
@@ -138,7 +161,7 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
         mobile && MediaQuery.orientationOf(context) == Orientation.landscape;
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       final homeIsVisible = ModalRoute.isCurrentOf(context) ?? true;
-      _syncKeepScreenOn(homeIsVisible && (fullTable || _tab == 0));
+      _syncKeepScreenOn(homeIsVisible && (fullTable || _tab == _mesaTab));
       _syncImmersive(
         fullTable &&
             homeIsVisible &&
@@ -146,9 +169,9 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
       );
     }
     return PopScope(
-      canPop: _tab == 0 || fullTable,
+      canPop: _tab == _mesaTab || fullTable,
       onPopInvokedWithResult: (popped, result) {
-        if (!popped && _tab != 0) _select(0);
+        if (!popped && _tab != _mesaTab) _select(_mesaTab);
       },
       child: MiaugicUpdateCheck(
         key: _updateCheck,
@@ -201,12 +224,29 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
                   ],
                 ),
           body: IndexedStack(
-            index: fullTable ? 0 : _tab,
+            index: fullTable ? _mesaTab : _tab,
             children: [
+              MiaugicCardsPage(
+                search: widget.cardSearch,
+                open: widget.openCardLink,
+                ligaPrice:
+                    const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') &&
+                        const bool.fromEnvironment(
+                          'MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED',
+                        )
+                    ? (card) async {
+                        final mesa = _mesa.currentState;
+                        if (mesa == null) {
+                          throw StateError('Consulta indisponível.');
+                        }
+                        return mesa.lookupLowestLigaMagicPrice(card);
+                      }
+                    : null,
+              ),
               MiaugicMesaPage(
                 key: _mesa,
                 resultsInParent: true,
-                onOpenRules: () => _select(1),
+                onOpenRules: () => _select(_rulesTab),
                 fullTable: fullTable,
               ),
               MiaugicRulesPage(onOpenOfficialRules: _openSource),
@@ -219,6 +259,12 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
                   selectedIndex: _tab,
                   onDestinationSelected: _select,
                   destinations: const [
+                    NavigationDestination(
+                      key: ValueKey(_cardsTab),
+                      icon: Icon(Icons.style_outlined),
+                      selectedIcon: Icon(Icons.style_rounded),
+                      label: 'Cartas',
+                    ),
                     NavigationDestination(
                       icon: Icon(Icons.casino_outlined),
                       selectedIcon: Icon(Icons.casino_rounded),

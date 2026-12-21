@@ -102,7 +102,7 @@ void main() {
       expect(find.byType(NavigationBar), findsOneWidget);
       expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        1,
+        2,
       );
       expect(find.text('Atropelar'), findsOneWidget);
 
