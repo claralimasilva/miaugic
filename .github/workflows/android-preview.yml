@@ -21,7 +21,8 @@ jobs:
           (github.head_ref == 'feat/batch-01-mesao-regras' ||
            github.head_ref == 'feat/miaugic-regras-unificadas' ||
            github.head_ref == 'fix/rules-inline-language' ||
-           github.head_ref == 'feat/miaugic-download-privado')))
+           github.head_ref == 'feat/miaugic-download-privado' ||
+           github.head_ref == 'feat/miaugic-apks-por-processador')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -59,6 +60,9 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get --enforce-lockfile
+          if [[ "${GITHUB_HEAD_REF:-}" == 'feat/miaugic-apks-por-processador' ]]; then
+            (cd android && ./gradlew :app:testDebugUnitTest)
+          fi
           flutter build apk --release --no-pub --target-platform android-arm64
           mkdir -p preview-apk
           cp build/app/outputs/flutter-apk/app-release.apk preview-apk/Miaugic-Android-teste.apk
