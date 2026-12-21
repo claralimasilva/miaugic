@@ -484,11 +484,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
             ),
           ),
           if (_suggesting)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(12, 4, 12, 10),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
               child: Semantics(
                 liveRegion: true,
-                child: Text('Buscando sugestões…'),
+                child: const Text('Buscando sugestões…'),
               ),
             )
           else
