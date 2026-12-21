@@ -7,9 +7,10 @@ import 'package:miaugic/rules_translation.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('manual preparation invokes the native pair without checking separately', () async {
+  test('preparation uses the native pair without precheck', () async {
     const channel = MethodChannel('com.clara.miaugic/rules_translation');
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
@@ -22,7 +23,7 @@ void main() {
     expect(calls.single.arguments, isNull);
   });
 
-  testWidgets('failed model precheck allows explicit preparation and keeps original', (tester) async {
+  testWidgets('precheck failure permits explicit offline preparation', (tester) async {
     final rule = IndexedOfficialRule('701.34', 'Proliferate');
     var checks = 0;
     var downloads = 0;
@@ -38,7 +39,9 @@ void main() {
                 checks++;
                 throw PlatformException(code: 'offline-check');
               },
-              download: () async { downloads++; },
+              download: () async {
+                downloads++;
+              },
             ),
             translate: (_) async {
               translated++;
