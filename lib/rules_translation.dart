@@ -9,12 +9,22 @@ class MiaugicRulesTranslation {
   static final _translated = <String, String>{};
   static Future<void>? _modelPreparation;
 
-  static Future<void> _prepare() async {
+  static const _languages = [
+    TranslateLanguage.english,
+    TranslateLanguage.portuguese,
+  ];
+
+  static Future<bool> modelsReady() async {
     final manager = OnDeviceTranslatorModelManager();
-    for (final language in [
-      TranslateLanguage.english,
-      TranslateLanguage.portuguese,
-    ]) {
+    for (final language in _languages) {
+      if (!await manager.isModelDownloaded(language.bcpCode)) return false;
+    }
+    return true;
+  }
+
+  static Future<void> _downloadModels() async {
+    final manager = OnDeviceTranslatorModelManager();
+    for (final language in _languages) {
       if (!await manager.isModelDownloaded(language.bcpCode) &&
           !await manager.downloadModel(
             language.bcpCode,
@@ -25,18 +35,21 @@ class MiaugicRulesTranslation {
     }
   }
 
+  static Future<void> prepareModels() async {
+    final preparation = _modelPreparation ??= _downloadModels();
+    try {
+      await preparation;
+    } finally {
+      if (identical(_modelPreparation, preparation)) _modelPreparation = null;
+    }
+  }
+
   static Future<String> translate(String text) async {
     if (!available || text.isEmpty || text.length > 8000) {
       throw StateError('Tradução não disponível para este trecho.');
     }
     final hit = _translated[text];
     if (hit != null) return hit;
-    final preparation = _modelPreparation ??= _prepare();
-    try {
-      await preparation;
-    } finally {
-      if (identical(_modelPreparation, preparation)) _modelPreparation = null;
-    }
     final translator = OnDeviceTranslator(
       sourceLanguage: TranslateLanguage.english,
       targetLanguage: TranslateLanguage.portuguese,
