@@ -652,13 +652,11 @@ class _RuleTextState extends State<_RuleText> {
           ),
         TextButton(
           onPressed: () => _showTranslation(download: true),
-          child: Text(
-            switch (_failure) {
-              _TranslationStage.checking => 'Preparar português por Wi-Fi',
-              _TranslationStage.downloading => 'Tentar baixar novamente',
-              _ => 'Baixar português',
-            },
-          ),
+          child: Text(switch (_failure) {
+            _TranslationStage.checking => 'Preparar português por Wi-Fi',
+            _TranslationStage.downloading => 'Tentar baixar novamente',
+            _ => 'Baixar português',
+          }),
         ),
       ],
       if (!_showOriginal) ...[
