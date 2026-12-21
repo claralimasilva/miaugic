@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'mesa_ligamagic.dart';
+
 const mesaArtNotice =
     'Miaugic é conteúdo de fã não oficial, permitido pela Política de Conteúdo '
     'de Fãs. Não aprovado nem endossado pela Wizards. Partes dos materiais '
@@ -31,7 +33,7 @@ bool _trustedSource(Uri uri) =>
     uri.path.startsWith('/card/');
 
 class MesaCardArt {
-  const MesaCardArt._(this.name, this.artist, this.image, this.source);
+  const MesaCardArt._(this.name, this.artist, this.image, this.source, this.catalogName);
 
   static MesaCardArt? fromJson(Object? value) {
     if (value case {
@@ -49,17 +51,28 @@ class MesaCardArt {
           name.length <= 180 &&
           artist.trim().isNotEmpty &&
           artist.length <= 180) {
-        return MesaCardArt._(name.trim(), artist.trim(), art!, card);
+        final canonical = (value as Map)['catalogName'];
+        return MesaCardArt._(
+          name.trim(),
+          artist.trim(),
+          art!,
+          card,
+          canonical is String && canonical.trim().isNotEmpty &&
+                  canonical.length <= 180
+              ? canonical.trim()
+              : name.trim(),
+        );
       }
     }
     return null;
   }
 
-  final String name, artist;
+  final String name, artist, catalogName;
   final Uri image, source;
 
   Map<String, String> toJson() => {
     'name': name,
+    if (catalogName != name) 'catalogName': catalogName,
     'artist': artist,
     'image': image.toString(),
     'source': source.toString(),
@@ -210,6 +223,7 @@ class MesaArtSearch {
             'artist': part['artist'] ?? row['artist'],
             'image': (part['image_uris'] as Map)['art_crop'],
             'source': row['scryfall_uri'],
+            'catalogName': row['name'],
           });
           if (art != null) result.add(art);
           if (result.length == 8) return List.unmodifiable(result);
@@ -459,11 +473,13 @@ class MesaArtSheet extends StatefulWidget {
     required this.partners,
     required this.partnerSeats,
     required this.onPartnerToggle,
+    this.ligaPrice,
     this.initialSeat = 0,
     this.initialEditingPartner = false,
   });
 
   final MesaArtSearch search;
+  final LigaPriceLookup? ligaPrice;
   final int seats, initialSeat;
   final bool initialEditingPartner;
   final Map<int, MesaCardArt> selected;
@@ -532,6 +548,17 @@ class _MesaArtSheetState extends State<MesaArtSheet> {
       }
     });
   }
+
+  Future<void> _price(MesaCardArt card) => showDialog<void>(
+    context: context,
+    builder: (_) => LigaMagicDialog(
+      displayName: card.name,
+      catalogName: card.catalogName,
+      printing: card.source,
+      lookup: widget.ligaPrice,
+      open: _open,
+    ),
+  );
 
   Future<void> _open(Uri uri) async {
     try {
@@ -663,7 +690,11 @@ class _MesaArtSheetState extends State<MesaArtSheet> {
                   contentPadding: EdgeInsets.zero,
                   title: Text(card.name),
                   subtitle: Text('Arte: ${card.artist} · Scryfall'),
-                  trailing: const Icon(Icons.wallpaper_outlined),
+                  trailing: IconButton(
+                    tooltip: 'Preço na LigaMagic: ${card.name}',
+                    onPressed: () => unawaited(_price(card)),
+                    icon: const Icon(Icons.sell_outlined),
+                  ),
                   onTap: () => _apply(card),
                 ),
               const Divider(),
