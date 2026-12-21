@@ -1,4 +1,7 @@
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'scryfall_set_glyphs.dart';
 
 typedef LigaPriceLookup = Future<Object?> Function(Map<String, String> card);
 
@@ -38,6 +41,7 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
   bool _loading = false;
   String? _message;
   ({String code, String number, String name})? _edition;
+  Future<String?>? _setGlyph;
 
   Future<void> _estimate() async {
     final lookup = widget.lookup;
@@ -93,9 +97,8 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
               !RegExp(r'^[0-9][0-9A-Z-]{0,15}$').hasMatch(number) ||
               name.isEmpty ||
               name.length > 120 ||
-              RegExp(
-                r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]',
-              ).hasMatch(name)) {
+              RegExp(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]')
+                  .hasMatch(name)) {
             throw const FormatException();
           }
           selected = (code: code, number: number, name: name);
@@ -118,10 +121,14 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
       updated = 'Preço indisponível. Confira as ofertas na LigaMagic.';
     }
     if (mounted) {
+      final edition = selected;
       setState(() {
         _loading = false;
         _message = updated;
-        _edition = selected;
+        _edition = edition;
+        _setGlyph = edition != null && widget.setSymbol == null
+            ? ScryfallSetGlyphs.shared.resolve(edition.code)
+            : null;
       });
     }
   }
@@ -173,8 +180,25 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
                           '${edition.name} (${edition.code}) · nº ${edition.number}',
                       child: SizedBox.square(
                         dimension: 18,
-                        child: widget.setSymbol?.call(edition.code) ??
-                            const Icon(Icons.style_outlined, size: 18),
+                        child:
+                            widget.setSymbol?.call(edition.code) ??
+                            FutureBuilder<String?>(
+                              future: _setGlyph,
+                              builder: (context, snapshot) {
+                                const fallback = Icon(
+                                  Icons.style_outlined,
+                                  size: 18,
+                                );
+                                final svg = snapshot.data;
+                                if (svg == null) return fallback;
+                                return SvgPicture.string(
+                                  svg,
+                                  excludeFromSemantics: true,
+                                  placeholderBuilder: (_) => fallback,
+                                  errorBuilder: (_, _, _) => fallback,
+                                );
+                              },
+                            ),
                       ),
                     ),
                   ],
