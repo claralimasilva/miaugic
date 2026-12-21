@@ -1,0 +1,30 @@
+name: Saved tables formatting fixture
+
+on:
+  push:
+    branches: [qa/miaugic-saved-tables]
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: false
+      - run: flutter pub get --enforce-lockfile
+      - name: Print the formatter patch
+        run: |
+          dart format lib/mesa_page.dart lib/mesa_groups.dart test/mesa_groups_test.dart
+          echo 'BEGIN FORMAT PATCH'
+          git diff --no-ext-diff | base64 -w76
+          echo 'END FORMAT PATCH'
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub test/mesa_groups_test.dart
