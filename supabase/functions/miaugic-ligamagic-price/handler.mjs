@@ -22,20 +22,23 @@ async function readJson(message, maximum) {
 }
 
 export function quoteFromReef(result, { edition, collectorNumber, finish, name }) {
-  if (result?.ok !== true || !Array.isArray(result.data?.printings)) throw Error("unsupported quote response");
-  const exact = result.data.printings.filter((item) =>
+  if (result?.ok !== true || !Array.isArray(result.data?.editions)) throw Error("unsupported quote response");
+  const canonical = (title) => typeof title === "string" ? title.normalize("NFC").trim().toLowerCase() : "";
+  const card = result.data.card;
+  const exactTitle = [card?.name, card?.name_en].some((title) => canonical(title) === canonical(name));
+  const exact = exactTitle ? result.data.editions.filter((item) =>
     typeof item?.edition_code === "string" &&
     item.edition_code.toUpperCase() === edition &&
-    (typeof item.collector_number === "string" || Number.isSafeInteger(item.collector_number)) &&
-    String(item.collector_number).toUpperCase() === collectorNumber
-  );
+    (typeof item.number === "string" || Number.isSafeInteger(item.number)) &&
+    String(item.number).toUpperCase() === collectorNumber
+  ) : [];
   let priceCents = null;
   if (exact.length === 1) {
     const rows = exact[0].price_guide;
     if (!Array.isArray(rows)) throw Error("unsupported price guide");
     const quote = rows.filter((entry) => typeof entry?.finish === "string" && entry.finish.toLowerCase() === finish);
     if (quote.length === 1) {
-      const value = quote[0].price_min_brl;
+      const value = quote[0].min_brl;
       const cents = Math.round(Number(value) * 100);
       if (typeof value === "number" && cents > 0 && cents <= 100000000 &&
           Math.abs(value * 100 - cents) < 0.00001) priceCents = cents;
