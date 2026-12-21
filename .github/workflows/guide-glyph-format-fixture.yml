@@ -1,0 +1,30 @@
+name: Guide Set Glyph validation
+
+on:
+  push:
+    branches: [qa/miaugic-guide-glyph-format]
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: false
+      - run: flutter pub get
+      - name: Print the formatter patch
+        run: |
+          dart format lib/mesa_ligamagic.dart lib/scryfall_set_glyphs.dart test/mesa_ligamagic_test.dart test/scryfall_set_glyphs_test.dart
+          echo 'BEGIN FORMAT PATCH'
+          git diff --no-ext-diff -- lib test pubspec.lock | base64 -w76
+          echo 'END FORMAT PATCH'
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
