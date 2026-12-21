@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeHandler, quoteFromReef } from "./handler.mjs";
+import { bestQuoteFromReef, makeHandler, quoteFromReef } from "./handler.mjs";
 const query = { name: "Lightning Bolt", edition: "M10", collectorNumber: "146", finish: "foil" };
 // Synthetic values in the shape observed in the public Lightning Bolt demo.
 const sample = { ok: true, data: {
@@ -50,5 +50,53 @@ test("auth, upstream isolation, cache, rate budget", async () => {
   assert.equal((await reply.json()).priceCents, 3299);
   assert.equal((await handle(input(query))).status, 200);
   assert.equal((await handle(input({ ...query, finish:"normal" }))).status, 429);
+  assert.equal(used, 1);
+});
+
+const allEditions = { ...sample, data: { ...sample.data, editions: [
+  { edition_code: "def", number: "9", edition_name: "Second",
+    price_guide: [{ finish: "Normal", min_brl: 9 }, { finish: "Foil", min_brl: 3 }] },
+  { edition_code: "ABC", number: "123", edition_name: "First",
+    price_guide: [{ finish: "Normal", min_brl: 7.5 }, { finish: "Foil", min_brl: 3 },
+      { finish: "Foil Especial Foil Etched", min_brl: 0.01 }] },
+  { edition_code: "not?a#set", number: "9", edition_name: "Malformed",
+    price_guide: [{ finish: "Foil", min_brl: 0.02 }] },
+  { edition_code: "GHI", number: 3, edition_name: "Duplicate",
+    price_guide: [{ finish: "Foil", min_brl: 0.03 }] },
+  { edition_code: "ghi", number: "3", edition_name: "Duplicate",
+    price_guide: [{ finish: "Foil", min_brl: 0.04 }] },
+] } };
+
+test("best edition is a single exact card/finish; ties, unknown codes and duplicates are safe", () => {
+  const foil = bestQuoteFromReef(allEditions, { name: "Raio", finish: "foil" });
+  assert.deepEqual(foil.edition, { code: "ABC", number: "123", name: "First" });
+  assert.equal(foil.priceCents, 300);
+  assert.equal(foil.offers, undefined);
+  assert.equal(bestQuoteFromReef(allEditions, { name: "Lightning Bolt", finish: "normal" }).priceCents, 750);
+  assert.equal(bestQuoteFromReef(allEditions, { name: "Raio X", finish: "foil" }).priceCents, null);
+});
+
+test("best mode defaults off; both finishes share one bounded upstream request", async () => {
+  const uid = "99999999-9999-4999-8999-999999999999";
+  const config = { enabled: true, key:"fixture-only", supabase:"https://fixture.supabase.co", anon:"fixture", allow:uid, budget:1 };
+  let used = 0;
+  const http = async (url, params) => {
+    if (url.endsWith("/auth/v1/user")) return Response.json({ id: uid });
+    used++;
+    assert.equal(params.headers.Authorization, undefined);
+    assert.deepEqual(JSON.parse(params.body), { game:"magic", card:"Lightning Bolt", offers_limit:0 });
+    return Response.json(allEditions);
+  };
+  const input = (finish, extra = {}) => new Request("https://fixture.supabase.co/functions/v1/miaugic-ligamagic-price", {
+    method: "POST", headers: { Authorization: "Bearer " + "T".repeat(40) },
+    body: JSON.stringify({ mode: "cheapest_edition", name: "Lightning Bolt", finish, ...extra }),
+  });
+  assert.equal((await makeHandler(config, http)(input("foil"))).status, 503);
+  assert.equal(used, 0);
+  const handle = makeHandler({ ...config, bestEnabled: true }, http);
+  assert.equal((await handle(input("foil", { edition: "ABC" }))).status, 400);
+  const [normal, foil] = await Promise.all([handle(input("normal")), handle(input("foil"))]);
+  assert.equal((await normal.json()).priceCents, 750);
+  assert.equal((await foil.json()).priceCents, 300);
   assert.equal(used, 1);
 });

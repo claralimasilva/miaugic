@@ -15,12 +15,19 @@ class LigaMagicDialog extends StatefulWidget {
     required this.printing,
     required this.lookup,
     required this.open,
+    this.cheapestEdition = false,
+    this.setSymbol,
   });
 
   final String displayName, catalogName;
   final Uri printing;
   final LigaPriceLookup? lookup;
   final Future<void> Function(Uri) open;
+  final bool cheapestEdition;
+
+  /// Receives the selected set code, not the printing originally displayed.
+  /// The resolver should only consult an authoritative, already cached icon.
+  final Widget? Function(String editionCode)? setSymbol;
 
   @override
   State<LigaMagicDialog> createState() => _LigaMagicDialogState();
@@ -30,25 +37,34 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
   String _finish = 'normal';
   bool _loading = false;
   String? _message;
+  ({String code, String number, String name})? _edition;
 
   Future<void> _estimate() async {
     final lookup = widget.lookup;
     final parts = widget.printing.pathSegments;
-    if (parts.length < 3 || lookup == null) return;
+    if ((!widget.cheapestEdition && parts.length < 3) || lookup == null) {
+      return;
+    }
     setState(() {
       _loading = true;
       _message = null;
+      _edition = null;
     });
     String updated;
+    ({String code, String number, String name})? selected;
     try {
       final data = await lookup({
         'name': widget.catalogName,
-        'edition': parts[1].toLowerCase(),
-        'collectorNumber': parts[2],
+        if (widget.cheapestEdition)
+          'mode': 'cheapest_edition'
+        else ...{
+          'edition': parts[1].toLowerCase(),
+          'collectorNumber': parts[2],
+        },
         'finish': _finish,
       });
       if (data is! Map ||
-          data['schema'] != 1 ||
+          data['schema'] != (widget.cheapestEdition ? 2 : 1) ||
           data['currency'] != 'BRL' ||
           data['observedAt'] is! String ||
           DateTime.tryParse(data['observedAt'] as String) == null ||
@@ -56,21 +72,56 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
         throw const FormatException();
       }
       final value = data['priceCents'];
+      if (widget.cheapestEdition) {
+        if (data['mode'] != 'cheapest_edition' ||
+            data['name'] != widget.catalogName ||
+            data['finish'] != _finish) {
+          throw const FormatException();
+        }
+        if (value != null) {
+          final edition = data['edition'];
+          if (edition is! Map ||
+              edition['code'] is! String ||
+              edition['number'] is! String ||
+              edition['name'] is! String) {
+            throw const FormatException();
+          }
+          final code = edition['code'] as String;
+          final number = edition['number'] as String;
+          final name = edition['name'] as String;
+          if (!RegExp(r'^[A-Z0-9-]{2,12}$').hasMatch(code) ||
+              !RegExp(r'^[0-9][0-9A-Z-]{0,15}$').hasMatch(number) ||
+              name.isEmpty ||
+              name.length > 120 ||
+              RegExp(
+                r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]',
+              ).hasMatch(name)) {
+            throw const FormatException();
+          }
+          selected = (code: code, number: number, name: name);
+        }
+      }
       if (value == null) {
-        updated = 'Nenhum preço encontrado para esta edição e acabamento.';
+        updated = widget.cheapestEdition
+            ? 'Nenhum preço de referência para este acabamento.'
+            : 'Nenhum preço encontrado para esta edição e acabamento.';
       } else if (value is int && value > 0 && value <= 100000000) {
         final fraction = (value % 100).toString().padLeft(2, '0');
-        updated = 'A partir de R\$ ${value ~/ 100},$fraction · sem frete';
+        updated = widget.cheapestEdition
+            ? 'R\$ ${value ~/ 100},$fraction'
+            : 'A partir de R\$ ${value ~/ 100},$fraction · sem frete';
       } else {
         throw const FormatException();
       }
     } catch (_) {
+      selected = null;
       updated = 'Preço indisponível. Confira as ofertas na LigaMagic.';
     }
     if (mounted) {
       setState(() {
         _loading = false;
         _message = updated;
+        _edition = selected;
       });
     }
   }
@@ -79,14 +130,17 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
   Widget build(BuildContext context) {
     final parts = widget.printing.pathSegments;
     final hasPrinting = parts.length >= 3;
-    final canEstimate = hasPrinting && widget.lookup != null;
+    final canEstimate =
+        (widget.cheapestEdition || hasPrinting) && widget.lookup != null;
+    final edition = _edition;
     return AlertDialog(
       title: Text(widget.displayName),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (hasPrinting) Text('${parts[1].toUpperCase()} · nº ${parts[2]}'),
+          if (hasPrinting && !widget.cheapestEdition)
+            Text('${parts[1].toUpperCase()} · nº ${parts[2]}'),
           if (canEstimate) ...[
             Wrap(
               spacing: 8,
@@ -100,12 +154,33 @@ class _LigaMagicDialogState extends State<LigaMagicDialog> {
                         : (_) => setState(() {
                             _finish = finish;
                             _message = null;
+                            _edition = null;
                           }),
                   ),
               ],
             ),
             if (_loading) const LinearProgressIndicator(),
-            if (_message case final message?) Text(message),
+            if (_message case final message?)
+              if (edition == null)
+                Text(message)
+              else ...[
+                Row(
+                  children: [
+                    Text(message),
+                    const SizedBox(width: 8),
+                    Tooltip(
+                      message:
+                          '${edition.name} (${edition.code}) · nº ${edition.number}',
+                      child: SizedBox.square(
+                        dimension: 18,
+                        child: widget.setSymbol?.call(edition.code) ??
+                            const Icon(Icons.style_outlined, size: 18),
+                      ),
+                    ),
+                  ],
+                ),
+                const Text('Guia de preços · não confirma oferta ou frete.'),
+              ],
             TextButton(
               onPressed: _loading ? null : _estimate,
               child: const Text('Consultar preço'),

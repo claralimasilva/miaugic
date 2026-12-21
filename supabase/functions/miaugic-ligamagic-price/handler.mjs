@@ -49,6 +49,63 @@ export function quoteFromReef(result, { edition, collectorNumber, finish, name }
   return { schema: 1, currency: "BRL", priceCents, url: url.href };
 }
 
+const editionCode = /^[A-Z0-9-]{2,12}$/;
+const printingNumber = /^[0-9][0-9A-Z-]{0,15}$/;
+const finishes = ["normal", "foil"];
+
+function safeLabel(value) {
+  if (typeof value !== "string") return "";
+  const label = value.normalize("NFC").trim();
+  return label && label.length <= 120 &&
+    !/[\p{Cc}\p{Cf}]/u.test(label) ? label : "";
+}
+
+export function bestQuoteFromReef(result, { finish, name }) {
+  if (result?.ok !== true || !Array.isArray(result.data?.editions)) {
+    throw Error("unsupported quote response");
+  }
+  const canonical = (value) => safeLabel(value).toLowerCase();
+  const title = canonical(name);
+  const card = result.data.card;
+  const exact = title && [card?.name, card?.name_en].some((value) => canonical(value) === title);
+  const printingCounts = new Map();
+  const candidates = [];
+  if (exact) for (const item of result.data.editions) {
+    const code = typeof item?.edition_code === "string" ? item.edition_code.toUpperCase() : "";
+    const number = typeof item?.number === "string" || Number.isSafeInteger(item?.number)
+      ? String(item.number).toUpperCase() : "";
+    const label = safeLabel(item?.edition_name);
+    if (!editionCode.test(code) || !printingNumber.test(number)) continue;
+    const key = code + ":" + number;
+    printingCounts.set(key, (printingCounts.get(key) || 0) + 1);
+    if (!label || !Array.isArray(item.price_guide)) continue;
+    const rows = item.price_guide.filter((entry) => canonical(entry?.finish) === finish);
+    if (rows.length !== 1) continue;
+    const value = rows[0].min_brl;
+    if (typeof value !== "number") continue;
+    const cents = Math.round(value * 100);
+    if (cents > 0 && cents <= 100000000 && Math.abs(value * 100 - cents) < 0.00001) {
+      candidates.push({ priceCents: cents, code, number, label, key });
+    }
+  }
+  const cheapest = candidates.filter((row) => printingCounts.get(row.key) === 1)
+    .sort((a, b) => a.priceCents - b.priceCents ||
+      (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) ||
+      (a.number < b.number ? -1 : a.number > b.number ? 1 : 0))[0];
+  const url = new URL("https://www.ligamagic.com.br/");
+  url.search = new URLSearchParams({ view: "cards/card", card: name }).toString();
+  return {
+    schema: 2,
+    mode: "cheapest_edition",
+    currency: "BRL",
+    finish,
+    name,
+    priceCents: cheapest?.priceCents ?? null,
+    edition: cheapest ? { code: cheapest.code, number: cheapest.number, name: cheapest.label } : null,
+    url: url.href,
+  };
+}
+
 function respond(status, payload) {
   return Response.json(payload, { status, headers: { "Cache-Control": "private, no-store" } });
 }
@@ -88,13 +145,21 @@ export function makeHandler(config, http = fetch, now = Date.now) {
       const edition = typeof raw?.edition === "string" ? raw.edition.toUpperCase() : "";
       const collectorNumber = typeof raw?.collectorNumber === "string" ? raw.collectorNumber.toUpperCase() : "";
       const finish = raw?.finish;
-      if (!name || name.length > 120 || /[\u0000-\u001f\u007f]/.test(name) ||
-          !/^[A-Z0-9-]{2,12}$/.test(edition) || !/^[0-9][0-9A-Z-]{0,15}$/.test(collectorNumber) ||
-          !["normal", "foil"].includes(finish)) throw Error("invalid");
-      query = { name, edition, collectorNumber, finish };
+      if (!safeLabel(name) || !finishes.includes(finish)) throw Error("invalid");
+      if (raw.mode === "cheapest_edition") {
+        if (raw.edition !== undefined || raw.collectorNumber !== undefined) throw Error("invalid");
+        query = { name, finish, mode: raw.mode };
+      } else {
+        if (raw.mode !== undefined || !editionCode.test(edition) || !printingNumber.test(collectorNumber)) {
+          throw Error("invalid");
+        }
+        query = { name, edition, collectorNumber, finish };
+      }
     } catch {
       return respond(400, { error: "invalid_printing" });
     }
+    const best = query.mode === "cheapest_edition";
+    if (best && !config.bestEnabled) return respond(503, { error: "pricing_unavailable" });
     const clock = now();
     const period = Math.floor(clock / 3600000);
     if (period !== window) {
@@ -102,9 +167,10 @@ export function makeHandler(config, http = fetch, now = Date.now) {
       calls = 0;
       usage.clear();
     }
-    const key = JSON.stringify(query);
+    const key = JSON.stringify(best ? { name: query.name, mode: query.mode } : query);
+    const selected = (value) => best ? value[query.finish] : value;
     const saved = cache.get(key);
-    if (saved && clock - saved.time < 60 * 60000) return respond(200, saved.value);
+    if (saved && clock - saved.time < 60 * 60000) return respond(200, selected(saved.value));
     if (!pending.has(key)) {
       const count = usage.get(user) ?? 0;
       if (calls >= config.budget || count >= 6 || pending.size >= 3) return respond(429, { error: "pricing_limit" });
@@ -114,18 +180,28 @@ export function makeHandler(config, http = fetch, now = Date.now) {
         const answer = await http(upstream, {
           method: "POST", redirect: "error", signal: AbortSignal.timeout(9000),
           headers: { "Content-Type": "application/json", "x-api-key": config.key },
-          body: JSON.stringify({ game: "magic", card: query.name, edition: query.edition, number: query.collectorNumber, offers_limit: 0 }),
+          body: JSON.stringify({
+            game: "magic", card: query.name,
+            ...(best ? {} : { edition: query.edition, number: query.collectorNumber }),
+            offers_limit: 0,
+          }),
         });
         if (!answer.ok) throw Error("provider unavailable");
         const time = now();
-        const value = { ...quoteFromReef(await readJson(answer, 512 * 1024), query), observedAt: new Date(time).toISOString() };
+        const payload = await readJson(answer, 512 * 1024);
+        const observedAt = new Date(time).toISOString();
+        const value = best
+          ? Object.fromEntries(finishes.map((finish) => [
+            finish, { ...bestQuoteFromReef(payload, { name: query.name, finish }), observedAt },
+          ]))
+          : { ...quoteFromReef(payload, query), observedAt };
         if (cache.size >= 100) cache.delete(cache.keys().next().value);
         cache.set(key, { time, value });
         return value;
       })().finally(() => pending.delete(key)));
     }
     try {
-      return respond(200, await pending.get(key));
+      return respond(200, selected(await pending.get(key)));
     } catch {
       return respond(503, { error: "pricing_unavailable" });
     }
