@@ -1,7 +1,6 @@
 # Atualização Android do Miaugic
 
-O código e o repositório principal permanecem privados. Somente o APK oficial
-assinado é oferecido em `claralimasilva/miaugic-downloads`. A detecção
+O repositório principal pode ser público. Para preservar os links dos aplicativos já instalados, apenas os APKs oficiais assinados continuam no espelho `claralimasilva/miaugic-downloads`. A detecção
 continua consultando o mesmo manifesto público com quatro campos.
 
 Após o toque em **Baixar no app**, o Android consulta o release estável exato

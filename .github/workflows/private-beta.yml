@@ -68,7 +68,7 @@ jobs:
           retention-days: 1
 
   sign:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.repository == 'claralimasilva/miaugic' && github.event.repository.private && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: build
     environment: miaugic-private-beta
     runs-on: ubuntu-latest
@@ -121,7 +121,7 @@ jobs:
           retention-days: 1
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.verify_only == false
+    if: github.repository == 'claralimasilva/miaugic' && github.event.repository.private && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.verify_only == false
     needs: sign
     runs-on: ubuntu-latest
     timeout-minutes: 8

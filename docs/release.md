@@ -6,7 +6,7 @@ A branch principal é `main`. Abra PRs a partir de branches como `batch/02-colec
 
 Distribua o APK de teste fora de Releases. Versões abaixo de `1.0.0` nunca são publicadas como estáveis. Um APK assinado para depuração não pode ser atualizado por cima com outra chave Android; exporte os dados antes de desinstalar essa versão de teste, ou teste desde o começo com a mesma chave que usará nos APKs oficiais.
 
-## Linha privada atualizável
+## Linha legada de testes privados
 
 O workflow **Miaugic Android beta privado** não publica automaticamente. Depois
 do merge em `main`, ele só publica por execução manual, em repositório privado,
@@ -36,7 +36,7 @@ antigos sem exportação só mostram os dados dentro da instalação original.
 
 A linha estável reutiliza **os quatro segredos e a variável de certificado do mesmo ambiente `miaugic-private-beta`**, sem recriar ou copiar a chave para outro lugar. Se existir beta publicado na linha de assinatura permanente, o workflow exige o mesmo pacote, o mesmo certificado e um `versionCode` maior. Sem um beta nessa linha, a primeira versão estável usa diretamente a chave permanente já configurada; ela não consegue importar automaticamente dados dos betas antigos com outro pacote ou chave.
 
-A primeira estável é `1.0.0` (`versionCode` 2000). Depois de uma mudança do app aprovada e mesclada em `main`, o workflow calcula o próximo patch e um `versionCode` maior a partir do manifesto da release assinada anterior. Não reescreve `pubspec.yaml`: o build recebe os dois números calculados e a publicação confirma que APK, tag e manifesto concordam. Uma mudança só em documentação, testes ou CI não gera APK, a menos que o PR aumente explicitamente os dois números. Para escolher uma nova versão maior ou menor, ajuste os dois números em `pubspec.yaml`; o workflow valida que a versão avança. O repositório continua privado. Para pausar a distribuição, configure a variável de repositório `MIAUGIC_RELEASE_ENABLED=false` em **Settings → Secrets and variables → Actions → Variables**. Use a proteção de `main` para exigir o check `flutter`.
+A primeira estável é `1.0.0` (`versionCode` 2000). Depois de uma mudança do app aprovada e mesclada em `main`, o workflow calcula o próximo patch e um `versionCode` maior a partir do manifesto da release assinada anterior. Não reescreve `pubspec.yaml`: o build recebe os dois números calculados e a publicação confirma que APK, tag e manifesto concordam. Uma mudança só em documentação, testes ou CI não gera APK, a menos que o PR aumente explicitamente os dois números. Para escolher uma nova versão maior ou menor, ajuste os dois números em `pubspec.yaml`; o workflow valida que a versão avança. O repositório principal pode ser público; a publicação estável aceita apenas o `main` do repositório oficial e nunca publica builds de PR. O workflow legado de beta fica bloqueado quando o repositório é público. Para pausar a distribuição, configure a variável de repositório `MIAUGIC_RELEASE_ENABLED=false` em **Settings → Secrets and variables → Actions → Variables**. Use a proteção de `main` para exigir o check `flutter`.
 
 ## Verificar o build sem publicar
 
@@ -44,7 +44,7 @@ O check **Miaugic Android ABI smoke** compila o APK universal e os três APKs po
 
 ## O que sai
 
-Quando o checkout testado ainda é exatamente o HEAD de `main`, os APKs são construídos sem acesso à chave. Cada variante usa o mesmo `versionCode`, pacote e certificado oficial; a opção Gradle `force-version-code-ignoring-abi=true` desativa o deslocamento de código da divisão `--split-per-abi`. O workflow confirma também as bibliotecas empacotadas para cada ABI. Uma etapa separada valida toda a família antes de disponibilizar a release no repositório privado:
+Quando o checkout testado ainda é exatamente o HEAD de `main`, os APKs são construídos sem acesso à chave. Cada variante usa o mesmo `versionCode`, pacote e certificado oficial; a opção Gradle `force-version-code-ignoring-abi=true` desativa o deslocamento de código da divisão `--split-per-abi`. O workflow confirma também as bibliotecas empacotadas para cada ABI. Uma etapa separada valida toda a família antes de disponibilizar a release oficial:
 
 - `miaugic.apk` universal, no mesmo endereço de antes.
 - `miaugic-arm64-v8a.apk`, `miaugic-armeabi-v7a.apk` e `miaugic-x86_64.apk`, cada um com uma ABI.
@@ -56,6 +56,6 @@ As releases ficam serializadas e nunca sobrescrevem arquivos de uma release publ
 
 ## Espelho público de downloads (opcional)
 
-A automação não precisa de outro build. Antes de avançar o feed, ela revalida os APKs baixados da release estável privada e publica apenas os quatro binários no repositório público separado `claralimasilva/miaugic-downloads`. Nunca publica ZIP de Actions, certificado, checksums, manifestos, logs ou código privado. O GitHub exibe ZIP/tar de código automaticamente em Releases: são somente do repositório público de downloads, não deste repositório.
+A automação não precisa de outro build. Antes de avançar o feed, ela revalida os APKs baixados da release estável oficial e publica apenas os quatro binários no repositório público separado `claralimasilva/miaugic-downloads`. Nunca publica ZIP de Actions, certificado, checksums, manifestos, logs ou código-fonte no espelho. O GitHub exibe ZIP/tar de código automaticamente em Releases: no espelho são somente do repositório de downloads. O código-fonte tem seu próprio repositório.
 
-Para habilitar, a dona deve criar um GitHub App com **Contents: read/write** e nenhuma outra permissão elevada, instalá-lo somente em `miaugic-downloads` e configurar `MIAUGIC_MIRROR_APP_ID` e o segredo `MIAUGIC_MIRROR_APP_PRIVATE_KEY` no ambiente protegido `miaugic-private-beta`. Só depois habilite `MIAUGIC_PUBLIC_MIRROR_ENABLED=true`. Não cole a chave em chat ou workflow. Sem essa configuração, a release privada continua normal, mas o feed não avança automaticamente. Um rascunho incompleto criado pela automação pode ser retomado se os assets existentes conferirem; qualquer divergência bloqueia a operação, sem apagar nem sobrescrever nada.
+Para habilitar, a dona deve criar um GitHub App com **Contents: read/write** e nenhuma outra permissão elevada, instalá-lo somente em `miaugic-downloads` e configurar `MIAUGIC_MIRROR_APP_ID` e o segredo `MIAUGIC_MIRROR_APP_PRIVATE_KEY` no ambiente protegido `miaugic-private-beta`. Só depois habilite `MIAUGIC_PUBLIC_MIRROR_ENABLED=true`. Não cole a chave em chat ou workflow. Sem essa configuração, a release oficial continua normal, mas o feed não avança automaticamente. Um rascunho incompleto criado pela automação pode ser retomado se os assets existentes conferirem; qualquer divergência bloqueia a operação, sem apagar nem sobrescrever nada.
