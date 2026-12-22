@@ -20,7 +20,6 @@ jobs:
     if: >-
       vars.MIAUGIC_RELEASE_ENABLED != 'false' &&
       github.repository == 'claralimasilva/miaugic' &&
-      github.event.repository.private &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
@@ -186,7 +185,14 @@ jobs:
 
   publish:
     needs: build
-    if: needs.build.outputs.eligible == 'true' && vars.MIAUGIC_RELEASE_ENABLED != 'false' && github.event.repository.private
+    if: >-
+      needs.build.outputs.eligible == 'true' &&
+      vars.MIAUGIC_RELEASE_ENABLED != 'false' &&
+      github.repository == 'claralimasilva/miaugic' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id
     environment: miaugic-private-beta
     permissions:
       contents: write
@@ -266,16 +272,16 @@ jobs:
           jq -e '.isDraft and ([.assets[].name] | sort) == ["apk-variants.json","miaugic-arm64-v8a.apk","miaugic-armeabi-v7a.apk","miaugic-x86_64.apk","miaugic.apk","miaugic.apk.sha256","version.json"]' <<< "$actual" >/dev/null
           current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           [[ "$current" == "$TESTED_SHA" ]] || { echo "::error::Main moved; leaving the completed draft unpublished."; exit 1; }
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == true ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .id)" == 1502547691 ]]
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-      - name: Reverify the published private release before mirroring
+      - name: Reverify the published stable release before mirroring
         if: vars.MIAUGIC_PUBLIC_MIRROR_ENABLED == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == claralimasilva/miaugic ]]
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" == true ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .id)" == 1502547691 ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$TESTED_SHA" ]]
           tag="v$VERSION"
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" == "$TESTED_SHA" ]]
