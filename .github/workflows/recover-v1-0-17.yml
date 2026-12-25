@@ -1,0 +1,72 @@
+name: Recover Miaugic 1.0.17 mirror (no build)
+on:
+  workflow_dispatch:
+  # The reviewed one-time recovery may also start when this workflow is added
+  # to main. Never execute against PR refs or other repository pushes.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/recover-v1-0-17.yml']
+permissions: {}
+concurrency:
+  group: miaugic-android-distribution
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: >-
+      github.repository == 'claralimasilva/miaugic' &&
+      github.event.repository.id == 1502547691 &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.MIAUGIC_PUBLIC_MIRROR_ENABLED == 'true' &&
+      vars.MIAUGIC_RELEASE_ENABLED != 'false'
+    environment: miaugic-private-beta
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CERT_SHA256: ${{ vars.MIAUGIC_BETA_CERT_SHA256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify isolated recovery rules
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Download and verify exact previously signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          [[ -x "$apksigner" && -x "${apksigner%/*}/aapt" ]]
+          python3 scripts/recover_v1_0_17.py obtain "$RUNNER_TEMP/miaugic-recovery" "${apksigner%/*}"
+      - name: Get existing downloads-only installation token
+        id: mirror-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.MIAUGIC_MIRROR_APP_ID }}
+          private-key: ${{ secrets.MIAUGIC_MIRROR_APP_PRIVATE_KEY }}
+          owner: claralimasilva
+          repositories: miaugic-downloads
+          permission-contents: write
+      - name: Recover only the exact existing draft
+        env:
+          GH_TOKEN: ${{ steps.mirror-token.outputs.token }}
+          SOURCE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(GH_TOKEN="$SOURCE_TOKEN" gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          GH_TOKEN="$SOURCE_TOKEN" python3 scripts/recover_v1_0_17.py preflight
+          unset SOURCE_TOKEN
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          python3 scripts/recover_v1_0_17.py mirror "$RUNNER_TEMP/miaugic-recovery" "${apksigner%/*}"
+      - name: Verify four anonymous public downloads then advance only version metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/recover_v1_0_17.py feed

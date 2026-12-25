@@ -176,7 +176,7 @@ def assert_previous_code(previous, expected_code, cert, tools, directory):
         raise ValueError("The public version code or signing line does not advance")
 
 
-def mirror(directory, tag, code, cert, tools):
+def mirror(directory, tag, code, cert, tools, *, required_release_id=None):
     repository = json.loads(gh("api", f"repos/{REPO}"))
     if (repository.get("full_name") != REPO or repository.get("id") != REPO_ID or
             repository.get("private") is not False or repository.get("fork") is not False):
@@ -198,6 +198,8 @@ def mirror(directory, tag, code, cert, tools):
             same = [rel for rel in releases if rel["tag_name"] == tag]
             if len(same) > 1:
                 raise ValueError("Duplicate public release tag")
+            if required_release_id is not None and same and same[0].get("id") != required_release_id:
+                raise ValueError("Recovery requires the exact existing release ID")
             others = [rel for rel in releases if rel["tag_name"] != tag and not rel["prerelease"]]
             for rel in others:
                 if version(rel["tag_name"]) >= current:
@@ -207,7 +209,23 @@ def mirror(directory, tag, code, cert, tools):
         if repository.get("default_branch") != "main":
             raise ValueError("Public archive target is not downloads-only main")
         main = sha(gh("api", f"repos/{REPO}/git/ref/heads/main", "--jq", ".object.sha").strip())
-        existing, previous = lookup()
+        try:
+            existing, previous = lookup()
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if required_release_id is None:
+                raise
+            existing, previous = None, []
+        if required_release_id is not None and existing is None:
+            for delay in READ_BACK_DELAYS[1:]:
+                time.sleep(delay)
+                try:
+                    existing, previous = lookup()
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    continue
+                if existing is not None:
+                    break
+            if existing is None:
+                raise ValueError("Recovery requires the exact existing release ID")
         if existing is not None:
             identifier = release_id(existing, tag)
             target = checked_target(existing, main)
