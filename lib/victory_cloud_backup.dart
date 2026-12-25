@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:http/http.dart' as http;
 
@@ -173,6 +174,26 @@ class VictoryCloudBackup {
     _ligaScope.dispose();
   }
 
+  /// Retire readiness and all outstanding requests for the affected session.
+  /// A stale response must not revoke a newly rotated token or another owner.
+  void _rejectLigaAccess({
+    required int epoch,
+    required String owner,
+    required String token,
+    required int status,
+  }) {
+    if (_epoch != epoch || _identity?.id != owner || _accessToken != token) {
+      return;
+    }
+    _epoch++;
+    _ligaReadiness = null;
+    if (status == 401) {
+      _accessToken = null;
+      _expiresAt = null;
+    }
+    _ligaScope.value = Object();
+  }
+
   Future<http.Response> _request(
     String method, {
     required String owner,
@@ -205,6 +226,17 @@ class VictoryCloudBackup {
     final streamed = await httpClient
         .send(request)
         .timeout(const Duration(seconds: 15));
+    final status = streamed.statusCode;
+    if (status == 401 || status == 403) {
+      _rejectLigaAccess(
+        epoch: epoch,
+        owner: owner,
+        token: token,
+        status: status,
+      );
+      await streamed.stream.listen(null).cancel();
+      throw StateError('Acesso indisponível. Entre novamente na Conta Miau.');
+    }
     final bytes = <int>[];
     await for (final chunk in streamed.stream.timeout(
       const Duration(seconds: 15),
@@ -215,13 +247,6 @@ class VictoryCloudBackup {
       bytes.addAll(chunk);
     }
     if (_epoch != epoch) throw StateError('A sessão mudou.');
-    if (streamed.statusCode == 401) {
-      _accessToken = null;
-      _expiresAt = null;
-    }
-    if (streamed.statusCode == 401 || streamed.statusCode == 403) {
-      throw StateError('Acesso indisponível. Entre novamente na Conta Miau.');
-    }
     if (streamed.statusCode == 409) {
       throw StateError('O backup mudou. Consulte a versão atual.');
     }
@@ -232,6 +257,39 @@ class VictoryCloudBackup {
   }
 
   ({int epoch, String owner, DateTime until, bool allowed})? _ligaReadiness;
+
+  /// A scoped local-history key, not an OAuth token or raw user identifier.
+  /// Read-only: never restores a session or contacts the pilot endpoint.
+  ({String key, DateTime expiresAt})? get ligaPriceHistoryAccess {
+    if (!const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') ||
+        !const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED')) {
+      return null;
+    }
+    final readiness = _ligaReadiness;
+    final owner = _identity?.id;
+    final now = DateTime.now();
+    if (readiness == null ||
+        !readiness.allowed ||
+        owner == null ||
+        owner.isEmpty ||
+        readiness.epoch != _epoch ||
+        readiness.owner != owner ||
+        !_hasFreshAccess ||
+        !now.isBefore(readiness.until)) {
+      return null;
+    }
+    final sessionDeadline = _expiresAt!.subtract(const Duration(seconds: 30));
+    final deadline = sessionDeadline.isBefore(readiness.until)
+        ? sessionDeadline
+        : readiness.until;
+    if (!now.isBefore(deadline)) return null;
+    final key = sha256
+        .convert(
+          utf8.encode(jsonEncode([baseUrl.toString(), _oauth.clientId, owner])),
+        )
+        .toString();
+    return (key: key, expiresAt: deadline);
+  }
 
   Future<bool> ligaMagicPilotReady() async {
     if (!const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') ||
@@ -293,6 +351,14 @@ class VictoryCloudBackup {
     final watch = Stopwatch()..start();
     final result = await httpClient.send(request).timeout(timeout);
     if (result.statusCode != 200) {
+      if (result.statusCode == 401 || result.statusCode == 403) {
+        _rejectLigaAccess(
+          epoch: active.epoch,
+          owner: active.owner,
+          token: active.token,
+          status: result.statusCode,
+        );
+      }
       await result.stream.listen(null).cancel();
       throw StateError('Consulta indisponível.');
     }

@@ -230,6 +230,8 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
                 search: widget.cardSearch,
                 open: widget.openCardLink,
                 priceScope: () => _mesa.currentState?.ligaMagicAccountScope,
+                priceHistoryAccess: () =>
+                    _mesa.currentState?.ligaPriceHistoryAccess,
                 authorizePrices: () async {
                   final mesa = _mesa.currentState;
                   return mesa == null
