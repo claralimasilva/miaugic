@@ -4,8 +4,10 @@ import 'package:miaugic/cards_inline_guide.dart';
 import 'package:miaugic/price_history.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const scopeA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-const scopeB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const scopeA =
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const scopeB =
+    'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 bool allowed() => true;
 
 PriceSample sample(
@@ -34,10 +36,7 @@ void main() {
 
   test('records, deduplicates and reloads samples per card', () async {
     await record('Lightning Bolt', [sample(1000, 1)]);
-    await record('Lightning Bolt', [
-      sample(1000, 1),
-      sample(900, 2),
-    ]);
+    await record('Lightning Bolt', [sample(1000, 1), sample(900, 2)]);
     final list = await load('Lightning Bolt');
     expect(list.map((s) => s.cents), [1000, 900]);
     expect(await load('Other'), isEmpty);
@@ -100,30 +99,36 @@ void main() {
     expect(samples.single.comparable, isFalse);
   });
 
-  test('concurrent recordings keep both cards and deduplicate a cached quote', () async {
-    await Future.wait([
-      record('A', [sample(100, 1)]),
-      record('B', [sample(200, 1)]),
-      record('A', [sample(100, 1)]),
-    ]);
-    expect((await load('A')).map((s) => s.cents), [100]);
-    expect((await load('B')).map((s) => s.cents), [200]);
-  });
+  test(
+    'concurrent recordings keep both cards and deduplicate a cached quote',
+    () async {
+      await Future.wait([
+        record('A', [sample(100, 1)]),
+        record('B', [sample(200, 1)]),
+        record('A', [sample(100, 1)]),
+      ]);
+      expect((await load('A')).map((s) => s.cents), [100]);
+      expect((await load('B')).map((s) => s.cents), [200]);
+    },
+  );
 
   test('scope isolation, revocation and legacy data are fail closed', () async {
     const v1 = 'miaugic.prices.history.v1';
     const legacy = '{"unknown-owner":[]}';
     SharedPreferences.setMockInitialValues({v1: legacy});
     await record('A', [sample(100, 1)]);
-    expect(await PriceHistory.load(scopeB, 'A', stillAllowed: allowed), isEmpty);
+    expect(
+      await PriceHistory.load(scopeB, 'A', stillAllowed: allowed),
+      isEmpty,
+    );
     expect(
       await PriceHistory.load(scopeA, 'A', stillAllowed: () => false),
       isEmpty,
     );
     var valid = true;
-    final pending = PriceHistory.record(
-      scopeB, 'A', [sample(200, 1)], stillAllowed: () => valid,
-    );
+    final pending = PriceHistory.record(scopeB, 'A', [
+      sample(200, 1),
+    ], stillAllowed: () => valid);
     valid = false;
     expect(await pending, isNull);
     final prefs = await SharedPreferences.getInstance();
@@ -132,45 +137,56 @@ void main() {
     expect((await load('A')).single.cents, 100);
   });
 
-  test('over-limit existing history stays intact instead of being replaced', () async {
-    final key = PriceHistory.keyFor(scopeA);
-    final oversized = List.filled(PriceHistory.maxBytes + 1, 'x').join();
-    SharedPreferences.setMockInitialValues({key: oversized});
-    expect(await record('A', [sample(100, 1)]), isNull);
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString(key), oversized);
-  });
+  test(
+    'over-limit existing history stays intact instead of being replaced',
+    () async {
+      final key = PriceHistory.keyFor(scopeA);
+      final oversized = List.filled(PriceHistory.maxBytes + 1, 'x').join();
+      SharedPreferences.setMockInitialValues({key: oversized});
+      expect(await record('A', [sample(100, 1)]), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(key), oversized);
+    },
+  );
 
-  test('known languages, editions and unknown language are separate buckets', () async {
-    await record('A', [
-      sample(100, 1, language: 'en'),
-      sample(200, 1, language: 'pt'),
-      sample(300, 1, language: null),
-      PriceSample(
-        source: PriceSource.ligaMagic,
-        finish: 'Normal',
-        cents: 400,
-        observedAt: DateTime.utc(2026, 1, 1),
-        editionCode: 'LEB',
-        editionNumber: '161',
-        language: 'en',
-      ),
-      PriceSample(
-        source: PriceSource.mypCards,
-        finish: 'Normal',
-        cents: 500,
-        observedAt: DateTime.utc(2026, 1, 1),
-        editionCode: 'LEA',
-        editionNumber: '161',
-        language: 'en',
-      ),
-    ]);
-    final samples = await load('A');
-    expect(samples.map((s) => s.seriesKey).toSet(), hasLength(5));
-    expect(samples.singleWhere((s) => s.language == null).comparable, isFalse);
-  });
+  test(
+    'known languages, editions and unknown language are separate buckets',
+    () async {
+      await record('A', [
+        sample(100, 1, language: 'en'),
+        sample(200, 1, language: 'pt'),
+        sample(300, 1, language: null),
+        PriceSample(
+          source: PriceSource.ligaMagic,
+          finish: 'Normal',
+          cents: 400,
+          observedAt: DateTime.utc(2026, 1, 1),
+          editionCode: 'LEB',
+          editionNumber: '161',
+          language: 'en',
+        ),
+        PriceSample(
+          source: PriceSource.mypCards,
+          finish: 'Normal',
+          cents: 500,
+          observedAt: DateTime.utc(2026, 1, 1),
+          editionCode: 'LEA',
+          editionNumber: '161',
+          language: 'en',
+        ),
+      ]);
+      final samples = await load('A');
+      expect(samples.map((s) => s.seriesKey).toSet(), hasLength(5));
+      expect(
+        samples.singleWhere((s) => s.language == null).comparable,
+        isFalse,
+      );
+    },
+  );
 
-  testWidgets('unknown language shows a reference but never a trend', (t) async {
+  testWidgets('unknown language shows a reference but never a trend', (
+    t,
+  ) async {
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(

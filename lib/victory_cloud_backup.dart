@@ -228,7 +228,12 @@ class VictoryCloudBackup {
         .timeout(const Duration(seconds: 15));
     final status = streamed.statusCode;
     if (status == 401 || status == 403) {
-      _rejectLigaAccess(epoch: epoch, owner: owner, token: token, status: status);
+      _rejectLigaAccess(
+        epoch: epoch,
+        owner: owner,
+        token: token,
+        status: status,
+      );
       await streamed.stream.listen(null).cancel();
       throw StateError('Acesso indisponível. Entre novamente na Conta Miau.');
     }
@@ -278,11 +283,11 @@ class VictoryCloudBackup {
         ? sessionDeadline
         : readiness.until;
     if (!now.isBefore(deadline)) return null;
-    final key = sha256.convert(utf8.encode(jsonEncode([
-      baseUrl.toString(),
-      _oauth.clientId,
-      owner,
-    ]))).toString();
+    final key = sha256
+        .convert(
+          utf8.encode(jsonEncode([baseUrl.toString(), _oauth.clientId, owner])),
+        )
+        .toString();
     return (key: key, expiresAt: deadline);
   }
 

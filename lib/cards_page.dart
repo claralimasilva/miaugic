@@ -123,10 +123,12 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     try {
       final list = await PriceHistory.load(key, name, stillAllowed: allowed);
       if (!allowed()) return;
-      setState(() => _history[name] = PriceHistory.compact([
-        ...list,
-        ...?_history[name],
-      ]));
+      setState(
+        () => _history[name] = PriceHistory.compact([
+          ...list,
+          ...?_history[name],
+        ]),
+      );
     } catch (_) {
       if (allowed()) setState(() => _history.putIfAbsent(name, () => []));
     } finally {
@@ -383,10 +385,12 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
             stillAllowed: allowed,
           );
           if (saved != null && allowed()) {
-            setState(() => _history[name] = PriceHistory.compact([
-              ...saved,
-              ...?_history[name],
-            ]));
+            setState(
+              () => _history[name] = PriceHistory.compact([
+                ...saved,
+                ...?_history[name],
+              ]),
+            );
           }
         } catch (_) {
           // History is best-effort, including quota/invalid local storage.

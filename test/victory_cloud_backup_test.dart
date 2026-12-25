@@ -81,57 +81,56 @@ void main() {
       bool.fromEnvironment('MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED');
 
   for (final status in [401, 403, 429, 503]) {
-    test('backup HTTP $status only rotates scope for rejected access', () async {
-      var calls = 0;
-      final cloud = await _authenticated((request) async {
-        calls++;
-        if (request.url.path.contains('/functions/')) {
-          return http.Response('{"available":true}', 200);
-        }
-        return http.Response('{}', status);
-      });
-      addTearDown(cloud.close);
-      if (priceEnabled) {
-        expect(await cloud.ligaMagicPilotReady(), isTrue);
-        expect(cloud.ligaPriceHistoryAccess, isNotNull);
-      }
-      final scope = cloud.ligaAccountScope.value;
-      final before = calls;
-      await expectLater(cloud.read(), throwsStateError);
-      expect(calls, before + 1);
-      final revoked = status == 401 || status == 403;
-      expect(identical(scope, cloud.ligaAccountScope.value), !revoked);
-      if (priceEnabled) {
-        expect(cloud.ligaPriceHistoryAccess, revoked ? isNull : isNotNull);
-      }
-    });
-
     test(
-      'price HTTP $status rejects only the active authorization',
+      'backup HTTP $status only rotates scope for rejected access',
       () async {
         var calls = 0;
         final cloud = await _authenticated((request) async {
           calls++;
-          final body = jsonDecode(request.body) as Map;
-          return body['mode'] == 'pilot_access'
-              ? http.Response('{"available":true}', 200)
-              : http.Response('{}', status);
+          if (request.url.path.contains('/functions/')) {
+            return http.Response('{"available":true}', 200);
+          }
+          return http.Response('{}', status);
         });
         addTearDown(cloud.close);
-        expect(await cloud.ligaMagicPilotReady(), isTrue);
+        if (priceEnabled) {
+          expect(await cloud.ligaMagicPilotReady(), isTrue);
+          expect(cloud.ligaPriceHistoryAccess, isNotNull);
+        }
         final scope = cloud.ligaAccountScope.value;
-        expect(cloud.ligaPriceHistoryAccess, isNotNull);
-        await expectLater(
-          cloud.ligaMagicPrice({'mode': 'cheapest_edition'}),
-          throwsStateError,
-        );
-        expect(calls, 2);
+        final before = calls;
+        await expectLater(cloud.read(), throwsStateError);
+        expect(calls, before + 1);
         final revoked = status == 401 || status == 403;
         expect(identical(scope, cloud.ligaAccountScope.value), !revoked);
-        expect(cloud.ligaPriceHistoryAccess, revoked ? isNull : isNotNull);
+        if (priceEnabled) {
+          expect(cloud.ligaPriceHistoryAccess, revoked ? isNull : isNotNull);
+        }
       },
-      skip: !priceEnabled,
     );
+
+    test('price HTTP $status rejects only the active authorization', () async {
+      var calls = 0;
+      final cloud = await _authenticated((request) async {
+        calls++;
+        final body = jsonDecode(request.body) as Map;
+        return body['mode'] == 'pilot_access'
+            ? http.Response('{"available":true}', 200)
+            : http.Response('{}', status);
+      });
+      addTearDown(cloud.close);
+      expect(await cloud.ligaMagicPilotReady(), isTrue);
+      final scope = cloud.ligaAccountScope.value;
+      expect(cloud.ligaPriceHistoryAccess, isNotNull);
+      await expectLater(
+        cloud.ligaMagicPrice({'mode': 'cheapest_edition'}),
+        throwsStateError,
+      );
+      expect(calls, 2);
+      final revoked = status == 401 || status == 403;
+      expect(identical(scope, cloud.ligaAccountScope.value), !revoked);
+      expect(cloud.ligaPriceHistoryAccess, revoked ? isNull : isNotNull);
+    }, skip: !priceEnabled);
   }
 
   test(

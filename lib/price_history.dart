@@ -47,13 +47,8 @@ class PriceSample {
       editionNumber != null &&
       language != null &&
       language != 'und';
-  String get seriesKey => jsonEncode([
-    source.token,
-    finish,
-    editionCode,
-    editionNumber,
-    language,
-  ]);
+  String get seriesKey =>
+      jsonEncode([source.token, finish, editionCode, editionNumber, language]);
 
   Map<String, Object?> toJson() => {
     's': source.token,
@@ -249,8 +244,7 @@ class PriceHistory {
     all[catalogName] = kept;
     if (all.length > maxCards) return null;
     final encoded = jsonEncode({
-      for (final e in all.entries)
-        e.key: [for (final s in e.value) s.toJson()],
+      for (final e in all.entries) e.key: [for (final s in e.value) s.toJson()],
     });
     if (utf8.encode(encoded).length > maxBytes || !stillAllowed()) {
       return null;
@@ -311,7 +305,9 @@ class PriceHistorySection extends StatelessWidget {
 
   Widget _source(BuildContext context, PriceSource source, TextStyle? style) {
     final series = <String, List<PriceSample>>{};
-    for (final s in PriceHistory.compact(samples).where((s) => s.source == source)) {
+    for (final s in PriceHistory.compact(
+      samples,
+    ).where((s) => s.source == source)) {
       series.putIfAbsent(s.seriesKey, () => []).add(s);
     }
     return Padding(

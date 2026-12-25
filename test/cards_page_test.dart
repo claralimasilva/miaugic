@@ -631,20 +631,19 @@ void main() {
     expect(find.text('Ver na LigaMagic'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-  testWidgets('history is hidden until pilot authorization, isolated across accounts', (
-    tester,
-  ) async {
-    const ownerA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    const ownerB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-    final scope = ValueNotifier<Object>(Object());
-    addTearDown(scope.dispose);
-    var owner = ownerA;
-    var permit = false;
-    var lookups = 0;
-    await PriceHistory.record(
-      ownerA,
-      'Deadpool',
-      [
+  testWidgets(
+    'history is hidden until pilot authorization, isolated across accounts',
+    (tester) async {
+      const ownerA =
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const ownerB =
+          'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      final scope = ValueNotifier<Object>(Object());
+      addTearDown(scope.dispose);
+      var owner = ownerA;
+      var permit = false;
+      var lookups = 0;
+      await PriceHistory.record(ownerA, 'Deadpool', [
         PriceSample(
           source: PriceSource.ligaMagic,
           finish: 'Normal',
@@ -654,54 +653,56 @@ void main() {
           editionNumber: '161',
           language: 'en',
         ),
-      ],
-      stillAllowed: () => true,
-    );
-    await tester.pumpWidget(
-      _screen(
-        get: (_, _) async => _cards('Deadpool'),
-        lookup: (_) async {
-          lookups++;
-          return _guide('Deadpool');
-        },
-        priceScope: scope,
-        authorizePrices: () async => permit,
-        priceHistoryAccess: () => (
-          key: owner,
-          expiresAt: DateTime.now().add(const Duration(seconds: 45)),
+      ], stillAllowed: () => true);
+      await tester.pumpWidget(
+        _screen(
+          get: (_, _) async => _cards('Deadpool'),
+          lookup: (_) async {
+            lookups++;
+            return _guide('Deadpool');
+          },
+          priceScope: scope,
+          authorizePrices: () async => permit,
+          priceHistoryAccess: () => (
+            key: owner,
+            expiresAt: DateTime.now().add(const Duration(seconds: 45)),
+          ),
         ),
-      ),
-    );
-    await tester.enterText(_searchField, 'Deadpool');
-    await tester.tap(find.text('Buscar carta'));
-    await tester.pumpAndSettle();
-    expect(find.byType(PriceHistorySection), findsNothing);
-    await tester.tap(find.text('Consultar preço'));
-    await tester.pumpAndSettle();
-    expect(lookups, 0);
-    expect(find.byType(PriceHistorySection), findsNothing);
+      );
+      await tester.enterText(_searchField, 'Deadpool');
+      await tester.tap(find.text('Buscar carta'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PriceHistorySection), findsNothing);
+      await tester.tap(find.text('Consultar preço'));
+      await tester.pumpAndSettle();
+      expect(lookups, 0);
+      expect(find.byType(PriceHistorySection), findsNothing);
 
-    owner = ownerB;
-    permit = true;
-    scope.value = Object();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Consultar preço'));
-    await tester.pumpAndSettle();
-    expect(lookups, 1);
-    final history = tester.widget<PriceHistorySection>(
-      find.byType(PriceHistorySection),
-    );
-    expect(history.samples.map((p) => p.cents), containsAll([750, 1995]));
-    expect(history.samples.map((p) => p.cents), isNot(contains(9900)));
-    scope.value = Object();
-    permit = false;
-    await tester.pumpAndSettle();
-    expect(find.byType(PriceHistorySection), findsNothing);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      owner = ownerB;
+      permit = true;
+      scope.value = Object();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Consultar preço'));
+      await tester.pumpAndSettle();
+      expect(lookups, 1);
+      final history = tester.widget<PriceHistorySection>(
+        find.byType(PriceHistorySection),
+      );
+      expect(history.samples.map((p) => p.cents), containsAll([750, 1995]));
+      expect(history.samples.map((p) => p.cents), isNot(contains(9900)));
+      scope.value = Object();
+      permit = false;
+      await tester.pumpAndSettle();
+      expect(find.byType(PriceHistorySection), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
-  testWidgets('in-flight quote cannot persist after account revocation', (tester) async {
-    const owner = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+  testWidgets('in-flight quote cannot persist after account revocation', (
+    tester,
+  ) async {
+    const owner =
+        'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
     final scope = ValueNotifier<Object>(Object());
     addTearDown(scope.dispose);
     var permit = true;
@@ -712,10 +713,12 @@ void main() {
         lookup: (_) => pending.future,
         priceScope: scope,
         authorizePrices: () async => permit,
-        priceHistoryAccess: () => permit ? (
-          key: owner,
-          expiresAt: DateTime.now().add(const Duration(seconds: 45)),
-        ) : null,
+        priceHistoryAccess: () => permit
+            ? (
+                key: owner,
+                expiresAt: DateTime.now().add(const Duration(seconds: 45)),
+              )
+            : null,
       ),
     );
     await tester.enterText(_searchField, 'Deadpool');
@@ -733,38 +736,40 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('price failure closes cached pilot history until explicit retry', (
-    tester,
-  ) async {
-    const owner = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
-    final scope = ValueNotifier<Object>(Object());
-    addTearDown(scope.dispose);
-    final pending = Completer<Object?>();
-    await tester.pumpWidget(
-      _screen(
-        get: (_, _) async => _cards('Deadpool'),
-        lookup: (_) => pending.future,
-        priceScope: scope,
-        authorizePrices: () async => true,
-        priceHistoryAccess: () => (
-          key: owner,
-          expiresAt: DateTime.now().add(const Duration(seconds: 45)),
+  testWidgets(
+    'price failure closes cached pilot history until explicit retry',
+    (tester) async {
+      const owner =
+          'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+      final scope = ValueNotifier<Object>(Object());
+      addTearDown(scope.dispose);
+      final pending = Completer<Object?>();
+      await tester.pumpWidget(
+        _screen(
+          get: (_, _) async => _cards('Deadpool'),
+          lookup: (_) => pending.future,
+          priceScope: scope,
+          authorizePrices: () async => true,
+          priceHistoryAccess: () => (
+            key: owner,
+            expiresAt: DateTime.now().add(const Duration(seconds: 45)),
+          ),
         ),
-      ),
-    );
-    await tester.enterText(_searchField, 'Deadpool');
-    await tester.tap(find.text('Buscar carta'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Consultar preço'));
-    await tester.pump();
-    await tester.pump();
-    expect(find.byType(PriceHistorySection), findsOneWidget);
-    pending.completeError(StateError('Consulta indisponível.'));
-    await tester.pumpAndSettle();
-    expect(find.byType(PriceHistorySection), findsNothing);
-    expect(find.text('Consultar preço'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      );
+      await tester.enterText(_searchField, 'Deadpool');
+      await tester.tap(find.text('Buscar carta'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Consultar preço'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(PriceHistorySection), findsOneWidget);
+      pending.completeError(StateError('Consulta indisponível.'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PriceHistorySection), findsNothing);
+      expect(find.text('Consultar preço'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('failure on B hides cached quote A and cancels pilot access', (
     tester,
@@ -773,7 +778,8 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    const owner = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+    const owner =
+        'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
     final scope = ValueNotifier<Object>(Object());
     addTearDown(scope.dispose);
     final scopeValue = scope.value;
@@ -831,8 +837,11 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('pilot expiry removes history without another request', (tester) async {
-    const owner = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
+  testWidgets('pilot expiry removes history without another request', (
+    tester,
+  ) async {
+    const owner =
+        'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
     final scope = ValueNotifier<Object>(Object());
     addTearDown(scope.dispose);
     final expiry = DateTime.now().add(const Duration(seconds: 10));
@@ -862,7 +871,6 @@ void main() {
     expect(find.text('Consultar preço'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
 }
 
 final _searchField = find.byKey(const ValueKey('miaugic-cards-search'));
