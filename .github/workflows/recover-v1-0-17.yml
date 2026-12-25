@@ -61,6 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(GH_TOKEN="$SOURCE_TOKEN" gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          GH_TOKEN="$SOURCE_TOKEN" python3 scripts/recover_v1_0_17.py preflight
           unset SOURCE_TOKEN
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -1)"

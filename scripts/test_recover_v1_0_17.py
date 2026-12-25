@@ -48,22 +48,65 @@ class RecoveryPolicyTest(unittest.TestCase):
         for changed in [{**release, "id": 0}, {**release, "draft": True}, {**release, "assets": assets[:-1]}]:
             with self.assertRaises(ValueError):
                 recovery.public_metadata(changed)
-        self.assertTrue(recovery.feed_decision(recovery.OLD))
-        self.assertFalse(recovery.feed_decision(recovery.NEW))
+        self.assertTrue(recovery.feed_decision(recovery.OLD, recovery.OLD))
+        self.assertFalse(recovery.feed_decision(recovery.NEW, recovery.OLD))
         with self.assertRaises(ValueError):
-            recovery.feed_decision({**recovery.NEW, "tag": "v1.0.18", "versionCode": 2018})
+            recovery.feed_decision({**recovery.NEW, "tag": "v1.0.18", "versionCode": 2018}, recovery.OLD)
+
+    def test_earlier_feed_reconciles_only_with_deployed_predecessor(self):
+        self.assertTrue(recovery.feed_decision(recovery.EARLIER, recovery.OLD))
+        for old, deployed in [(recovery.EARLIER, recovery.EARLIER), (recovery.OLD, recovery.NEW),
+                              ({}, recovery.OLD), (recovery.OLD, {})]:
+            with self.assertRaises(ValueError):
+                recovery.feed_decision(old, deployed)
 
     def test_feed_never_mutates_if_public_verification_fails(self):
-        with patch.object(recovery, "require_current"), patch.object(recovery, "api") as api, \
-                patch.object(recovery.mirror, "gh", return_value=json.dumps(recovery.OLD)) as gh, \
+        with patch.object(recovery, "require_current"), patch.object(recovery, "preflight",
+                return_value=("a"*40, recovery.EARLIER, True)), \
                 patch.object(recovery, "public_verified", side_effect=ValueError("bad public bytes")), \
-                patch.object(recovery.subprocess, "check_output") as post:
-            api.side_effect = [{"object": {"sha": "a" * 40}}, {"tree": {"sha": "b" * 40}},
-                               {"tree": [{"path": "version.json", "type": "blob", "mode": "100644"}]}]
+                patch.object(recovery, "graphql") as graphql:
             with self.assertRaisesRegex(ValueError, "bad public bytes"):
-                recovery.advance()
-            post.assert_not_called()
-            self.assertEqual(gh.call_count, 1)
+                recovery.advance("b"*64)
+            graphql.assert_not_called()
+
+    def test_preflight_stops_without_permission_or_tombstone(self):
+        for response in ({"repository": {"viewerPermission": "READ"}},
+                         {"repository": {"viewerPermission": "WRITE", "ref": None},
+                          "__type": {"inputFields": [{"name": "expectedHeadOid"}]}}):
+            with patch.object(recovery, "graphql", return_value=response), \
+                    patch.object(recovery, "api", return_value={"object": {"sha": "a"*40}}):
+                with self.assertRaises(ValueError):
+                    recovery.feed_snapshot()
+
+    def test_feed_conflict_even_when_content_unchanged(self):
+        with patch.object(recovery, "require_current"), patch.object(recovery, "preflight",
+                return_value=("a"*40, recovery.EARLIER, True)), \
+                patch.object(recovery, "public_verified"), patch.object(recovery, "feed_snapshot",
+                return_value=("b"*40, recovery.EARLIER)), patch.object(recovery, "graphql") as graphql:
+            with self.assertRaisesRegex(ValueError, "advanced concurrently"):
+                recovery.advance("c"*64)
+            graphql.assert_not_called()
+
+    def test_atomic_one_file_cas_and_tombstone_rejected(self):
+        parent, commit = "a"*40, "b"*40
+        for result in ({"createCommitOnBranch": None},
+                       {"createCommitOnBranch": {"commit": {"oid": commit, "parents": {"nodes": [{"oid": parent}]}}}}):
+            with patch.object(recovery, "require_current"), patch.object(recovery, "preflight",
+                    return_value=(parent, recovery.EARLIER, True)), patch.object(recovery, "public_verified"), \
+                    patch.object(recovery, "feed_snapshot", side_effect=[(parent, recovery.EARLIER), (commit, recovery.NEW)]), \
+                    patch.object(recovery, "deployed_feed", return_value=recovery.OLD), \
+                    patch.object(recovery, "public_identity") as identity, patch.object(recovery, "graphql", return_value=result) as graphql:
+                if not result["createCommitOnBranch"]:
+                    with self.assertRaises(ValueError):
+                        recovery.advance("c"*64)
+                else:
+                    recovery.advance("c"*64)
+                identity.assert_called_once()
+                graphql.assert_called_once()
+                input = graphql.call_args.args[1]["input"]
+                self.assertEqual(input["expectedHeadOid"], parent)
+                self.assertEqual(input["fileChanges"]["additions"][0]["path"], "version.json")
+                self.assertEqual(len(input["fileChanges"]["additions"]), 1)
 
 
 class RecoveryExactDraftTest(test_mirror_release.MirrorReadBackTest):
@@ -78,6 +121,7 @@ class RecoveryExactDraftTest(test_mirror_release.MirrorReadBackTest):
 
     def test_recovery_resumes_exact_release_and_is_idempotent(self):
         self.draft = self.release()
+        self.hidden_lists = 2 # bounded missing initial list retries, never creates
         with patch.object(recovery.mirror, "gh", side_effect=self.mock_gh), \
                 patch.object(recovery.mirror.time, "sleep"), patch.object(recovery.mirror, "assert_previous_code"):
             for _ in range(2):
