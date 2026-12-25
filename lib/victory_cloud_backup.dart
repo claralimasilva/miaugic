@@ -174,6 +174,26 @@ class VictoryCloudBackup {
     _ligaScope.dispose();
   }
 
+  /// Retire readiness and all outstanding requests for the affected session.
+  /// A stale response must not revoke a newly rotated token or another owner.
+  void _rejectLigaAccess({
+    required int epoch,
+    required String owner,
+    required String token,
+    required int status,
+  }) {
+    if (_epoch != epoch || _identity?.id != owner || _accessToken != token) {
+      return;
+    }
+    _epoch++;
+    _ligaReadiness = null;
+    if (status == 401) {
+      _accessToken = null;
+      _expiresAt = null;
+    }
+    _ligaScope.value = Object();
+  }
+
   Future<http.Response> _request(
     String method, {
     required String owner,
@@ -206,6 +226,12 @@ class VictoryCloudBackup {
     final streamed = await httpClient
         .send(request)
         .timeout(const Duration(seconds: 15));
+    final status = streamed.statusCode;
+    if (status == 401 || status == 403) {
+      _rejectLigaAccess(epoch: epoch, owner: owner, token: token, status: status);
+      await streamed.stream.listen(null).cancel();
+      throw StateError('Acesso indisponível. Entre novamente na Conta Miau.');
+    }
     final bytes = <int>[];
     await for (final chunk in streamed.stream.timeout(
       const Duration(seconds: 15),
@@ -216,13 +242,6 @@ class VictoryCloudBackup {
       bytes.addAll(chunk);
     }
     if (_epoch != epoch) throw StateError('A sessão mudou.');
-    if (streamed.statusCode == 401) {
-      _accessToken = null;
-      _expiresAt = null;
-    }
-    if (streamed.statusCode == 401 || streamed.statusCode == 403) {
-      throw StateError('Acesso indisponível. Entre novamente na Conta Miau.');
-    }
     if (streamed.statusCode == 409) {
       throw StateError('O backup mudou. Consulte a versão atual.');
     }
@@ -327,6 +346,14 @@ class VictoryCloudBackup {
     final watch = Stopwatch()..start();
     final result = await httpClient.send(request).timeout(timeout);
     if (result.statusCode != 200) {
+      if (result.statusCode == 401 || result.statusCode == 403) {
+        _rejectLigaAccess(
+          epoch: active.epoch,
+          owner: active.owner,
+          token: active.token,
+          status: result.statusCode,
+        );
+      }
       await result.stream.listen(null).cancel();
       throw StateError('Consulta indisponível.');
     }

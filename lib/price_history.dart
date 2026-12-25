@@ -255,6 +255,9 @@ class PriceHistory {
     if (utf8.encode(encoded).length > maxBytes || !stillAllowed()) {
       return null;
     }
+    // The storage API cannot cancel a write once started. If access is
+    // revoked during that await, the data stays in its owner-scoped key;
+    // the final guard prevents publication and all later reads require access.
     if (encoded != raw && !await prefs.setString(key, encoded)) return null;
     return stillAllowed() ? kept : null;
   });
