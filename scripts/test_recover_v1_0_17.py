@@ -127,3 +127,32 @@ class RecoveryExactDraftTest(test_mirror_release.MirrorReadBackTest):
             for _ in range(2):
                 recovery.mirror.mirror(self.directory, self.tag, 2017, "b" * 64, self.directory, required_release_id=self.identifier)
         self.assertEqual((self.creates, len(self.uploads), self.publishes), (0, 4, 1))
+
+
+class RecoveryEnvironmentGateTest(unittest.TestCase):
+    def test_environment_gate_is_first_and_fails_closed(self):
+        import os
+        from pathlib import Path
+        import re
+        import subprocess
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/recover-v1-0-17.yml").read_text()
+        first = workflow.split("    steps:\n", 1)[1].split("      - uses: actions/checkout@v4", 1)[0]
+        self.assertIn("Require environment opt-in before recovery", first)
+        self.assertIn("MIRROR_ENABLED: ${{ vars.MIAUGIC_PUBLIC_MIRROR_ENABLED }}", first)
+        self.assertIn("RELEASE_ENABLED: ${{ vars.MIAUGIC_RELEASE_ENABLED }}", first)
+        self.assertNotIn("GH_TOKEN:", first)
+        self.assertNotIn("if:", first)
+        guard = re.search(r"        run: \|\n((?:          .*\n)+)", first).group(1)
+        guard = "\n".join(line[10:] for line in guard.splitlines())
+        for mirror, release in ((None, None), ("true", None), (None, "true"),
+                                ("false", "true"), ("true", "false"), ("true", "true")):
+            env = {k: v for k, v in os.environ.items() if k not in ("MIRROR_ENABLED", "RELEASE_ENABLED")}
+            if mirror is not None:
+                env["MIRROR_ENABLED"] = mirror
+            if release is not None:
+                env["RELEASE_ENABLED"] = release
+            result = subprocess.run(["bash", "-c", guard + "\nprintf 'MUTATION_STEP_REACHED'"], env=env,
+                                    capture_output=True, text=True, check=False)
+            allowed = mirror == release == "true"
+            self.assertEqual(result.returncode == 0, allowed)
+            self.assertEqual("MUTATION_STEP_REACHED" in result.stdout, allowed)
