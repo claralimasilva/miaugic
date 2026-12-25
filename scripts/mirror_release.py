@@ -176,7 +176,7 @@ def assert_previous_code(previous, expected_code, cert, tools, directory):
         raise ValueError("The public version code or signing line does not advance")
 
 
-def mirror(directory, tag, code, cert, tools):
+def mirror(directory, tag, code, cert, tools, *, required_release_id=None):
     repository = json.loads(gh("api", f"repos/{REPO}"))
     if (repository.get("full_name") != REPO or repository.get("id") != REPO_ID or
             repository.get("private") is not False or repository.get("fork") is not False):
@@ -198,6 +198,8 @@ def mirror(directory, tag, code, cert, tools):
             same = [rel for rel in releases if rel["tag_name"] == tag]
             if len(same) > 1:
                 raise ValueError("Duplicate public release tag")
+            if required_release_id is not None and (not same or same[0].get("id") != required_release_id):
+                raise ValueError("Recovery requires the exact existing release ID")
             others = [rel for rel in releases if rel["tag_name"] != tag and not rel["prerelease"]]
             for rel in others:
                 if version(rel["tag_name"]) >= current:

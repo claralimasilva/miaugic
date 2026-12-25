@@ -1,0 +1,7 @@
+# Recuperação exclusiva da distribuição 1.0.17
+
+A publicação oficial de origem já foi assinada. A recuperação não compila, não reassina, não lê a chave de assinatura e não cria releases novas. Os IDs, SHA do commit, data da publicação, nomes, tamanhos e digests oficiais são fixos; o único destino é o release 497364294 de miaugic-downloads. A validação usa o certificado permanente configurado e o manifesto de variantes existente.
+
+A autorização é a integração revisada deste workflow em main (o push que adiciona o arquivo inicia a execução). O despacho manual na aba Actions, **Recover Miaugic 1.0.17 mirror (no build)**, branch main, serve exclusivamente para retomar se necessário. Não disparar workflow antigo de release. Não iniciar em PRs. O workflow usa a mesma exclusão mútua da distribuição comum, token de App já configurado limitado a downloads e token de repositório para a alteração não forçada de version-feed; não muda outras releases. Se a release não existir, o ID divergir, surgir versão posterior ou os bytes diferirem, para sem substituir arquivos. O feed só avança de v1.0.16/2016 para v1.0.17/2017 depois de baixar novamente e verificar anonimamente os quatro APKs publicados. Se o feed já for v1.0.17, revalida sem gerar commit.
+
+Após sucesso, conferir release latest, quatro SHA-256 e https://miaugic-versao.vercel.app/version.json. Se a publicação estiver pronta mas o feed ainda não, retomar apenas o workflow de recuperação; nunca forçar o feed nem reconstruir o APK. 
