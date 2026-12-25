@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:miaugic/cards_inline_guide.dart';
 import 'package:miaugic/cards_page.dart';
 import 'package:miaugic/main.dart';
+import 'package:miaugic/price_history.dart';
 import 'package:miaugic/mesa_card_art.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -630,6 +631,140 @@ void main() {
     expect(find.text('Ver na LigaMagic'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('history is hidden until pilot authorization, isolated across accounts', (
+    tester,
+  ) async {
+    const ownerA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const ownerB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    final scope = ValueNotifier<Object>(Object());
+    addTearDown(scope.dispose);
+    var owner = ownerA;
+    var permit = false;
+    var lookups = 0;
+    await PriceHistory.record(
+      ownerA,
+      'Deadpool',
+      [
+        PriceSample(
+          source: PriceSource.ligaMagic,
+          finish: 'Normal',
+          cents: 9900,
+          observedAt: DateTime.utc(2026, 1, 1),
+          editionCode: 'LEA',
+          editionNumber: '161',
+          language: 'en',
+        ),
+      ],
+      stillAllowed: () => true,
+    );
+    await tester.pumpWidget(
+      _screen(
+        get: (_, _) async => _cards('Deadpool'),
+        lookup: (_) async {
+          lookups++;
+          return _guide('Deadpool');
+        },
+        priceScope: scope,
+        authorizePrices: () async => permit,
+        priceHistoryAccess: () => (
+          key: owner,
+          expiresAt: DateTime.now().add(const Duration(seconds: 45)),
+        ),
+      ),
+    );
+    await tester.enterText(_searchField, 'Deadpool');
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PriceHistorySection), findsNothing);
+    await tester.tap(find.text('Consultar preço'));
+    await tester.pumpAndSettle();
+    expect(lookups, 0);
+    expect(find.byType(PriceHistorySection), findsNothing);
+
+    owner = ownerB;
+    permit = true;
+    scope.value = Object();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Consultar preço'));
+    await tester.pumpAndSettle();
+    expect(lookups, 1);
+    final history = tester.widget<PriceHistorySection>(
+      find.byType(PriceHistorySection),
+    );
+    expect(history.samples.map((p) => p.cents), containsAll([750, 1995]));
+    expect(history.samples.map((p) => p.cents), isNot(contains(9900)));
+    scope.value = Object();
+    permit = false;
+    await tester.pumpAndSettle();
+    expect(find.byType(PriceHistorySection), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('in-flight quote cannot persist after account revocation', (tester) async {
+    const owner = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+    final scope = ValueNotifier<Object>(Object());
+    addTearDown(scope.dispose);
+    var permit = true;
+    final pending = Completer<Object?>();
+    await tester.pumpWidget(
+      _screen(
+        get: (_, _) async => _cards('Deadpool'),
+        lookup: (_) => pending.future,
+        priceScope: scope,
+        authorizePrices: () async => permit,
+        priceHistoryAccess: () => permit ? (
+          key: owner,
+          expiresAt: DateTime.now().add(const Duration(seconds: 45)),
+        ) : null,
+      ),
+    );
+    await tester.enterText(_searchField, 'Deadpool');
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Consultar preço'));
+    await tester.pump();
+    permit = false;
+    scope.value = Object();
+    pending.complete(_guide('Deadpool'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PriceHistorySection), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey(PriceHistory.keyFor(owner)), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('pilot expiry removes history without another request', (tester) async {
+    const owner = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
+    final scope = ValueNotifier<Object>(Object());
+    addTearDown(scope.dispose);
+    final expiry = DateTime.now().add(const Duration(seconds: 10));
+    var lookups = 0;
+    await tester.pumpWidget(
+      _screen(
+        get: (_, _) async => _cards('Deadpool'),
+        lookup: (_) async {
+          lookups++;
+          return _guide('Deadpool');
+        },
+        priceScope: scope,
+        authorizePrices: () async => true,
+        priceHistoryAccess: () => (key: owner, expiresAt: expiry),
+      ),
+    );
+    await tester.enterText(_searchField, 'Deadpool');
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Consultar preço'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PriceHistorySection), findsOneWidget);
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pumpAndSettle();
+    expect(lookups, 1);
+    expect(find.byType(PriceHistorySection), findsNothing);
+    expect(find.text('Consultar preço'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
 }
 
 final _searchField = find.byKey(const ValueKey('miaugic-cards-search'));
@@ -639,6 +774,8 @@ Widget _screen({
   required Future<Object?> Function(Map<String, String>) lookup,
   Future<bool> Function(Uri)? open,
   ValueNotifier<Object>? priceScope,
+  Future<bool> Function()? authorizePrices,
+  ({String key, DateTime expiresAt})? Function()? priceHistoryAccess,
 }) {
   var clock = DateTime.utc(2026);
   return MaterialApp(
@@ -651,6 +788,8 @@ Widget _screen({
         open: open ?? (_) async => true,
         ligaPrice: lookup,
         priceScope: priceScope == null ? null : () => priceScope,
+        authorizePrices: authorizePrices,
+        priceHistoryAccess: priceHistoryAccess,
         setSymbol: (code) => Icon(Icons.star, key: ValueKey(code)),
       ),
     ),

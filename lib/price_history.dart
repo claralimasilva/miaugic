@@ -31,16 +31,29 @@ class PriceSample {
     this.editionCode,
     this.editionNumber,
     this.editionName,
+    this.language,
   });
 
   final PriceSource source;
   final String finish; // 'Normal' | 'Foil'
   final int cents;
   final DateTime observedAt;
-  final String? editionCode, editionNumber, editionName;
+  final String? editionCode, editionNumber, editionName, language;
 
-  /// One series per source, finish and printing; never mixes editions.
-  String get seriesKey => '${source.token}|$finish|$editionCode|$editionNumber';
+  /// Unknown edition/language is a storage bucket, not a comparable series.
+  /// The guide V3 currently does not report language.
+  bool get comparable =>
+      editionCode != null &&
+      editionNumber != null &&
+      language != null &&
+      language != 'und';
+  String get seriesKey => jsonEncode([
+    source.token,
+    finish,
+    editionCode,
+    editionNumber,
+    language,
+  ]);
 
   Map<String, Object?> toJson() => {
     's': source.token,
@@ -50,6 +63,7 @@ class PriceSample {
     'ec': editionCode,
     'en': editionNumber,
     'ed': editionName,
+    'l': language,
   };
 
   static PriceSample? fromJson(Object? v) {
@@ -64,91 +78,186 @@ class PriceSample {
         at == null ||
         cents is! int ||
         cents <= 0 ||
+        cents > 100000000 ||
         (finish != 'Normal' && finish != 'Foil')) {
       return null;
     }
-    String? text(Object? x) => x is String && x.length <= 120 ? x : null;
+    String? text(Object? x) =>
+        x is String && x.trim().isNotEmpty && x.length <= 120 ? x : null;
+    final lang = text(v['l']);
+    if (v['l'] != null &&
+        (lang == null ||
+            !RegExp(r'^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$').hasMatch(lang))) {
+      return null;
+    }
+    final code = text(v['ec']);
+    final number = text(v['en']);
+    final name = text(v['ed']);
+    if ((v['ec'] != null &&
+            (code == null || !RegExp(r'^[A-Z0-9]{2,12}$').hasMatch(code))) ||
+        (v['en'] != null &&
+            (number == null ||
+                !RegExp(r'^[0-9][0-9A-Z-]{0,15}$').hasMatch(number))) ||
+        (v['ed'] != null &&
+            (name == null ||
+                RegExp(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]')
+                    .hasMatch(name)))) {
+      return null;
+    }
     return PriceSample(
       source: source,
       finish: finish as String,
       cents: cents,
       observedAt: at,
-      editionCode: text(v['ec']),
-      editionNumber: text(v['en']),
-      editionName: text(v['ed']),
+      editionCode: code,
+      editionNumber: number,
+      editionName: name,
+      language: lang,
     );
   }
 }
 
-/// Local-only history, stored per card (catalog name).
+/// Local-only history, isolated by a verified account/project hash.
+/// The old unscoped V1 payload is deliberately left untouched.
 class PriceHistory {
-  static const storageKey = 'miaugic.prices.history.v1';
+  static const storageKey = 'miaugic.prices.history.v2';
   static const perSeries = 60;
   static const maxCards = 300;
+  static const maxSeriesPerCard = 40;
+  static const maxScopeFiles = 16;
+  static const maxBytes = 2000000;
+  static Future<void> _queue = Future<void>.value();
 
-  static Future<Map<String, List<PriceSample>>> _all() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(storageKey);
+  static bool validScope(String scope) =>
+      RegExp(r'^[a-f0-9]{64}$').hasMatch(scope);
+  static String keyFor(String scope) => '$storageKey.$scope';
+
+  static Future<T> _serialized<T>(Future<T> Function() work) {
+    final next = _queue.then((_) => work());
+    _queue = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
+
+  /// Null means malformed/over-limit/unavailable: never overwrite it.
+  static Map<String, List<PriceSample>>? _decode(String? raw) {
     final out = <String, List<PriceSample>>{};
-    if (raw == null || raw.length > 2000000) return out;
+    if (raw == null) return out;
+    if (raw.length > maxBytes || utf8.encode(raw).length > maxBytes) {
+      return null;
+    }
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        for (final e in decoded.entries) {
-          if (e.key is! String || e.value is! List) continue;
-          out[e.key as String] = [
-            for (final s in e.value as List)
-              if (PriceSample.fromJson(s) case final p?) p,
-          ];
+      if (decoded is! Map || decoded.length > maxCards) return null;
+      for (final e in decoded.entries) {
+        if (e.key is! String ||
+            (e.key as String).isEmpty ||
+            (e.key as String).length > 200 ||
+            e.value is! List ||
+            (e.value as List).length > perSeries * maxSeriesPerCard) {
+          return null;
         }
+        final samples = <PriceSample>[];
+        for (final s in e.value as List) {
+          final sample = PriceSample.fromJson(s);
+          if (sample == null) return null;
+          samples.add(sample);
+        }
+        final series = samples.map((p) => p.seriesKey).toSet();
+        if (series.length > maxSeriesPerCard) return null;
+        out[e.key as String] = compact(samples);
       }
     } on FormatException {
-      return {};
+      return null;
     }
     return out;
   }
 
-  static Future<List<PriceSample>> load(String catalogName) async =>
-      (await _all())[catalogName] ?? const [];
-
-  /// Appends only genuinely new observations (same instant is deduplicated).
-  static Future<void> record(
-    String catalogName,
-    Iterable<PriceSample> samples,
-  ) async {
-    if (samples.isEmpty) return;
-    final all = await _all();
-    final list = [...?all.remove(catalogName)];
+  /// Same identity and timestamp means the same cached observation.
+  /// Bounding each series here is shared by persistence and UI projection.
+  static List<PriceSample> compact(Iterable<PriceSample> samples) {
+    final byKey = <String, Map<int, PriceSample>>{};
     for (final s in samples) {
-      final dup = list.any(
-        (o) =>
-            o.seriesKey == s.seriesKey &&
-            o.observedAt.isAtSameMomentAs(s.observedAt),
-      );
-      if (!dup) list.add(s);
-    }
-    final byKey = <String, List<PriceSample>>{};
-    for (final s in list) {
-      byKey.putIfAbsent(s.seriesKey, () => []).add(s);
+      byKey
+          .putIfAbsent(s.seriesKey, () => {})
+          .putIfAbsent(s.observedAt.microsecondsSinceEpoch, () => s);
     }
     final kept = <PriceSample>[];
-    for (final series in byKey.values) {
-      series.sort((a, b) => a.observedAt.compareTo(b.observedAt));
-      kept.addAll(series.length > perSeries ? series.sublist(series.length - perSeries) : series);
+    for (final bucket in byKey.values) {
+      final series = bucket.values.toList()
+        ..sort((a, b) => a.observedAt.compareTo(b.observedAt));
+      kept.addAll(
+        series.length > perSeries
+            ? series.sublist(series.length - perSeries)
+            : series,
+      );
     }
-    all[catalogName] = kept; // most recent card goes last
-    while (all.length > maxCards) {
-      all.remove(all.keys.first);
+    return kept;
+  }
+
+  /// Even on a cache hit the caller's authorization must still be current.
+  static Future<List<PriceSample>> load(
+    String scope,
+    String catalogName, {
+    required bool Function() stillAllowed,
+  }) => _serialized<List<PriceSample>>(() async {
+    if (!validScope(scope) || !stillAllowed()) return const [];
+    final prefs = await SharedPreferences.getInstance();
+    if (!stillAllowed()) return const [];
+    await prefs.reload();
+    if (!stillAllowed()) return const [];
+    return _decode(prefs.getString(keyFor(scope)))?[catalogName] ?? const [];
+  });
+
+  /// Returns the authoritative bounded local list, or null when storage or
+  /// authorization is unavailable. Do not evict other cards/accounts or
+  /// discard malformed/oversized previous data to make room for a new sample.
+  static Future<List<PriceSample>?> record(
+    String scope,
+    String catalogName,
+    Iterable<PriceSample> samples, {
+    required bool Function() stillAllowed,
+  }) => _serialized<List<PriceSample>?>(() async {
+    if (!validScope(scope) ||
+        catalogName.isEmpty ||
+        catalogName.length > 200 ||
+        !stillAllowed() ||
+        samples.isEmpty) {
+      return null;
     }
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      storageKey,
-      jsonEncode({
-        for (final e in all.entries)
-          e.key: [for (final s in e.value) s.toJson()],
-      }),
-    );
-  }
+    if (!stillAllowed()) return null;
+    await prefs.reload();
+    if (!stillAllowed()) return null;
+    final key = keyFor(scope);
+    final raw = prefs.getString(key);
+    final all = _decode(raw);
+    if (all == null) return null;
+    if (raw == null &&
+        prefs.getKeys().where((k) => k.startsWith('$storageKey.')).length >=
+            maxScopeFiles) {
+      return null;
+    }
+    final validated = <PriceSample>[];
+    for (final sample in samples) {
+      if (PriceSample.fromJson(sample.toJson()) == null) return null;
+      validated.add(sample);
+    }
+    final kept = compact([...?all[catalogName], ...validated]);
+    if (kept.map((s) => s.seriesKey).toSet().length > maxSeriesPerCard) {
+      return null;
+    }
+    all[catalogName] = kept;
+    if (all.length > maxCards) return null;
+    final encoded = jsonEncode({
+      for (final e in all.entries)
+        e.key: [for (final s in e.value) s.toJson()],
+    });
+    if (utf8.encode(encoded).length > maxBytes || !stillAllowed()) {
+      return null;
+    }
+    if (encoded != raw && !await prefs.setString(key, encoded)) return null;
+    return stillAllowed() ? kept : null;
+  });
 
   /// Samples a successful LigaMagic/Reef query already produced.
   static List<PriceSample> fromGuide(CardsGuidePrice price) => [
@@ -199,7 +308,7 @@ class PriceHistorySection extends StatelessWidget {
 
   Widget _source(BuildContext context, PriceSource source, TextStyle? style) {
     final series = <String, List<PriceSample>>{};
-    for (final s in samples.where((s) => s.source == source)) {
+    for (final s in PriceHistory.compact(samples).where((s) => s.source == source)) {
       series.putIfAbsent(s.seriesKey, () => []).add(s);
     }
     return Padding(
@@ -235,23 +344,30 @@ class PriceHistorySection extends StatelessWidget {
     ].join(' ');
     final date = MaterialLocalizations.of(context)
         .formatShortDate(last.observedAt.toLocal());
+    final editionLabel = edition.isEmpty ? 'Edição não informada' : edition;
+    final language = last.language == 'und' ? null : last.language;
     final label =
-        '${last.finish} · ${formatBrl(last.cents)} · $edition · $date · '
+        '${last.finish} · ${formatBrl(last.cents)} · $editionLabel · $date · '
+        'Idioma: ${language ?? 'não informado'} · '
         '${list.length} ${list.length == 1 ? 'amostra' : 'amostras'}';
+    final description = last.comparable
+        ? label
+        : '$label\nSem tendência comparável para esta edição/idioma.';
     return Semantics(
-      label: 'Histórico ${last.source.label}: $label',
+      label: 'Histórico ${last.source.label}: $description',
       child: Row(
         children: [
-          Expanded(child: Text(label, style: s)),
-          SizedBox(
-            width: 64,
-            height: 20,
-            child: CustomPaint(
-              painter: PriceSparkline([
-                for (final p in list) p.cents,
-              ], Theme.of(context).colorScheme.primary),
+          Expanded(child: Text(description, style: s)),
+          if (last.comparable)
+            SizedBox(
+              width: 64,
+              height: 20,
+              child: CustomPaint(
+                painter: PriceSparkline([
+                  for (final p in list) p.cents,
+                ], Theme.of(context).colorScheme.primary),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -265,6 +381,7 @@ class PriceSparkline extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (values.isEmpty) return;
     final paint = Paint()
       ..color = color
       ..strokeWidth = 1.5

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:http/http.dart' as http;
 
@@ -232,6 +233,39 @@ class VictoryCloudBackup {
   }
 
   ({int epoch, String owner, DateTime until, bool allowed})? _ligaReadiness;
+
+  /// A scoped local-history key, not an OAuth token or raw user identifier.
+  /// Read-only: never restores a session or contacts the pilot endpoint.
+  ({String key, DateTime expiresAt})? get ligaPriceHistoryAccess {
+    if (!const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') ||
+        !const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED')) {
+      return null;
+    }
+    final readiness = _ligaReadiness;
+    final owner = _identity?.id;
+    final now = DateTime.now();
+    if (readiness == null ||
+        !readiness.allowed ||
+        owner == null ||
+        owner.isEmpty ||
+        readiness.epoch != _epoch ||
+        readiness.owner != owner ||
+        !_hasFreshAccess ||
+        !now.isBefore(readiness.until)) {
+      return null;
+    }
+    final sessionDeadline = _expiresAt!.subtract(const Duration(seconds: 30));
+    final deadline = sessionDeadline.isBefore(readiness.until)
+        ? sessionDeadline
+        : readiness.until;
+    if (!now.isBefore(deadline)) return null;
+    final key = sha256.convert(utf8.encode(jsonEncode([
+      baseUrl.toString(),
+      _oauth.clientId,
+      owner,
+    ]))).toString();
+    return (key: key, expiresAt: deadline);
+  }
 
   Future<bool> ligaMagicPilotReady() async {
     if (!const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') ||

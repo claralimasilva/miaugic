@@ -17,6 +17,7 @@ class MiaugicCardsPage extends StatefulWidget {
     this.ligaPrice,
     this.authorizePrices,
     this.priceScope,
+    this.priceHistoryAccess,
     this.setSymbol,
     required this.open,
   });
@@ -25,6 +26,7 @@ class MiaugicCardsPage extends StatefulWidget {
   final LigaPriceLookup? ligaPrice;
   final Future<bool> Function()? authorizePrices;
   final ValueListenable<Object>? Function()? priceScope;
+  final ({String key, DateTime expiresAt})? Function()? priceHistoryAccess;
   final Widget? Function(String editionCode)? setSymbol;
   final Future<bool> Function(Uri) open;
 
@@ -56,20 +58,80 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   final _history = <String, List<PriceSample>>{};
   final _historyLoading = <String>{};
 
-  /// Reads only local storage; never triggers a price request.
-  void _loadHistory(String name) {
-    if (_history.containsKey(name) || !_historyLoading.add(name)) return;
+  String? _historyKey;
+  Timer? _historyExpiry;
+
+  /// The provider exposes only local, cached pilot readiness. No history
+  /// access may call authorization or price endpoints.
+  ({String key, DateTime expiresAt})? _historyAccess() {
+    if (!mounted ||
+        !_allowed ||
+        _denied ||
+        _scope == null ||
+        widget.ligaPrice == null) {
+      return null;
+    }
+    final access = widget.priceHistoryAccess?.call();
+    if (access == null ||
+        !PriceHistory.validScope(access.key) ||
+        !access.expiresAt.isAfter(DateTime.now())) {
+      return null;
+    }
+    return access;
+  }
+
+  void _clearHistory() {
+    _historyExpiry?.cancel();
+    _historyExpiry = null;
+    _historyKey = null;
+    _history.clear();
+    _historyLoading.clear();
+  }
+
+  void _enableHistory() {
+    final access = _historyAccess();
+    if (access == null) return;
+    if (_historyKey != access.key) _clearHistory();
+    _historyKey = access.key;
+    _historyExpiry?.cancel();
+    _historyExpiry = Timer(access.expiresAt.difference(DateTime.now()), () {
+      if (mounted) setState(_invalidate);
+    });
+  }
+
+  String? _currentHistoryKey() {
+    final access = _historyAccess();
+    return access != null && _historyKey == access.key ? access.key : null;
+  }
+
+  bool _stillHistoryAllowed(int generation, Object? scope, String key) =>
+      mounted &&
+      generation == _generation &&
+      identical(scope, _scope?.value) &&
+      _currentHistoryKey() == key;
+
+  Future<void> _loadHistory(String name) async {
+    final key = _currentHistoryKey();
+    if (key == null ||
+        _history.containsKey(name) ||
+        !_historyLoading.add(name)) {
+      return;
+    }
     final generation = _generation;
-    PriceHistory.load(name)
-        .then((list) {
-          if (!mounted || generation != _generation) return;
-          setState(() => _history[name] = [...list, ...?_history[name]]);
-        })
-        .catchError((_) {
-          if (mounted && generation == _generation) {
-            setState(() => _history.putIfAbsent(name, () => []));
-          }
-        });
+    final scope = _scope?.value;
+    bool allowed() => _stillHistoryAllowed(generation, scope, key);
+    try {
+      final list = await PriceHistory.load(key, name, stillAllowed: allowed);
+      if (!allowed()) return;
+      setState(() => _history[name] = PriceHistory.compact([
+        ...list,
+        ...?_history[name],
+      ]));
+    } catch (_) {
+      if (allowed()) setState(() => _history.putIfAbsent(name, () => []));
+    } finally {
+      if (allowed()) _historyLoading.remove(name);
+    }
   }
 
   void _invalidate() {
@@ -81,8 +143,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     _loadingPrices.clear();
     _failedPrices.clear();
     _prices.clear();
-    _history.clear();
-    _historyLoading.clear();
+    _clearHistory();
   }
 
   void _scopeChanged() {
@@ -173,6 +234,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
 
   @override
   void dispose() {
+    _clearHistory();
     _scope?.removeListener(_scopeChanged);
     _suggestDebounce?.cancel();
     _query.dispose();
@@ -285,6 +347,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         // The direct link remains available for every result.
       }
       if (!current()) return;
+      _watchScope();
       if (!allowed) {
         setState(() {
           _denied = true;
@@ -292,8 +355,10 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         });
         return;
       }
-      _watchScope();
-      _allowed = true;
+      setState(() {
+        _allowed = true;
+        _enableHistory();
+      });
     }
     final scope = _scope?.value;
     bool active() => current() && identical(scope, _scope?.value);
@@ -304,17 +369,28 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         'finish': 'both',
       });
       final price = CardsGuidePrice.parse(value, name);
-      final samples = PriceHistory.fromGuide(price);
-      try {
-        await PriceHistory.record(name, samples);
-      } catch (_) {
-        // History is best-effort; the price itself is still shown.
-      }
-      if (active()) {
-        setState(() {
-          _prices[name] = price;
-          _history[name] = [...?_history[name], ...samples];
-        });
+      if (!active()) return;
+      final historyKey = _currentHistoryKey();
+      // Price remains available even if local history cannot be saved.
+      setState(() => _prices[name] = price);
+      if (historyKey != null) {
+        bool allowed() => _stillHistoryAllowed(generation, scope, historyKey);
+        try {
+          final saved = await PriceHistory.record(
+            historyKey,
+            name,
+            PriceHistory.fromGuide(price),
+            stillAllowed: allowed,
+          );
+          if (saved != null && allowed()) {
+            setState(() => _history[name] = PriceHistory.compact([
+              ...saved,
+              ...?_history[name],
+            ]));
+          }
+        } catch (_) {
+          // History is best-effort, including quota/invalid local storage.
+        }
       }
     } catch (_) {
       if (active()) setState(() => _failedPrices.add(name));
@@ -323,9 +399,28 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     }
   }
 
-  bool _loadHistoryNow(String name) {
-    scheduleMicrotask(() => mounted ? _loadHistory(name) : null);
-    return false;
+  Widget _localHistory(MesaCardArt card) {
+    if (_currentHistoryKey() == null) return const SizedBox.shrink();
+    final name = card.catalogName;
+    if (!_prices.containsKey(name) && !_loadingPrices.contains(name)) {
+      return const SizedBox.shrink();
+    }
+    if (!_history.containsKey(name) && !_historyLoading.contains(name)) {
+      final generation = _generation;
+      final key = _currentHistoryKey();
+      scheduleMicrotask(() {
+        if (mounted &&
+            generation == _generation &&
+            _currentHistoryKey() == key) {
+          unawaited(_loadHistory(name));
+        }
+      });
+    }
+    return PriceHistorySection(
+      catalogName: name,
+      samples: _history[name] ?? const [],
+      open: widget.open,
+    );
   }
 
   Future<void> _open(Uri uri) async {
@@ -471,12 +566,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                 child: const Text('Consultar preço'),
               ),
             ],
-            if (_loadHistoryNow(card.catalogName)) const SizedBox.shrink(),
-            PriceHistorySection(
-              catalogName: card.catalogName,
-              samples: _history[card.catalogName] ?? const [],
-              open: widget.open,
-            ),
+            _localHistory(card),
             TextButton.icon(
               onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
               icon: const Icon(Icons.local_offer_outlined),

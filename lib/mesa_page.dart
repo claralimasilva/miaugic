@@ -129,6 +129,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   ValueListenable<Object>? get ligaMagicAccountScope =>
       _cloud?.ligaAccountScope;
 
+  ({String key, DateTime expiresAt})? get ligaPriceHistoryAccess =>
+      mounted ? _cloud?.ligaPriceHistoryAccess : null;
+
   Future<bool> canUseLigaMagicPilot() async {
     final cloud = _cloud;
     if (!mounted || cloud == null) return false;
