@@ -393,7 +393,16 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         }
       }
     } catch (_) {
-      if (active()) setState(() => _failedPrices.add(name));
+      if (active()) {
+        // The endpoint may have revoked pilot access; the failure contract
+        // does not distinguish authorization from other transport failures.
+        // Fail closed locally until the next explicit consultation.
+        setState(() {
+          _failedPrices.add(name);
+          _allowed = false;
+          _clearHistory();
+        });
+      }
     } finally {
       if (active()) setState(() => _loadingPrices.remove(name));
     }

@@ -733,6 +733,39 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('price failure closes cached pilot history until explicit retry', (
+    tester,
+  ) async {
+    const owner = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+    final scope = ValueNotifier<Object>(Object());
+    addTearDown(scope.dispose);
+    final pending = Completer<Object?>();
+    await tester.pumpWidget(
+      _screen(
+        get: (_, _) async => _cards('Deadpool'),
+        lookup: (_) => pending.future,
+        priceScope: scope,
+        authorizePrices: () async => true,
+        priceHistoryAccess: () => (
+          key: owner,
+          expiresAt: DateTime.now().add(const Duration(seconds: 45)),
+        ),
+      ),
+    );
+    await tester.enterText(_searchField, 'Deadpool');
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Consultar preço'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(PriceHistorySection), findsOneWidget);
+    pending.completeError(StateError('Consulta indisponível.'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PriceHistorySection), findsNothing);
+    expect(find.text('Consultar preço'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('pilot expiry removes history without another request', (tester) async {
     const owner = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
     final scope = ValueNotifier<Object>(Object());
