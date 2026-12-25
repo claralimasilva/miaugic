@@ -7,6 +7,7 @@ import 'card_favorites.dart';
 import 'cards_inline_guide.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
+import 'price_history.dart';
 import 'myp_cards_popup.dart';
 
 class MiaugicCardsPage extends StatefulWidget {
@@ -52,6 +53,24 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   final _loadingPrices = <String>{};
   final _failedPrices = <String>{};
   final _prices = <String, CardsGuidePrice>{};
+  final _history = <String, List<PriceSample>>{};
+  final _historyLoading = <String>{};
+
+  /// Reads only local storage; never triggers a price request.
+  void _loadHistory(String name) {
+    if (_history.containsKey(name) || !_historyLoading.add(name)) return;
+    final generation = _generation;
+    PriceHistory.load(name)
+        .then((list) {
+          if (!mounted || generation != _generation) return;
+          setState(() => _history[name] = [...list, ...?_history[name]]);
+        })
+        .catchError((_) {
+          if (mounted && generation == _generation) {
+            setState(() => _history.putIfAbsent(name, () => []));
+          }
+        });
+  }
 
   void _invalidate() {
     _generation++;
@@ -62,6 +81,8 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     _loadingPrices.clear();
     _failedPrices.clear();
     _prices.clear();
+    _history.clear();
+    _historyLoading.clear();
   }
 
   void _scopeChanged() {
@@ -283,12 +304,28 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         'finish': 'both',
       });
       final price = CardsGuidePrice.parse(value, name);
-      if (active()) setState(() => _prices[name] = price);
+      final samples = PriceHistory.fromGuide(price);
+      try {
+        await PriceHistory.record(name, samples);
+      } catch (_) {
+        // History is best-effort; the price itself is still shown.
+      }
+      if (active()) {
+        setState(() {
+          _prices[name] = price;
+          _history[name] = [...?_history[name], ...samples];
+        });
+      }
     } catch (_) {
       if (active()) setState(() => _failedPrices.add(name));
     } finally {
       if (active()) setState(() => _loadingPrices.remove(name));
     }
+  }
+
+  bool _loadHistoryNow(String name) {
+    scheduleMicrotask(() => mounted ? _loadHistory(name) : null);
+    return false;
   }
 
   Future<void> _open(Uri uri) async {
@@ -434,6 +471,12 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                 child: const Text('Consultar preço'),
               ),
             ],
+            if (_loadHistoryNow(card.catalogName)) const SizedBox.shrink(),
+            PriceHistorySection(
+              catalogName: card.catalogName,
+              samples: _history[card.catalogName] ?? const [],
+              open: widget.open,
+            ),
             TextButton.icon(
               onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
               icon: const Icon(Icons.local_offer_outlined),
