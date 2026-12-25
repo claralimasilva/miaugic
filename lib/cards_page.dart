@@ -398,9 +398,8 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         // does not distinguish authorization from other transport failures.
         // Fail closed locally until the next explicit consultation.
         setState(() {
+          _invalidate();
           _failedPrices.add(name);
-          _allowed = false;
-          _clearHistory();
         });
       }
     } finally {

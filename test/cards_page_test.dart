@@ -766,6 +766,71 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('failure on B hides cached quote A and cancels pilot access', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const owner = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+    final scope = ValueNotifier<Object>(Object());
+    addTearDown(scope.dispose);
+    final scopeValue = scope.value;
+    final expiry = DateTime.now().add(const Duration(seconds: 45));
+    final calls = <String>[];
+    final pending = Completer<Object?>();
+    final first = jsonDecode(_cards('Deadpool').body) as Map;
+    final second = jsonDecode(_cards('Sol Ring').body) as Map;
+    final secondCard = (second['data'] as List).single as Map;
+    secondCard['scryfall_uri'] = 'https://scryfall.com/card/lea/264/sol-ring';
+    first['data'] = [...first['data'] as List, secondCard];
+    await tester.pumpWidget(
+      _screen(
+        get: (_, _) async => http.Response(jsonEncode(first), 200),
+        lookup: (card) async {
+          final name = card['name']!;
+          calls.add(name);
+          if (name == 'Sol Ring') return pending.future;
+          return _guide(name);
+        },
+        priceScope: scope,
+        authorizePrices: () async => true,
+        priceHistoryAccess: () => (key: owner, expiresAt: expiry),
+      ),
+    );
+    await tester.enterText(_searchField, 'Deadpool');
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+
+    Finder consult(String name) => find.descendant(
+      of: find.widgetWithText(Card, name),
+      matching: find.text('Consultar preço'),
+    );
+    await tester.ensureVisible(consult('Deadpool'));
+    await tester.tap(consult('Deadpool'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CardsInlineGuide), findsOneWidget);
+    expect(find.byType(PriceHistorySection), findsOneWidget);
+    await tester.ensureVisible(consult('Sol Ring'));
+    await tester.tap(consult('Sol Ring'));
+    await tester.pump();
+    pending.completeError(StateError('Consulta indisponível.'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CardsInlineGuide), findsNothing);
+    expect(find.byType(PriceHistorySection), findsNothing);
+    expect(find.text('Consultar preço'), findsNWidgets(2));
+    expect(scope.value, same(scopeValue));
+    expect(calls, ['Deadpool', 'Sol Ring']);
+
+    await tester.pump(const Duration(seconds: 46));
+    await tester.pumpAndSettle();
+    expect(find.byType(CardsInlineGuide), findsNothing);
+    expect(find.byType(PriceHistorySection), findsNothing);
+    expect(calls, ['Deadpool', 'Sol Ring']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('pilot expiry removes history without another request', (tester) async {
     const owner = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
     final scope = ValueNotifier<Object>(Object());

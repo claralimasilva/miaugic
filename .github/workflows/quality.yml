@@ -54,6 +54,12 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
+      - name: Test pilot access with synthetic HTTP responses
+        run: >-
+          flutter test --no-pub
+          --dart-define=MIAUGIC_LIGAMAGIC_ENABLED=true
+          --dart-define=MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED=true
+          test/victory_cloud_backup_test.dart
 
   build-and-verify:
     needs: flutter
