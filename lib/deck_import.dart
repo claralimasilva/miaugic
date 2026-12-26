@@ -405,7 +405,7 @@ class DeckImportCatalog {
         throw const FormatException('Carta inválida.');
       }
       final id = row['id'] as String;
-      if (!RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}).hasMatch(id)) {
+      if (!RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$').hasMatch(id)) {
         throw const FormatException('Identidade inválida.');
       }
       final prior = candidates[id];
@@ -470,78 +470,6 @@ class DeckImportCatalog {
     });
     if (card == null || card.oracleId == null ||
         card.image.pathSegments.last != '${row['id']}.jpg') return null;
-    final route = card.source.pathSegments;
-    if (route.length < 4 || route[0] != 'card' ||
-        route[1] != row['set'] || route[2] != row['collector_number']) {
-      return null;
-    }
-    return card;
-  }
-}
-).hasMatch(id)) {
-        throw const FormatException('Identidade inválida.');
-      }
-      final prior = candidates[id];
-      if (prior != null && jsonEncode(prior) != jsonEncode(row)) {
-        throw const FormatException('Identidade divergente.');
-      }
-      candidates[id] = row;
-    }
-    final result = <DeckImportResolved>[];
-    for (final line in lines) {
-      if (missing.contains(_identifierKey(line.identifier))) {
-        result.add(DeckImportResolved(line, null, 'Carta não encontrada.'));
-        continue;
-      }
-      final matches = candidates.entries.where((entry) {
-        final row = entry.value;
-        final name = _normalized(row['name'] as String);
-        final printed = row['printed_name'];
-        return (_normalized(line.name) == name ||
-                (printed is String && _normalized(line.name) == _normalized(printed))) &&
-            (line.setCode == null || row['set'] == line.setCode) &&
-            (line.collector == null || row['collector_number'] == line.collector);
-      }).toList();
-      for (final match in matches) {
-        matchedIds.add(match.key);
-      }
-      final card = matches.length == 1 ? _decodeCard(matches.single.value) : null;
-      result.add(DeckImportResolved(
-        line,
-        card,
-        card == null ? 'Nome ou edição não confirmado(a). Confira a lista.' : null,
-      ));
-    }
-    // Never accept extra unsolicited catalog rows, even if all inputs match.
-    if (!matchedIds.containsAll(candidates.keys)) {
-      throw const FormatException('Resultado contém cartas não solicitadas.');
-    }
-    return result;
-  }
-
-  MesaCardArt? _decodeCard(Map row) {
-    final faces = row['card_faces'];
-    final part = row['image_uris'] is Map
-        ? row
-        : faces is List && faces.isNotEmpty && faces.first is Map
-        ? faces.first as Map
-        : null;
-    if (part == null || part['image_uris'] is! Map) return null;
-    final image = part['image_uris'] as Map;
-    final card = MesaCardArt.fromJson({
-      'name': row['printed_name'] ?? row['name'],
-      'catalogName': row['name'],
-      'artist': part['artist'] ?? row['artist'],
-      'image': image['art_crop'],
-      'source': row['scryfall_uri'],
-      'editionName': row['set_name'],
-      'oracleId': row['oracle_id'],
-      'typeLine': row['type_line'],
-      'cardThumbnail': image['small'],
-      'cardPreview': image['normal'],
-      'oracleMetadata': row,
-    });
-    if (card == null || card.oracleId == null) return null;
     final route = card.source.pathSegments;
     if (route.length < 4 || route[0] != 'card' ||
         route[1] != row['set'] || route[2] != row['collector_number']) {
