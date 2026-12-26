@@ -91,15 +91,49 @@ void main() {
         ['gravehate']);
   });
 
+  test('Treasure production and named land searches', () {
+    expect(autoCardRoles(card('Create two Treasure tokens.')), ['ramp', 'tokens']);
+    expect(autoCardRoles(card(
+      'Search your library for a Forest card. Put it onto the battlefield tapped.',
+    )), ['ramp']);
+    expect(autoCardRoles(card(
+      'Search your library for a Plains or Island card, put it onto the battlefield.',
+    )), ['ramp']);
+    expect(autoCardRoles(card(
+      'Search your library for a card named Forest Guardian, put it onto the battlefield.',
+    )), ['tutor']);
+  });
+
+  test('opponent life loss differs from your own costs', () {
+    expect(autoCardRoles(card('Each opponent loses 4 life. You gain 4 life.')),
+        ['burn', 'lifegain']);
+    expect(autoCardRoles(card('Target opponent loses 2 life.')), ['burn']);
+    expect(autoCardRoles(card('You lose 3 life. Pay 2 life: Draw a card.')), ['draw']);
+  });
+
+  test('standalone protective abilities and non-damage board effects', () {
+    for (final text in [
+      'Ward {2}',
+      'Flying, hexproof',
+      'Indestructible\nWhen this enters, create a Cat token.',
+      'Protection from red',
+    ]) {
+      expect(autoCardRoles(card(text)), contains('protect'), reason: text);
+    }
+    expect(autoCardRoles(card('Prevent all damage to each creature.')), isEmpty);
+  });
+
   test('player-facing effects and alternate victory', () {
     expect(autoCardRoles(card('Target opponent discards a card.')), ['discard']);
     expect(autoCardRoles(card('This creature deals 2 damage to each opponent.')),
         ['burn']);
     expect(autoCardRoles(card('Each player discards their hand, then draws seven cards.')),
         ['draw', 'discard', 'wheel']);
-    expect(autoCardRoles(card('Players can’t cast more than one spell each turn.')),
-        ['stax']);
-    expect(autoCardRoles(card('At your upkeep, if you control ten Cats, you win the game.')),
-        ['win']);
+    final lock = card('Players can’t cast more than one spell each turn.');
+    final victory = card('At your upkeep, if you control ten Cats, you win the game.');
+    expect(autoCardRoles(lock), isEmpty);
+    expect(autoCardRoles(victory), isEmpty);
+    expect(assignedCardRoles(['stax'], lock), ['stax']);
+    expect(assignedCardRoles(['win'], victory), ['win']);
   });
 }

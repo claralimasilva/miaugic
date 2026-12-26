@@ -69,12 +69,24 @@ List<String> autoCardRoles(Map<String, dynamic>? card) {
     for (final face in _faces(card)) _string(face['oracle_text']),
   };
   for (final text in texts) {
+    if (_standaloneProtection(text)) results.add('protect');
     _classify(_clean(text), results);
   }
   return cardFunctionalRoleKeys.where(results.contains).toList();
 }
 
 bool _has(String text, String pattern) => RegExp(pattern).hasMatch(text);
+
+bool _standaloneProtection(String text) {
+  // Keyword ability lines, including comma-separated keyword lists.
+  final keyword = RegExp(
+    r'^(?:[^,.\n]+,\s*)*(?:hexproof|indestructible|shroud|ward|protection from)(?:\b|$)',
+    caseSensitive: false,
+  );
+  return text.split(RegExp(r'[\r\n]+')).any(
+    (line) => keyword.hasMatch(line.trim()),
+  );
+}
 
 void _classify(String text, Set<String> roles) {
   if (text.isEmpty) return;
@@ -98,7 +110,7 @@ void _classify(String text, Set<String> roles) {
     final connected = '$effect. $next';
 
     if (_has(effect, r'\bsearch(?:es)? [^.]*\blibrar(?:y|ies)\b')) {
-      final land = _has(effect, r'\b(?:basic |nonbasic )?land cards?\b') &&
+      final land = _has(effect, r'\b(?:basic |nonbasic )?land cards?\b|\b(?:plains|islands?|swamps?|mountains?|forests?)(?=\s+cards?\b|[,.]|$|\s+(?:or|and)\s+(?:plains|islands?|swamps?|mountains?|forests?)\b)') &&
           !_has(effect, r'\b(?:nonland|creature|artifact|enchantment|instant|sorcery|planeswalker) cards?\b');
       final deploy = _has(
         connected,
@@ -124,7 +136,7 @@ void _classify(String text, Set<String> roles) {
     final permanent = r'(?:creatures?|artifacts?|enchantments?|planeswalkers?|battles?|permanents?|lands?)';
     final all = r'(?:all|each|every|everything)';
     final damage = _has(effect, r'\bdeal(?:s)? [^.]*\bdamage to\b');
-    final broadDamage = _has(effect, '\\bdamage to (?:$all) [^.]*\\b$permanent\\b');
+    final broadDamage = damage && _has(effect, '\\bdamage to (?:$all) [^.]*\\b$permanent\\b');
     final broadRemoval = _has(
       effect,
       '\\b(?:destroy|exile|return) (?:$all) [^.]*\\b$permanent\\b|\\b(?:each|all) (?:opponents?|players?) sacrifices? [^.]*(?:all|each)\\b',
@@ -141,7 +153,11 @@ void _classify(String text, Set<String> roles) {
         ((targetedRemoval && !_has(connected, r'\breturn (?:it|that card|that permanent) (?:to|onto) the battlefield\b')) ||
          (damage && _has(effect, r'\bdamage to (?:any target|target [^.]*\b(?:creature|planeswalker|battle)\b)'))));
 
-    add('burn', damage && _has(effect, r'\bdamage to (?:each|all|target|that|any) (?:opponents?|players?|target)\b|\bdamage to you and each opponent\b'));
+    add(
+      'burn',
+      (damage && _has(effect, r'\bdamage to (?:each|all|target|that|any) (?:opponents?|players?|target)\b|\bdamage to you and each opponent\b')) ||
+          _has(effect, r'\b(?:each|all|target|that|an|one) opponents? (?:loses?|lose) [^.]*\blife\b'),
+    );
     add('protect', _has(
       effect,
       r'\b(?:you|permanents? you control|creatures? you control|target [^.]*you control) (?:have|has|gain|gains) (?:hexproof|shroud|indestructible|protection)\b|\b(?:target|another target) [^.]*\b(?:gains?|gets?) (?:hexproof|indestructible|protection from|shroud)\b|\b(?:this creature|this permanent|this card) (?:has|gains?) (?:hexproof|indestructible|shroud|protection)\b|\bprevent [^.]*\bdamage [^.]*\b(?:you|you control)\b',
@@ -159,6 +175,7 @@ void _classify(String text, Set<String> roles) {
     final discards = _has(effect, r'\bdiscard(?:s)? (?:a|an|one|two|three|x|that many|all|their|your|up to|any number of)\b');
     add('discard', discards && !_has(effect, r'\b(?:as an additional cost|discard [^:]*:)\b'));
     add('tokens', _has(effect, r'\bcreat(?:e|es) [^.]*\btokens?\b'));
+    add('ramp', _has(effect, r'\bcreat(?:e|es) [^.]*\btreasure tokens?\b'));
     add('lifegain', _has(effect, r'\b(?:you gain|gain|gains) (?:\d+|x|that much|that many|life equal to) (?:life\b|[^.]*\blife\b)|\b(?:you )?gain life equal to\b|\blifelink\b'));
 
     // Self-discounting spells do not reduce future casting costs.
@@ -167,11 +184,7 @@ void _classify(String text, Set<String> roles) {
       r'\b(?:spells? you cast|spells? your [^.]*cast|activated abilities [^.]*activate) [^.]*\bcosts? [^.]*\bless\b|\b(?:spells?|activated abilities) (?:cost|costs) [^.]*\bless\b',
     ) && !_has(effect, r'\bthis spell costs\b'));
 
-    add('stax', _has(
-      effect,
-      r'\b(?:opponents?|players?|permanents?|lands?|creatures?|artifacts?) [^.]*\b(?:can.t|cannot|don.t) (?:cast|play|activate|untap|attack|draw|search|enter)\b|\b(?:spells?|abilities) [^.]*\bcosts? [^.]*\bmore\b|\b(?:only|no more than) one spell each turn\b',
-    ));
-    add('win', _has(effect, r'\byou win the game\b|\b(?:each|all|target) opponents? lose the game\b'));
+    // Stax and alternate-win roles require manual assignment.
   }
   final handReset = _has(text, r'\b(?:each|all|target) (?:player|players|opponent|opponents) [^.]*(?:discard|discards|shuffle|shuffles|put|puts|exile|exiles) [^.]*\b(?:hand|hands)\b');
   final refill = _has(text, r'\bdraw(?:s)? (?:a|one|two|three|four|five|six|seven|eight|nine|ten|x|\d+|that many|cards equal to)\b');
