@@ -160,9 +160,7 @@ void main() {
 
     final enriched = MesaCardArt.fromJson({
       ...cardJson(set: 'xyz'),
-      'oracleMetadata': {
-        'oracle_text': 'Draw two cards.',
-      },
+      'oracleMetadata': {'oracle_text': 'Draw two cards.'},
     })!;
     final updated = restored.changeCard(enriched, 1);
     expect(updated.count, 2);
@@ -174,142 +172,149 @@ void main() {
     expect(roundTrip.cards.single.card.oracleMetadata?.text, 'Draw two cards.');
   });
 
-  test('Oracle roles distinguish wipe-only, multiple faces, and missing data', () {
-    List<String>? roles(Object snapshot, {String? type = 'Sorcery'}) {
-      final card = MesaCardArt.fromJson({
-        ...cardJson(),
-        'typeLine': type,
-        'oracleMetadata': snapshot,
-      })!;
-      return LocalDeck.create('Teste')
-          .changeCard(card, 1)
-          .cards
-          .single
-          .functionalRoles;
-    }
+  test(
+    'Oracle roles distinguish wipe-only, multiple faces, and missing data',
+    () {
+      List<String>? roles(Object snapshot, {String? type = 'Sorcery'}) {
+        final card = MesaCardArt.fromJson({
+          ...cardJson(),
+          'typeLine': type,
+          'oracleMetadata': snapshot,
+        })!;
+        return LocalDeck.create('Teste')
+            .changeCard(card, 1)
+            .cards
+            .single
+            .functionalRoles;
+      }
 
-    expect(
-      roles({
-        'oracle_text':
-            'This spell costs {1} less to cast for each creature. '
-            'This spell deals 13 damage to each creature.',
-      }),
-      ['wipe'],
-    );
-    expect(
-      roles({
-        'card_faces': [
-          {'oracle_text': 'Draw two cards.'},
-          {'oracle_text': 'Counter target spell.'},
-        ],
-      }),
-      ['draw', 'counter'],
-    );
-    expect(
-      roles({
-        'card_faces': [
-          {'oracle_text': 'Draw two cards.'},
-        ],
-      }, type: 'Instant // Sorcery'),
-      isNull,
-    );
-    for (final card in [
-      {'oracle_text': 'Draw two cards.'},
-      {'oracle_text': 'Draw two cards.', 'card_faces': []},
-    ]) {
-      expect(roles(card, type: 'Instant // Sorcery'), isNull);
-    }
-    expect(
-      roles({
-        'card_faces': [
-          {'oracle_text': 'Draw two cards.'},
-          {'oracle_text': 'Counter target spell.'},
-        ],
-      }, type: 'Instant // Sorcery'),
-      ['draw', 'counter'],
-    );
-    expect(roles({'oracle_text': ''}), isEmpty);
-    expect(roles({'oracle_text': 'Draw two cards.'}, type: null), isNull);
-    expect(roles({'printed_text': 'Draw two cards.'}), isNull);
-    expect(roles({'oracle_text': List.filled(4097, 'a').join()}), isNull);
-    expect(
-      roles({
-        'card_faces': [
-          {'oracle_text': 'Draw two cards.'},
-          {'printed_text': 'Counter target spell.'},
-        ],
-      }),
-      isNull,
-    );
-    expect(
-      roles({
-        'card_faces': List.generate(3, (_) => {
-          'oracle_text': List.filled(3000, 'a').join(),
+      expect(
+        roles({
+          'oracle_text':
+              'This spell costs {1} less to cast for each creature. '
+              'This spell deals 13 damage to each creature.',
         }),
-      }),
-      isNull,
-    );
-    expect(
-      roles({
-        'card_faces': List.generate(9, (_) => {'oracle_text': ''}),
-      }),
-      isNull,
-    );
-  });
+        ['wipe'],
+      );
+      expect(
+        roles({
+          'card_faces': [
+            {'oracle_text': 'Draw two cards.'},
+            {'oracle_text': 'Counter target spell.'},
+          ],
+        }),
+        ['draw', 'counter'],
+      );
+      expect(
+        roles({
+          'card_faces': [
+            {'oracle_text': 'Draw two cards.'},
+          ],
+        }, type: 'Instant // Sorcery'),
+        isNull,
+      );
+      for (final card in [
+        {'oracle_text': 'Draw two cards.'},
+        {'oracle_text': 'Draw two cards.', 'card_faces': []},
+      ]) {
+        expect(roles(card, type: 'Instant // Sorcery'), isNull);
+      }
+      expect(
+        roles({
+          'card_faces': [
+            {'oracle_text': 'Draw two cards.'},
+            {'oracle_text': 'Counter target spell.'},
+          ],
+        }, type: 'Instant // Sorcery'),
+        ['draw', 'counter'],
+      );
+      expect(roles({'oracle_text': ''}), isEmpty);
+      expect(roles({'oracle_text': 'Draw two cards.'}, type: null), isNull);
+      expect(roles({'printed_text': 'Draw two cards.'}), isNull);
+      expect(roles({'oracle_text': List.filled(4097, 'a').join()}), isNull);
+      expect(
+        roles({
+          'card_faces': [
+            {'oracle_text': 'Draw two cards.'},
+            {'printed_text': 'Counter target spell.'},
+          ],
+        }),
+        isNull,
+      );
+      expect(
+        roles({
+          'card_faces': List.generate(
+            3,
+            (_) => {'oracle_text': List.filled(3000, 'a').join()},
+          ),
+        }),
+        isNull,
+      );
+      expect(
+        roles({
+          'card_faces': List.generate(9, (_) => {'oracle_text': ''}),
+        }),
+        isNull,
+      );
+    },
+  );
 
-  test('explicit catalog search captures Oracle faces only when requested', () async {
-    var calls = 0;
-    MesaArtSearch search() => MesaArtSearch(
-      get: (_, _) async {
-        calls++;
-        return http.Response(
-          jsonEncode({
-            'object': 'list',
-            'data': [
-              {
-                'name': 'Two faces',
-                'printed_name': 'Duas faces',
-                'lang': 'pt',
-                'type_line': 'Instant // Sorcery',
-                'artist': 'Artista sintético',
-                'scryfall_uri': cardJson()['source'],
-                'image_uris': {'art_crop': cardJson()['image']},
-                'card_faces': [
-                  {
-                    'oracle_text': 'Draw two cards.',
-                    'printed_text': 'Texto localizado ignorado.',
-                  },
-                  {'oracle_text': 'Counter target spell.'},
-                ],
-              },
-            ],
-          }),
-          200,
-        );
-      },
-    );
-    final normal = await search().search('Duas faces', catalog: true);
-    expect(normal.single.oracleMetadata, isNull);
-    final deckSearch = search();
-    final captured = await deckSearch.search(
-      'Duas faces',
-      catalog: true,
-      includeOracleText: true,
-    );
-    expect(captured.single.oracleMetadata?.faces, [
-      'Draw two cards.',
-      'Counter target spell.',
-    ]);
-    expect(
-      await deckSearch.search(
+  test(
+    'explicit catalog search captures Oracle faces only when requested',
+    () async {
+      var calls = 0;
+      MesaArtSearch search() => MesaArtSearch(
+        get: (_, _) async {
+          calls++;
+          return http.Response(
+            jsonEncode({
+              'object': 'list',
+              'data': [
+                {
+                  'name': 'Two faces',
+                  'printed_name': 'Duas faces',
+                  'lang': 'pt',
+                  'type_line': 'Instant // Sorcery',
+                  'artist': 'Artista sintético',
+                  'scryfall_uri': cardJson()['source'],
+                  'image_uris': {'art_crop': cardJson()['image']},
+                  'card_faces': [
+                    {
+                      'oracle_text': 'Draw two cards.',
+                      'printed_text': 'Texto localizado ignorado.',
+                    },
+                    {'oracle_text': 'Counter target spell.'},
+                  ],
+                },
+              ],
+            }),
+            200,
+          );
+        },
+      );
+      final normal = await search().search('Duas faces', catalog: true);
+      expect(normal.single.oracleMetadata, isNull);
+      final deckSearch = search();
+      final captured = await deckSearch.search(
         'Duas faces',
         catalog: true,
         includeOracleText: true,
-      ),
-      captured,
-    );
-    expect(calls, 2);
-  });
+      );
+      expect(captured.single.oracleMetadata?.faces, [
+        'Draw two cards.',
+        'Counter target spell.',
+      ]);
+      expect(
+        await deckSearch.search(
+          'Duas faces',
+          catalog: true,
+          includeOracleText: true,
+        ),
+        captured,
+      );
+      expect(calls, 2);
+    },
+  );
 
   test('catalog Oracle cache scope cannot collide with a user query', () async {
     var calls = 0;

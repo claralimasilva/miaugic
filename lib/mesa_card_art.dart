@@ -111,7 +111,8 @@ class CardOracleMetadata {
       }
     }
     if (text == null && faces.isEmpty) return null;
-    final length = (text is String ? text.length : 0) +
+    final length =
+        (text is String ? text.length : 0) +
         faces.fold<int>(0, (sum, face) => sum + face.length);
     if (length > 8192) return null;
     return CardOracleMetadata._(text as String?, List.unmodifiable(faces));
@@ -180,10 +181,7 @@ class MesaCardArt {
           type,
           _catalogImage(row['cardThumbnail'], 'small'),
           _catalogImage(row['cardPreview'], 'normal'),
-          CardOracleMetadata.fromJson(
-            row['oracleMetadata'],
-            typeLine: type,
-          ),
+          CardOracleMetadata.fromJson(row['oracleMetadata'], typeLine: type),
         );
       }
     }
@@ -208,7 +206,8 @@ class MesaCardArt {
     if (cardThumbnail case final thumbnail?)
       'cardThumbnail': thumbnail.toString(),
     if (cardPreview case final preview?) 'cardPreview': preview.toString(),
-    if (oracleMetadata case final metadata?) 'oracleMetadata': metadata.toJson(),
+    if (oracleMetadata case final metadata?)
+      'oracleMetadata': metadata.toJson(),
   };
 
   // Enrich only the missing metadata; preserve the selected printing and art.
@@ -449,7 +448,9 @@ class MesaArtSearch {
       throw const MesaArtSearchProblem('Digite de 2 a 80 caracteres do nome.');
     }
     final retainOracle = catalog && includeOracleText;
-    final scope = retainOracle ? 'catalog-oracle' : (catalog ? 'catalog' : 'art');
+    final scope = retainOracle
+        ? 'catalog-oracle'
+        : (catalog ? 'catalog' : 'art');
     final key = '$scope:${name.toLowerCase()}';
     final now = _now();
     final cached = _cache.remove(key);

@@ -314,10 +314,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     );
   }
 
-  Widget _roleSummary(
-    LocalDeck deck,
-    Map<String, List<String>?> rolesByRow,
-  ) {
+  Widget _roleSummary(LocalDeck deck, Map<String, List<String>?> rolesByRow) {
     final counts = <String, int>{};
     var unknown = 0;
     for (final row in deck.cards) {
@@ -367,9 +364,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       key: ValueKey(category),
       initiallyExpanded: true,
       title: Text('${category.label} ($count)'),
-      children: [
-        for (final row in rows) _row(deck, row, rolesByRow[row.id]),
-      ],
+      children: [for (final row in rows) _row(deck, row, rolesByRow[row.id])],
     );
   }
 }
