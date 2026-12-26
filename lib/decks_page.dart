@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'card_favorites.dart';
 import 'card_functional_roles.dart';
 import 'deck_library.dart';
+import 'deck_import.dart';
 import 'mesa_card_art.dart';
 
 const _roleLabels = {
@@ -26,8 +27,9 @@ const _roleLabels = {
 };
 
 class MiaugicDecksPage extends StatefulWidget {
-  const MiaugicDecksPage({super.key, this.search});
+  const MiaugicDecksPage({super.key, this.search, this.importCatalog});
   final MesaArtSearch? search;
+  final DeckImportCatalog? importCatalog;
   @override
   State<MiaugicDecksPage> createState() => _MiaugicDecksPageState();
 }
@@ -38,6 +40,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   bool _busy = true;
   bool _loadFailed = false;
   late final _catalog = widget.search ?? MesaArtSearch();
+  late final _importCatalog = widget.importCatalog ?? DeckImportCatalog();
 
   LocalDeck? get _deck {
     for (final deck in _decks) {
@@ -117,6 +120,21 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     await _commit([..._decks, deck], select: deck.id);
   }
 
+  Future<void> _import() async {
+    if (_busy || _loadFailed) return;
+    if (_decks.length >= DeckLibrary.maxDecks) {
+      _message('Limite local de decks atingido.');
+      return;
+    }
+    final deck = await showDialog<LocalDeck>(
+      context: context,
+      builder: (_) => _DeckImportDialog(catalog: _importCatalog),
+    );
+    if (!mounted || deck == null || _busy || _loadFailed ||
+        _decks.length >= DeckLibrary.maxDecks) return;
+    await _commit([..._decks, deck], select: deck.id);
+  }
+
   Future<void> _rename(LocalDeck deck) async {
     final name = await _askName('Renomear deck', deck.name);
     if (!mounted || _busy || name == null || _deck?.revision != deck.revision) {
@@ -148,7 +166,16 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     await _change(deck, card, 1);
   }
 
-  Widget _row(LocalDeck deck, DeckCard row, List<String>? roles) => Card(
+  Future<void> _changeReserve(LocalDeck deck, DeckCard row, int delta) async {
+    if (_busy || _deck?.revision != deck.revision) return;
+    try {
+      await _replace(deck.changeReserve(row, delta));
+    } on FormatException catch (error) {
+      _message(error.message);
+    }
+  }
+
+  Widget _row(LocalDeck deck, DeckCard row, List<String>? roles, {bool reserve = false}) => Card(
     child: Padding(
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -175,16 +202,17 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             children: [
               IconButton(
                 tooltip: 'Remover uma cópia de ${row.card.name}',
-                onPressed: _busy ? null : () => _change(deck, row.card, -1),
+                onPressed: _busy ? null : () => reserve ? _changeReserve(deck, row, -1) : _change(deck, row.card, -1),
                 icon: const Icon(Icons.remove_circle_outline),
               ),
               Text('${row.quantity}'),
               IconButton(
                 tooltip: 'Adicionar uma cópia de ${row.card.name}',
-                onPressed: _busy ? null : () => _change(deck, row.card, 1),
+                onPressed: _busy ? null : () => reserve ? _changeReserve(deck, row, 1) : _change(deck, row.card, 1),
                 icon: const Icon(Icons.add_circle_outline),
               ),
-              TextButton(
+              if (!reserve)
+                TextButton(
                 onPressed: _busy
                     ? null
                     : () => _replace(
@@ -241,6 +269,11 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             icon: const Icon(Icons.add),
             label: const Text('Novo deck'),
           ),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _import,
+            icon: const Icon(Icons.content_paste),
+            label: const Text('Importar lista de deck'),
+          ),
           if (_decks.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
@@ -253,7 +286,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
               child: ListTile(
                 title: Text(item.name),
                 subtitle: Text(
-                  '${item.count} ${item.count == 1 ? 'carta' : 'cartas'}',
+                  '${item.count} ${item.count == 1 ? 'carta' : 'cartas'}'
+                  '${item.sideboardCount == 0 ? '' : ' · Reserva: ${item.sideboardCount}'}',
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _busy ? null : () => setState(() => _selected = item.id),
@@ -290,6 +324,11 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           label: const Text('Adicionar carta'),
         ),
         OutlinedButton.icon(
+          onPressed: _busy ? null : _import,
+          icon: const Icon(Icons.content_paste),
+          label: const Text('Importar novo deck'),
+        ),
+        OutlinedButton.icon(
           onPressed: _busy ? null : () => _rename(deck),
           icon: const Icon(Icons.edit_outlined),
           label: const Text('Renomear deck'),
@@ -308,6 +347,12 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 FavoriteCardType.of(row.card) == category,
           ))
             _category(deck, category, rolesByRow),
+        if (deck.sideboard.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Reserva (${deck.sideboardCount})', style: Theme.of(context).textTheme.titleLarge),
+          for (final row in deck.sideboard)
+            _row(deck, row, row.functionalRoles, reserve: true),
+        ],
         if (deck.cards.isEmpty)
           const Text('Adicione cartas do catálogo para montar seu deck.'),
       ],
@@ -509,4 +554,160 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
       ),
     ],
   );
+}
+
+class _DeckImportDialog extends StatefulWidget {
+  const _DeckImportDialog({required this.catalog});
+  final DeckImportCatalog catalog;
+
+  @override
+  State<_DeckImportDialog> createState() => _DeckImportDialogState();
+}
+
+class _DeckImportDialogState extends State<_DeckImportDialog> {
+  final _name = TextEditingController();
+  final _list = TextEditingController();
+  bool _busy = false;
+  int _generation = 0;
+  String? _error;
+  DeckImportReview? _review;
+
+  bool get _validName => _name.text.trim().isNotEmpty &&
+      _name.text.trim().length <= 80;
+
+  Future<void> _consult() async {
+    if (_busy) return;
+    DeckImportList parsed;
+    try {
+      parsed = DeckImportList.parse(_list.text);
+    } on FormatException catch (error) {
+      setState(() {
+        _review = null;
+        _error = error.message;
+      });
+      return;
+    }
+    final generation = ++_generation;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _review = null;
+    });
+    bool current() => mounted && generation == _generation;
+    try {
+      final review = await widget.catalog.resolve(parsed, stillCurrent: current);
+      if (current()) setState(() => _review = review);
+    } catch (_) {
+      if (current()) setState(() => _error = 'Não foi possível consultar a lista. Tente mais tarde.');
+    } finally {
+      if (current()) setState(() => _busy = false);
+    }
+  }
+
+  void _save() {
+    if (_busy || !_validName || _review?.complete != true) return;
+    try {
+      Navigator.pop(context, _review!.newDeck(_name.text));
+    } on FormatException catch (error) {
+      setState(() => _error = error.message);
+    }
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _name.dispose();
+    _list.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final review = _review;
+    return AlertDialog(
+      title: const Text('Importar lista de deck'),
+      scrollable: true,
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Importa um novo deck. Seus decks existentes não serão alterados.'),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('deck-import-name'),
+              controller: _name,
+              enabled: !_busy,
+              decoration: const InputDecoration(labelText: 'Nome do novo deck'),
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('deck-import-list'),
+              controller: _list,
+              enabled: !_busy,
+              minLines: 5,
+              maxLines: 8,
+              decoration: const InputDecoration(
+                labelText: 'Cole a lista de cartas',
+                hintText: 'Commander\n1 Nome (ABC) 123\nDeck\n4 Nome da carta\nSideboard\n1 Outra carta',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (_) => setState(() {
+                _generation++;
+                _review = null;
+                _error = null;
+              }),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Ao consultar, somente os identificadores das cartas serão enviados '
+              'ao Scryfall, não o nome do deck. Sem edição, o catálogo escolhe '
+              'uma impressão recente; confira na revisão.',
+            ),
+            FilledButton(
+              onPressed: _busy ? null : _consult,
+              child: const Text('Consultar cartas'),
+            ),
+            if (_busy) const LinearProgressIndicator(),
+            if (_error case final error?) Text(error),
+            if (review != null) ...[
+              Text(
+                '${review.count} cartas na lista. '
+                '${review.complete ? 'Confira antes de salvar.' : 'Há itens a resolver. Edite a lista e consulte novamente.'}',
+              ),
+              for (final row in review.rows)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${row.line.label}'
+                        '${row.line.commander ? ' • Comandante' : row.line.sideboard ? ' • Reserva' : ''}',
+                      ),
+                      if (row.card case final card?)
+                        Text('${card.catalogName} · ${card.editionName ?? card.source.path} · ${card.source.pathSegments[1]}/${card.source.pathSegments[2]}'),
+                      if (row.problem case final problem?)
+                        Text(problem, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                    ],
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: !_busy && _validName && review?.complete == true ? _save : null,
+          child: const Text('Salvar novo deck'),
+        ),
+      ],
+    );
+  }
 }
