@@ -137,7 +137,7 @@ void main() {
       nav.destinations.cast<NavigationDestination>().map(
         (entry) => entry.label,
       ),
-      ['Cartas', 'Mesão', 'Regras'],
+      ['Cartas', 'Mesão', 'Regras', 'Decks'],
     );
     await tester.tap(find.text('Cartas'));
     await tester.pumpAndSettle();
