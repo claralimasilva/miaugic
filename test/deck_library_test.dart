@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -59,6 +63,33 @@ class FakeDeckStorage implements DeckStorage {
     if (fail) return false;
     persisted = raw;
     return true;
+  }
+}
+
+class _ControlledArtProvider extends ImageProvider<_ControlledArtProvider> {
+  final ready = Completer<ImageInfo>();
+  int loads = 0;
+
+  @override
+  Future<_ControlledArtProvider> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _ControlledArtProvider key,
+    ImageDecoderCallback decode,
+  ) {
+    loads++;
+    return OneFrameImageStreamCompleter(ready.future);
+  }
+
+  void complete(Color color) {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawColor(color, ui.BlendMode.src);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(4, 4);
+    picture.dispose();
+    ready.complete(ImageInfo(image: image));
   }
 }
 
@@ -282,6 +313,124 @@ void main() {
     expect((await DeckLibrary.load()).single.cards.single.alternateArt, isNull);
     expect(artCalls, 1);
     expect(priceCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('art popup keeps decoded frame until requested art is ready', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final original = sample();
+    final alternate = anotherArt();
+    MesaCardArt extra(String set, String id) => MesaCardArt.fromJson({
+      ...cardJson(set: set),
+      'artist': 'Artista $set',
+      'image': 'https://cards.scryfall.io/art_crop/front/e/f/$id.jpg',
+    })!;
+    final third = extra('def', 'ef000000-0000-0000-0000-000000000002');
+    final fourth = extra('ghi', 'ef000000-0000-0000-0000-000000000003');
+    final cards = [original, alternate, third, fourth];
+    final providers = {
+      for (final card in cards) card.image: _ControlledArtProvider(),
+    };
+    final deck = LocalDeck.create('Deck sem flash').changeCard(original, 1);
+    await DeckLibrary.save([deck], expected: const []);
+    var artCalls = 0;
+    final search = MesaArtSearch(
+      get: (_, _) async {
+        artCalls++;
+        return http.Response(
+          jsonEncode({
+            'object': 'list',
+            'data': cards.map(catalogRow).toList(),
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MiaugicDecksPage(
+            search: search,
+            artPreviewBuilder: (card) => Text(card.artist),
+            artImageProvider: (card) => providers[card.image]!,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Deck sem flash'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Outras artes'));
+    await tester.tap(find.text('Outras artes'));
+    await tester.pumpAndSettle();
+
+    final imageFinder = find.byKey(const Key('deck-art-decoded-frame'));
+    ui.Image? presented() => tester.widget<RawImage>(imageFinder).image;
+    final use = find.widgetWithText(FilledButton, 'Usar arte');
+    bool canUse() => tester.widget<FilledButton>(use).onPressed != null;
+
+    expect(providers[original.image]!.loads, 1);
+    expect(providers[alternate.image]!.loads, 1);
+    expect(providers[third.image]!.loads, 0);
+    expect(providers[fourth.image]!.loads, 0);
+    expect(canUse(), isFalse);
+    providers[original.image]!.complete(Colors.red);
+    await tester.pump();
+    final firstFrame = presented();
+    expect(firstFrame, isNotNull);
+    expect(canUse(), isTrue);
+
+    await tester.tap(find.byTooltip('Próxima arte'));
+    await tester.pump();
+    expect(presented(), same(firstFrame));
+    expect(find.text('Arte 1 de 4'), findsOneWidget);
+    expect(canUse(), isFalse);
+    expect(providers[third.image]!.loads, 1);
+    expect(providers[fourth.image]!.loads, 0);
+
+    // Move again before the first destination finishes. Only the latest
+    // destination may change the displayed picture or its metadata.
+    await tester.tap(find.byTooltip('Próxima arte'));
+    await tester.pump();
+    expect(presented(), same(firstFrame));
+    expect(providers[fourth.image]!.loads, 1);
+    providers[third.image]!.complete(Colors.green);
+    await tester.pump();
+    final thirdFrame = presented();
+    expect(thirdFrame, isNot(same(firstFrame)));
+    expect(find.text('Arte 3 de 4'), findsOneWidget);
+    expect(canUse(), isTrue);
+    providers[alternate.image]!.ready.completeError(StateError('synthetic'));
+    await tester.pump();
+    expect(presented(), same(thirdFrame));
+    expect(find.text('Arte 3 de 4'), findsOneWidget);
+    expect(canUse(), isTrue);
+
+    // A failed neighbouring frame must not replace the visible image.
+    await tester.tap(find.byTooltip('Arte anterior'));
+    await tester.pump();
+    expect(presented(), same(thirdFrame));
+    expect(find.text('Não foi possível carregar esta arte.'), findsOneWidget);
+    expect(providers[alternate.image]!.loads, 1);
+
+    await tester.tap(find.byTooltip('Próxima arte'));
+    await tester.pump();
+    expect(presented(), same(thirdFrame));
+    expect(canUse(), isFalse);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    providers[fourth.image]!.complete(Colors.blue);
+    await tester.pump();
+    expect(find.text('Deck sem flash'), findsOneWidget);
+    expect((await DeckLibrary.load()).single.cards.single.alternateArt, isNull);
+    expect(artCalls, 1);
     expect(tester.takeException(), isNull);
   });
 

@@ -37,6 +37,7 @@ class MiaugicDecksPage extends StatefulWidget {
     this.ligaPrice,
     this.authorizePrices,
     this.artPreviewBuilder,
+    this.artImageProvider,
   });
   final MesaArtSearch? search;
   final DeckImportCatalog? importCatalog;
@@ -44,6 +45,7 @@ class MiaugicDecksPage extends StatefulWidget {
   final LigaPriceLookup? ligaPrice;
   final Future<bool> Function()? authorizePrices;
   final Widget Function(MesaCardArt)? artPreviewBuilder;
+  final ImageProvider<Object> Function(MesaCardArt)? artImageProvider;
   @override
   State<MiaugicDecksPage> createState() => _MiaugicDecksPageState();
 }
@@ -201,6 +203,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         row: row,
         catalog: _catalog,
         previewBuilder: widget.artPreviewBuilder,
+        imageProvider: widget.artImageProvider,
       ),
     );
     if (!mounted ||
@@ -610,10 +613,12 @@ class _DeckArtDialog extends StatefulWidget {
     required this.row,
     required this.catalog,
     this.previewBuilder,
+    this.imageProvider,
   });
   final DeckCard row;
   final MesaArtSearch catalog;
   final Widget Function(MesaCardArt)? previewBuilder;
+  final ImageProvider<Object> Function(MesaCardArt)? imageProvider;
 
   @override
   State<_DeckArtDialog> createState() => _DeckArtDialogState();
@@ -627,6 +632,140 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
   late int _index = widget.row.alternateArt == null ? 0 : 1;
   bool _loading = false;
   String? _status;
+  String? _imageError;
+  late int _target = _index;
+  final _frames = <int, _DeckArtFrame>{};
+  final _providers = <int, ImageProvider<Object>>{};
+  bool _started = false;
+
+  bool get _customPreview =>
+      widget.previewBuilder != null && widget.imageProvider == null;
+
+  bool get _canUse =>
+      _customPreview || (_index == _target && _frames[_index]?.info != null);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_started) {
+      _started = true;
+      _warmWindow();
+    }
+  }
+
+  // Keep only the displayed frame, the requested frame and its two neighbours.
+  // The Flutter image cache can reuse evicted providers without retaining every
+  // decoded printing in this dialog.
+  void _warmWindow() {
+    if (!_started || _customPreview) return;
+    final keep = <int>{
+      _index,
+      _target,
+      if (_target > 0) _target - 1,
+      if (_target + 1 < _arts.length) _target + 1,
+    };
+    for (final index in _frames.keys.toList()) {
+      if (!keep.contains(index)) {
+        _frames.remove(index)!.close();
+      }
+    }
+    _watch(_target);
+    for (final index in keep) {
+      _watch(index);
+    }
+  }
+
+  void _watch(int index) {
+    if (_frames.containsKey(index)) return;
+    final art = _arts[index];
+    final provider = _providers.putIfAbsent(
+      index,
+      () =>
+          widget.imageProvider?.call(art) ??
+          ResizeImage.resizeIfNeeded(
+            360,
+            null,
+            NetworkImage((art.cardPreview ?? art.image).toString()),
+          ),
+    );
+    final stream = provider.resolve(createLocalImageConfiguration(context));
+    final frame = _DeckArtFrame(stream);
+    _frames[index] = frame;
+    frame.listener = ImageStreamListener(
+      (info, _) {
+        if (!mounted || _frames[index] != frame || frame.info != null) {
+          info.dispose();
+          return;
+        }
+        frame.info = info;
+        if (index == _target) {
+          setState(() {
+            _index = index;
+            _imageError = null;
+          });
+        }
+      },
+      onError: (_, _) {
+        if (!mounted || _frames[index] != frame || frame.info != null) return;
+        frame.failed = true;
+        if (index == _target) {
+          setState(() {
+            _target = _index;
+            _imageError = 'Não foi possível carregar esta arte.';
+          });
+        }
+      },
+    );
+    stream.addListener(frame.listener);
+  }
+
+  void _move(int delta) {
+    final next = _target + delta;
+    if (next < 0 || next >= _arts.length) return;
+    setState(() {
+      _target = next;
+      _imageError = null;
+      if (_customPreview || _frames[next]?.info != null) {
+        _index = next;
+      } else if (_frames[next]?.failed == true) {
+        _target = _index;
+        _imageError = 'Não foi possível carregar esta arte.';
+      }
+    });
+    _warmWindow();
+  }
+
+  Widget _preview(MesaCardArt art) {
+    if (_customPreview) {
+      return _deckArtPreview(art, widget.previewBuilder);
+    }
+    final info = _frames[_index]?.info;
+    if (info == null) {
+      return Center(
+        child: Icon(
+          _frames[_index]?.failed == true
+              ? Icons.broken_image_outlined
+              : Icons.image_outlined,
+        ),
+      );
+    }
+    return RawImage(
+      key: const Key('deck-art-decoded-frame'),
+      image: info.image,
+      scale: info.scale,
+      fit: BoxFit.contain,
+    );
+  }
+
+  @override
+  void dispose() {
+    for (final frame in _frames.values) {
+      frame.close();
+    }
+    _frames.clear();
+    _providers.clear();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -656,6 +795,7 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
             ? 'Nenhuma outra arte confirmada nesta consulta.'
             : 'Até 8 resultados do catálogo por consulta, além da arte salva.';
       });
+      _warmWindow();
     } on MesaArtSearchProblem catch (error) {
       if (mounted) setState(() => _status = error.message);
     } catch (_) {
@@ -683,22 +823,17 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
                 children: [
                   IconButton(
                     tooltip: 'Arte anterior',
-                    onPressed: _index == 0
-                        ? null
-                        : () => setState(() => _index--),
+                    onPressed: _target == 0 ? null : () => _move(-1),
                     icon: const Icon(Icons.chevron_left),
                   ),
                   Expanded(
-                    child: SizedBox(
-                      height: 180,
-                      child: _deckArtPreview(art, widget.previewBuilder),
-                    ),
+                    child: SizedBox(height: 180, child: _preview(art)),
                   ),
                   IconButton(
                     tooltip: 'Próxima arte',
-                    onPressed: _index + 1 == _arts.length
+                    onPressed: _target + 1 == _arts.length
                         ? null
-                        : () => setState(() => _index++),
+                        : () => _move(1),
                     icon: const Icon(Icons.chevron_right),
                   ),
                 ],
@@ -709,6 +844,8 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
                     : art.editionName ?? 'Outra impressão',
               ),
               Text(art.artist),
+              if (_index != _target) const Text('Preparando próxima arte…'),
+              if (_imageError case final error?) Text(error),
               if (_loading) const LinearProgressIndicator(),
               if (_status case final status?) Text(status),
               const Text('A edição, quantidade e função da carta não mudam.'),
@@ -729,12 +866,31 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
           child: const Text('Voltar arte original'),
         ),
         FilledButton(
-          onPressed: () =>
-              Navigator.pop(context, _DeckArtChoice(_index == 0 ? null : art)),
+          onPressed: _canUse
+              ? () => Navigator.pop(
+                  context,
+                  _DeckArtChoice(_index == 0 ? null : art),
+                )
+              : null,
           child: const Text('Usar arte'),
         ),
       ],
     );
+  }
+}
+
+class _DeckArtFrame {
+  _DeckArtFrame(this.stream);
+
+  final ImageStream stream;
+  late final ImageStreamListener listener;
+  ImageInfo? info;
+  bool failed = false;
+
+  void close() {
+    stream.removeListener(listener);
+    info?.dispose();
+    info = null;
   }
 }
 
