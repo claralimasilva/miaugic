@@ -345,9 +345,10 @@ class DeckLibrary {
 
   static int _schema(List<LocalDeck> decks) {
     if (decks.any(
-      (deck) => [...deck.cards, ...deck.sideboard].any(
-        (row) => row.alternateArt != null,
-      ),
+      (deck) => [
+        ...deck.cards,
+        ...deck.sideboard,
+      ].any((row) => row.alternateArt != null),
     )) {
       return 3;
     }

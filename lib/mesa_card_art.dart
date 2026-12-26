@@ -460,7 +460,8 @@ class MesaArtSearch {
     if (name.runes.length < 2 || name.runes.length > 80) {
       throw const MesaArtSearchProblem('Digite de 2 a 80 caracteres do nome.');
     }
-    final retainOracle = printingOracleId == null && catalog && includeOracleText;
+    final retainOracle =
+        printingOracleId == null && catalog && includeOracleText;
     final scope = printingOracleId != null
         ? 'printings:$printingOracleId'
         : (retainOracle ? 'catalog-oracle' : (catalog ? 'catalog' : 'art'));

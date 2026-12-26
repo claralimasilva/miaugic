@@ -90,73 +90,114 @@ void main() {
     },
   );
 
-  test('alternate art is separate, explicit, reversible and persisted', () async {
-    final original = sample();
-    final alternate = anotherArt();
-    final initial = LocalDeck.create('Artes').changeCard(original, 1);
-    final rowId = initial.cards.single.id;
-    final withCommander = initial.chooseCommander(rowId);
-    final chosen = withCommander.chooseArt(rowId, alternate).changeCard(original, 1);
-    await DeckLibrary.save([chosen], expected: const []);
-    final raw = DeckLibrary.encode([chosen]);
-    expect((jsonDecode(raw) as Map)['schema'], 3);
-    final restored = (await DeckLibrary.load()).single;
-    final row = restored.cards.single;
-    expect(row.id, rowId);
-    expect(row.quantity, 2);
-    expect(row.card.source, original.source);
-    expect(row.card.image, original.image);
-    expect(row.displayedArt.image, alternate.image);
-    expect(restored.commanderRowId, rowId);
-    final reset = restored.chooseArt(rowId, null);
-    expect(reset.cards.single.alternateArt, isNull);
-    expect(reset.cards.single.displayedArt.image, original.image);
-    expect((jsonDecode(DeckLibrary.encode([reset])) as Map)['schema'], 1);
-    expect(
-      () => restored.chooseArt(rowId, anotherArt(oracleId: 'cd000000-0000-0000-0000-000000000001')),
-      throwsFormatException,
-    );
-    final unconfirmed = MesaCardArt.fromJson(cardJson()..remove('oracleId'))!;
-    final legacy = LocalDeck.create('Antigo').changeCard(unconfirmed, 1);
-    expect(() => legacy.chooseArt(legacy.cards.single.id, alternate), throwsFormatException);
-    final reserve = DeckCard(newDeckId(), original, 3);
-    final withReserve = LocalDeck(id: newDeckId(), name: 'Reserva', sideboard: [reserve]);
-    final changedReserve = withReserve.chooseArt(reserve.id, alternate)
-        .changeReserve(reserve, 1);
-    final reserveRestored = DeckLibrary.decode(DeckLibrary.encode([changedReserve])).single;
-    expect(reserveRestored.sideboard.single.quantity, 4);
-    expect(reserveRestored.sideboard.single.displayedArt.image, alternate.image);
-    expect(reserveRestored.sideboard.single.card.source, original.source);
-    final oldSchema = jsonDecode(raw) as Map;
-    oldSchema['schema'] = 1;
-    expect(() => DeckLibrary.decode(jsonEncode(oldSchema)), throwsFormatException);
-  });
+  test(
+    'alternate art is separate, explicit, reversible and persisted',
+    () async {
+      final original = sample();
+      final alternate = anotherArt();
+      final initial = LocalDeck.create('Artes').changeCard(original, 1);
+      final rowId = initial.cards.single.id;
+      final withCommander = initial.chooseCommander(rowId);
+      final chosen = withCommander
+          .chooseArt(rowId, alternate)
+          .changeCard(original, 1);
+      await DeckLibrary.save([chosen], expected: const []);
+      final raw = DeckLibrary.encode([chosen]);
+      expect((jsonDecode(raw) as Map)['schema'], 3);
+      final restored = (await DeckLibrary.load()).single;
+      final row = restored.cards.single;
+      expect(row.id, rowId);
+      expect(row.quantity, 2);
+      expect(row.card.source, original.source);
+      expect(row.card.image, original.image);
+      expect(row.displayedArt.image, alternate.image);
+      expect(restored.commanderRowId, rowId);
+      final reset = restored.chooseArt(rowId, null);
+      expect(reset.cards.single.alternateArt, isNull);
+      expect(reset.cards.single.displayedArt.image, original.image);
+      expect((jsonDecode(DeckLibrary.encode([reset])) as Map)['schema'], 1);
+      expect(
+        () => restored.chooseArt(
+          rowId,
+          anotherArt(oracleId: 'cd000000-0000-0000-0000-000000000001'),
+        ),
+        throwsFormatException,
+      );
+      final unconfirmed = MesaCardArt.fromJson(cardJson()..remove('oracleId'))!;
+      final legacy = LocalDeck.create('Antigo').changeCard(unconfirmed, 1);
+      expect(
+        () => legacy.chooseArt(legacy.cards.single.id, alternate),
+        throwsFormatException,
+      );
+      final reserve = DeckCard(newDeckId(), original, 3);
+      final withReserve = LocalDeck(
+        id: newDeckId(),
+        name: 'Reserva',
+        sideboard: [reserve],
+      );
+      final changedReserve = withReserve
+          .chooseArt(reserve.id, alternate)
+          .changeReserve(reserve, 1);
+      final reserveRestored = DeckLibrary.decode(
+        DeckLibrary.encode([changedReserve]),
+      ).single;
+      expect(reserveRestored.sideboard.single.quantity, 4);
+      expect(
+        reserveRestored.sideboard.single.displayedArt.image,
+        alternate.image,
+      );
+      expect(reserveRestored.sideboard.single.card.source, original.source);
+      final oldSchema = jsonDecode(raw) as Map;
+      oldSchema['schema'] = 1;
+      expect(
+        () => DeckLibrary.decode(jsonEncode(oldSchema)),
+        throwsFormatException,
+      );
+    },
+  );
 
-  test('printing search filters exact Oracle identity and reuses bounded cache', () async {
-    final original = sample();
-    final alternate = anotherArt();
-    final foreign = anotherArt(oracleId: 'cd000000-0000-0000-0000-000000000001');
-    var calls = 0;
-    final catalog = MesaArtSearch(
-      get: (uri, _) async {
-        calls++;
-        expect(uri.path, '/cards/search');
-        expect(uri.queryParameters['unique'], 'prints');
-        return http.Response(
-          jsonEncode({'object': 'list', 'data': [catalogRow(foreign), catalogRow(original), catalogRow(alternate)]}),
-          200,
-          headers: const {'content-type': 'application/json; charset=utf-8'},
-        );
-      },
-    );
-    final found = await catalog.printings(original);
-    expect(found.map((card) => card.image), [original.image, alternate.image]);
-    expect(found.every((card) => card.oracleId == original.oracleId), isTrue);
-    expect(await catalog.printings(original), found);
-    expect(calls, 1);
-  });
+  test(
+    'printing search filters exact Oracle identity and reuses bounded cache',
+    () async {
+      final original = sample();
+      final alternate = anotherArt();
+      final foreign = anotherArt(
+        oracleId: 'cd000000-0000-0000-0000-000000000001',
+      );
+      var calls = 0;
+      final catalog = MesaArtSearch(
+        get: (uri, _) async {
+          calls++;
+          expect(uri.path, '/cards/search');
+          expect(uri.queryParameters['unique'], 'prints');
+          return http.Response(
+            jsonEncode({
+              'object': 'list',
+              'data': [
+                catalogRow(foreign),
+                catalogRow(original),
+                catalogRow(alternate),
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        },
+      );
+      final found = await catalog.printings(original);
+      expect(found.map((card) => card.image), [
+        original.image,
+        alternate.image,
+      ]);
+      expect(found.every((card) => card.oracleId == original.oracleId), isTrue);
+      expect(await catalog.printings(original), found);
+      expect(calls, 1);
+    },
+  );
 
-  testWidgets('art popup cancels, saves, restores; price frames are explicit', (tester) async {
+  testWidgets('art popup cancels, saves, restores; price frames are explicit', (
+    tester,
+  ) async {
     tester.view
       ..devicePixelRatio = 1
       ..physicalSize = const Size(390, 844);
@@ -173,21 +214,34 @@ void main() {
       get: (_, _) async {
         artCalls++;
         return http.Response(
-          jsonEncode({'object': 'list', 'data': [catalogRow(original), catalogRow(alternate)]}),
+          jsonEncode({
+            'object': 'list',
+            'data': [catalogRow(original), catalogRow(alternate)],
+          }),
           200,
           headers: const {'content-type': 'application/json; charset=utf-8'},
         );
       },
     );
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: MiaugicDecksPage(
-        search: search,
-        artPreviewBuilder: (card) => Text(card.artist),
-        open: (_) async => true,
-        ligaPrice: (_) async { priceCalls++; return null; },
-        authorizePrices: () async { authorizationCalls++; return false; },
-      )),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MiaugicDecksPage(
+            search: search,
+            artPreviewBuilder: (card) => Text(card.artist),
+            open: (_) async => true,
+            ligaPrice: (_) async {
+              priceCalls++;
+              return null;
+            },
+            authorizePrices: () async {
+              authorizationCalls++;
+              return false;
+            },
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Meu deck de artes'));
     await tester.pumpAndSettle();
