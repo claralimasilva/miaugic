@@ -190,9 +190,17 @@ void main() {
     expect(calls, 0);
     await tester.tap(find.text('Novo deck'));
     await tester.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Salvar');
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
     await tester.enterText(find.byType(TextField), 'Deck da Nana');
-    await tester.tap(find.text('Salvar'));
+    // Text input schedules the dialog rebuild that enables Salvar.
+    await tester.pump();
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+    await tester.tap(save);
     await tester.pumpAndSettle();
+    expect(save, findsNothing);
+    expect(find.text('Deck da Nana'), findsOneWidget);
+    expect((await DeckLibrary.load()).single.name, 'Deck da Nana');
     await tester.tap(find.text('Adicionar carta'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Carta de teste');
@@ -215,7 +223,9 @@ void main() {
     await tester.tap(find.text('Renomear deck'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Deck revisado');
-    await tester.tap(find.text('Salvar'));
+    await tester.pump();
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+    await tester.tap(save);
     await tester.pumpAndSettle();
     expect((await DeckLibrary.load()).single.name, 'Deck revisado');
     final remove = find.byTooltip('Remover uma cópia de Carta de teste');
