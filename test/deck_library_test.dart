@@ -205,6 +205,29 @@ void main() {
       }),
       ['draw', 'counter'],
     );
+    expect(
+      roles({
+        'card_faces': [
+          {'oracle_text': 'Draw two cards.'},
+        ],
+      }, type: 'Instant // Sorcery'),
+      isNull,
+    );
+    for (final card in [
+      {'oracle_text': 'Draw two cards.'},
+      {'oracle_text': 'Draw two cards.', 'card_faces': []},
+    ]) {
+      expect(roles(card, type: 'Instant // Sorcery'), isNull);
+    }
+    expect(
+      roles({
+        'card_faces': [
+          {'oracle_text': 'Draw two cards.'},
+          {'oracle_text': 'Counter target spell.'},
+        ],
+      }, type: 'Instant // Sorcery'),
+      ['draw', 'counter'],
+    );
     expect(roles({'oracle_text': ''}), isEmpty);
     expect(roles({'oracle_text': 'Draw two cards.'}, type: null), isNull);
     expect(roles({'printed_text': 'Draw two cards.'}), isNull);
@@ -284,6 +307,48 @@ void main() {
         includeOracleText: true,
       ),
       captured,
+    );
+    expect(calls, 2);
+  });
+
+  test('catalog Oracle cache scope cannot collide with a user query', () async {
+    var calls = 0;
+    var now = DateTime.utc(2026, 12, 26);
+    final search = MesaArtSearch(
+      now: () => now,
+      get: (_, _) async {
+        calls++;
+        return http.Response(
+          jsonEncode({
+            'object': 'list',
+            'data': [
+              {
+                'name': 'Foo',
+                'artist': 'Artista sintético',
+                'type_line': 'Sorcery',
+                'oracle_text': 'Draw two cards.',
+                'scryfall_uri': cardJson()['source'],
+                'image_uris': {'art_crop': cardJson()['image']},
+              },
+            ],
+          }),
+          200,
+        );
+      },
+    );
+    final plain = await search.search('oracle:foo', catalog: true);
+    expect(plain.single.oracleMetadata, isNull);
+    now = now.add(const Duration(seconds: 1));
+    final enriched = await search.search(
+      'foo',
+      catalog: true,
+      includeOracleText: true,
+    );
+    expect(enriched.single.oracleMetadata?.text, 'Draw two cards.');
+    expect(await search.search('oracle:foo', catalog: true), plain);
+    expect(
+      await search.search('foo', catalog: true, includeOracleText: true),
+      enriched,
     );
     expect(calls, 2);
   });

@@ -88,7 +88,7 @@ class CardOracleMetadata {
       value.length <= 4096 &&
       !RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]').hasMatch(value);
 
-  static CardOracleMetadata? fromJson(Object? value) {
+  static CardOracleMetadata? fromJson(Object? value, {String? typeLine}) {
     if (value is! Map) return null;
     final text = value['oracle_text'];
     if (text != null && !_valid(text)) return null;
@@ -99,6 +99,15 @@ class CardOracleMetadata {
       for (final face in rawFaces) {
         if (face is! Map || !_valid(face['oracle_text'])) return null;
         faces.add(face['oracle_text'] as String);
+      }
+    }
+    // A combined type describes the expected faces. Never classify only
+    // one half or use top-level text as a substitute for missing faces.
+    if (typeLine != null && typeLine.contains('//')) {
+      final types = typeLine.split('//');
+      if (types.any((type) => type.trim().isEmpty) ||
+          faces.length != types.length) {
+        return null;
       }
     }
     if (text == null && faces.isEmpty) return null;
@@ -151,6 +160,7 @@ class MesaCardArt {
         final row = value as Map;
         final canonical = row['catalogName'];
         final edition = row['editionName'];
+        final type = _catalogType(row['typeLine']);
         return MesaCardArt._(
           name.trim(),
           artist.trim(),
@@ -167,10 +177,13 @@ class MesaCardArt {
               ? edition.trim()
               : null,
           _catalogUuid(row['oracleId']),
-          _catalogType(row['typeLine']),
+          type,
           _catalogImage(row['cardThumbnail'], 'small'),
           _catalogImage(row['cardPreview'], 'normal'),
-          CardOracleMetadata.fromJson(row['oracleMetadata']),
+          CardOracleMetadata.fromJson(
+            row['oracleMetadata'],
+            typeLine: type,
+          ),
         );
       }
     }
@@ -436,7 +449,8 @@ class MesaArtSearch {
       throw const MesaArtSearchProblem('Digite de 2 a 80 caracteres do nome.');
     }
     final retainOracle = catalog && includeOracleText;
-    final key = '${catalog ? 'catalog' : 'art'}:${retainOracle ? 'oracle:' : ''}${name.toLowerCase()}';
+    final scope = retainOracle ? 'catalog-oracle' : (catalog ? 'catalog' : 'art');
+    final key = '$scope:${name.toLowerCase()}';
     final now = _now();
     final cached = _cache.remove(key);
     if (cached != null &&
