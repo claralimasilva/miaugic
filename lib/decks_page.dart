@@ -1,8 +1,29 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'card_favorites.dart';
+import 'card_functional_roles.dart';
 import 'deck_library.dart';
 import 'mesa_card_art.dart';
+
+const _roleLabels = {
+  'ramp': 'Ramp',
+  'draw': 'Compra de cartas',
+  'counter': 'Anulação',
+  'removal': 'Remoção',
+  'wipe': 'Remoção global',
+  'tutor': 'Tutor',
+  'protect': 'Proteção',
+  'recursion': 'Recursão',
+  'gravehate': 'Controle de cemitério',
+  'discard': 'Descarte',
+  'tokens': 'Fichas',
+  'burn': 'Dano direto',
+  'lifegain': 'Ganho de vida',
+  'wheel': 'Renovação de mão',
+  'cost': 'Redução de custo',
+  'stax': 'Stax',
+  'win': 'Condição de vitória',
+};
 
 class MiaugicDecksPage extends StatefulWidget {
   const MiaugicDecksPage({super.key, this.search});
@@ -127,7 +148,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     await _change(deck, card, 1);
   }
 
-  Widget _row(LocalDeck deck, DeckCard row) => Card(
+  Widget _row(LocalDeck deck, DeckCard row, List<String>? roles) => Card(
     child: Padding(
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -136,6 +157,19 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           Text(row.card.name, style: Theme.of(context).textTheme.titleMedium),
           if (row.card.editionName case final edition?) Text(edition),
           if (row.card.typeLine case final type?) Text(type),
+          if (roles == null)
+            const Text('Funções: sem dados')
+          else if (roles.isEmpty)
+            const Text('Funções: nenhuma identificada')
+          else
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final role in roles)
+                  Chip(label: Text(_roleLabels[role] ?? role)),
+              ],
+            ),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
@@ -229,6 +263,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       );
     }
     final commander = deck.commander;
+    final rolesByRow = {
+      for (final row in deck.cards) row.id: row.functionalRoles,
+    };
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -258,10 +295,11 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           label: const Text('Renomear deck'),
         ),
         if (_busy) const LinearProgressIndicator(),
+        if (deck.cards.isNotEmpty) _roleSummary(deck, rolesByRow),
         if (commander != null) ...[
           const SizedBox(height: 12),
           Text('Comandante', style: Theme.of(context).textTheme.titleLarge),
-          _row(deck, commander),
+          _row(deck, commander, rolesByRow[commander.id]),
         ],
         for (final category in FavoriteCardType.values)
           if (deck.cards.any(
@@ -269,14 +307,54 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 row.id != deck.commanderRowId &&
                 FavoriteCardType.of(row.card) == category,
           ))
-            _category(deck, category),
+            _category(deck, category, rolesByRow),
         if (deck.cards.isEmpty)
           const Text('Adicione cartas do catálogo para montar seu deck.'),
       ],
     );
   }
 
-  Widget _category(LocalDeck deck, FavoriteCardType category) {
+  Widget _roleSummary(
+    LocalDeck deck,
+    Map<String, List<String>?> rolesByRow,
+  ) {
+    final counts = <String, int>{};
+    var unknown = 0;
+    for (final row in deck.cards) {
+      final roles = rolesByRow[row.id];
+      if (roles == null) {
+        unknown += row.quantity;
+        continue;
+      }
+      for (final role in roles) {
+        counts[role] = (counts[role] ?? 0) + row.quantity;
+      }
+    }
+    return ExpansionTile(
+      key: const ValueKey('deck-functional-roles'),
+      title: const Text('Funções estimadas'),
+      subtitle: Text('$unknown ${unknown == 1 ? 'carta' : 'cartas'} sem dados'),
+      children: [
+        const Text(
+          'Classificação local aproximada. Uma carta pode ter várias funções.',
+        ),
+        if (counts.isEmpty) const Text('Nenhuma função identificada.'),
+        for (final role in cardFunctionalRoleKeys)
+          if (counts.containsKey(role))
+            ListTile(
+              dense: true,
+              title: Text(_roleLabels[role] ?? role),
+              trailing: Text('${counts[role]}'),
+            ),
+      ],
+    );
+  }
+
+  Widget _category(
+    LocalDeck deck,
+    FavoriteCardType category,
+    Map<String, List<String>?> rolesByRow,
+  ) {
     final rows = deck.cards
         .where(
           (row) =>
@@ -289,7 +367,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       key: ValueKey(category),
       initiallyExpanded: true,
       title: Text('${category.label} ($count)'),
-      children: [for (final row in rows) _row(deck, row)],
+      children: [
+        for (final row in rows) _row(deck, row, rolesByRow[row.id]),
+      ],
     );
   }
 }
@@ -365,7 +445,11 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
       _cards = const [];
     });
     try {
-      final cards = await widget.catalog.search(text, catalog: true);
+      final cards = await widget.catalog.search(
+        text,
+        catalog: true,
+        includeOracleText: true,
+      );
       if (mounted) setState(() => _cards = cards);
     } on MesaArtSearchProblem catch (error) {
       if (mounted) setState(() => _error = error.message);

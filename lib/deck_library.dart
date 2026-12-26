@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'card_functional_roles.dart';
 import 'mesa_card_art.dart';
 
 final _uuid = RegExp(
@@ -32,6 +33,14 @@ class DeckCard {
   final MesaCardArt card;
   final int quantity;
   String get key => deckCatalogKey(card);
+
+  // null means insufficient data, not a negative classification.
+  List<String>? get functionalRoles {
+    final metadata = card.oracleMetadata;
+    final type = card.typeLine;
+    if (metadata == null || type == null) return null;
+    return autoCardRoles({...metadata.toJson(), 'type_line': type});
+  }
 
   Map<String, Object> toJson() => {
     'id': id,
@@ -124,8 +133,17 @@ class LocalDeck {
       if (quantity == 0) {
         list.removeAt(index);
       } else {
-        // Keep the chosen printing when another printing of the same card is added.
-        list[index] = DeckCard(row.id, row.card, quantity);
+        // Keep the chosen printing. Enrich missing metadata only when the
+        // confirmed identity and type already match the explicit add result.
+        final enriched =
+            delta > 0 &&
+                row.card.oracleMetadata == null &&
+                row.card.typeLine != null &&
+                row.card.typeLine == card.typeLine &&
+                card.oracleMetadata != null
+            ? row.card.withOracleMetadata(card.oracleMetadata!)
+            : row.card;
+        list[index] = DeckCard(row.id, enriched, quantity);
       }
     }
     return LocalDeck(

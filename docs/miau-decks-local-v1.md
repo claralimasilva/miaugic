@@ -19,6 +19,25 @@ O armazenamento rejeita o documento inteiro quando inválido, versão futura ou
 identidades duplicadas; não o regrava vazio. Após gravação, a tela exige leitura persistida idêntica (reload do cache); falha ou estado concorrente bloqueia novas edições até recarregar. A comparação local não é uma transação nem substitui CAS de servidor. O método de save deste MVP recebe
 apenas estado local editado por uma única tela, nunca uma biblioteca remota.
 
+## Funções locais estimadas
+
+A busca explícita para adicionar uma carta pode aproveitar o texto Oracle em
+inglês e todas as faces já presentes na mesma resposta do Scryfall. Nenhuma
+consulta adicional é feita ao abrir ou renderizar um deck. O snapshot opcional
+`oracleMetadata` fica no objeto da carta (limite de 4096 unidades UTF-16 por
+texto, 8192 no conjunto e até oito faces). Um texto ausente, inválido ou uma face
+incompleta não gera classificação parcial; sem tipo validado, a função é
+indeterminada. O limite anterior do documento inteiro continua valendo.
+
+O esquema permanece 1: cartas antigas são legíveis e ficam como “sem dados”.
+Se o usuário adicionar outra cópia via busca explícita e a identidade e tipo
+conferirem, a linha pode receber o snapshot que faltava, preservando a arte
+escolhida e a quantidade solicitada. Não é uma atualização automática. O
+classificador aproxima funções pelo texto; uma carta pode ter várias.
+As contagens incluem cópias e comandante, e discriminam as cartas sem dados.
+Categorias por tipo e comandante continuam separados. Ainda não há edição
+manual de funções nem validação de legalidade.
+
 ## Compatibilidade futura com Miau Decks no Obsidian
 
 O README 0.3.19 descreve data.json no cofre, decks, comentários, cartas de
