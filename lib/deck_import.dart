@@ -240,6 +240,7 @@ class DeckImportCatalog {
   final Future<void> Function(Duration) _delay;
   DateTime? _retryAfter;
   bool _busy = false;
+  bool _rateBlocked = false;
 
   static final _endpoint = Uri.https('api.scryfall.com', '/cards/collection');
   static const _maxBytes = 4 * 1024 * 1024;
@@ -278,7 +279,7 @@ class DeckImportCatalog {
     DeckImportList input, {
     bool Function()? stillCurrent,
   }) async {
-    if (_busy || (_retryAfter?.isAfter(_now()) ?? false)) {
+    if (_busy || _rateBlocked || (_retryAfter?.isAfter(_now()) ?? false)) {
       throw const FormatException('Aguarde antes de consultar novamente.');
     }
     _busy = true;
@@ -299,8 +300,15 @@ class DeckImportCatalog {
           ).timeout(const Duration(seconds: 20));
           if (stillCurrent?.call() == false) throw const FormatException('Consulta encerrada.');
           if (response.statusCode == 429) {
-            final wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 60;
-            _retryAfter = _now().add(Duration(seconds: math.max(60, wait.clamp(0, 3600).toInt())));
+            final raw = response.headers['retry-after'];
+            final wait = raw == null ? 60 : int.tryParse(raw);
+            // Unknown HTTP-date or extremely long wait: don't shorten the
+            // server's instruction. Stop this catalog instance instead.
+            if (wait == null || wait > 86400) {
+              _rateBlocked = true;
+            } else {
+              _retryAfter = _now().add(Duration(seconds: math.max(60, wait)));
+            }
             throw const FormatException('Scryfall pediu uma pausa.');
           }
           if (response.statusCode != 200 || response.bodyBytes.length > _maxBytes) {

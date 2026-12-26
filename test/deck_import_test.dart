@@ -170,6 +170,26 @@ void main() {
     expect(() => partial.newDeck('Incompleto'), throwsFormatException);
   });
 
+  test('rate limit stops batches and cannot be retried during the requested wait', () async {
+    var calls = 0;
+    var now = DateTime.utc(2026, 12, 26);
+    final catalog = DeckImportCatalog(
+      now: () => now,
+      delay: (_) async {},
+      post: (_, _, _) async {
+        calls++;
+        return http.Response('', 429, headers: {'retry-after': '7200'});
+      },
+    );
+    final input = DeckImportList.parse([for (var i = 1; i <= 100; i++) '1 Carta $i'].join('\n'));
+    final review = await catalog.resolve(input);
+    expect(review.complete, isFalse);
+    expect(calls, 1);
+    now = now.add(const Duration(hours: 1));
+    await expectLater(catalog.resolve(input), throwsFormatException);
+    expect(calls, 1);
+  });
+
   test('explicit printing mismatch, malformed catalog and transport exception are not accepted', () async {
     final input = DeckImportList.parse('1 Carta 1 (SYN) 1');
     for (final post in <DeckCollectionPost>[
