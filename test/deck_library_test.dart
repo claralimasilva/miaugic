@@ -19,6 +19,30 @@ Map<String, String> cardJson({String set = 'abc'}) => {
 MesaCardArt sample({String set = 'abc'}) =>
     MesaCardArt.fromJson(cardJson(set: set))!;
 
+class FakeDeckStorage implements DeckStorage {
+  FakeDeckStorage(this.persisted);
+  String? persisted;
+  String? cache;
+  bool fail = false;
+  bool failReadback = false;
+  int writes = 0;
+
+  @override
+  Future<String?> read() async {
+    if (failReadback && writes > 0) throw StateError('read failed');
+    return persisted; // Deliberately not the optimistic cache.
+  }
+
+  @override
+  Future<bool> write(String raw) async {
+    writes++;
+    cache = raw;
+    if (fail) return false;
+    persisted = raw;
+    return true;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -33,7 +57,7 @@ void main() {
     deck = deck.chooseCommander(deck.cards.single.id).rename('Novo nome');
     expect(deck.id, start.id);
     expect(deck.revision, 5);
-    await DeckLibrary.save([deck]);
+    await DeckLibrary.save([deck], expected: const []);
     final restored = (await DeckLibrary.load()).single;
     expect(restored.id, start.id);
     expect(restored.name, 'Novo nome');
@@ -54,6 +78,62 @@ void main() {
     final deck = LocalDeck.create('Um');
     expect(() => DeckLibrary.decode(DeckLibrary.encode([deck, deck])),
       throwsFormatException);
+  });
+
+  test('failed write is not confirmed from optimistic cache; reload restores actual storage', () async {
+    final original = LocalDeck.create('Original');
+    final storage = FakeDeckStorage(DeckLibrary.encode([original]));
+    final altered = original.rename('Mudança');
+    storage.fail = true;
+    await expectLater(
+      DeckLibrary.save([altered], expected: [original], storage: storage),
+      throwsA(isA<DeckSaveUncertain>()),
+    );
+    expect(storage.cache, DeckLibrary.encode([altered]));
+    expect((await DeckLibrary.load(storage: storage)).single.name, 'Original');
+
+    storage.fail = false;
+    storage.failReadback = true;
+    // Model a write that reached disk but its readback was unavailable.
+    storage.writes = 0;
+    await expectLater(
+      DeckLibrary.save([altered], expected: [original], storage: storage),
+      throwsA(isA<DeckSaveUncertain>()),
+    );
+    storage.failReadback = false;
+    expect((await DeckLibrary.load(storage: storage)).single.name, 'Mudança');
+    final writes = storage.writes;
+    await expectLater(
+      DeckLibrary.save([original], expected: [original], storage: storage),
+      throwsA(isA<DeckSaveUncertain>()),
+    );
+    expect(storage.writes, writes);
+  });
+
+  test('duplicate row identities and duplicate catalog keys are rejected', () {
+    final deck = LocalDeck.create('Duplicados').changeCard(sample(), 1);
+    final row = deck.cards.single;
+    final alternate = cardJson(set: 'xyz')..remove('oracleId');
+    for (final duplicate in [
+      DeckCard(row.id, MesaCardArt.fromJson(alternate)!, 2),
+      DeckCard(newDeckId(), row.card, 1),
+    ]) {
+      final invalid = LocalDeck(id: deck.id, name: deck.name,
+        cards: [row, duplicate]);
+      expect(() => DeckLibrary.decode(DeckLibrary.encode([invalid])),
+        throwsFormatException);
+    }
+  });
+
+  test('printing fallback keeps full translated printing paths distinct', () {
+    final en = cardJson()..remove('oracleId');
+    final pt = {...en, 'source': 'https://scryfall.com/card/abc/1/pt/carta'};
+    final first = MesaCardArt.fromJson(en)!;
+    final second = MesaCardArt.fromJson(pt)!;
+    expect(deckCatalogKey(first), isNot(deckCatalogKey(second)));
+    expect(deckPrintingKey(second), 'printing:/card/abc/1/pt/carta');
+    final deck = LocalDeck.create('Edições').changeCard(first, 1).changeCard(second, 1);
+    expect(DeckLibrary.decode(DeckLibrary.encode([deck])).single.cards, hasLength(2));
   });
 
   testWidgets('create deck and choose a searched card at phone width', (tester) async {
@@ -103,10 +183,24 @@ void main() {
     expect(find.text('Comandante'), findsOneWidget);
     expect(find.text('1 carta · rascunho local'), findsOneWidget);
     expect((await DeckLibrary.load()).single.commander?.card.name, 'Carta de teste');
+    await tester.ensureVisible(find.text('Renomear deck'));
+    await tester.tap(find.text('Renomear deck'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Deck revisado');
+    await tester.tap(find.text('Salvar'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.load()).single.name, 'Deck revisado');
+    final remove = find.byTooltip('Remover uma cópia de Carta de teste');
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    final updated = (await DeckLibrary.load()).single;
+    expect(updated.count, 0);
+    expect(updated.commander, isNull);
     await tester.ensureVisible(find.text('Meus decks'));
     await tester.tap(find.text('Meus decks'));
     await tester.pumpAndSettle();
-    expect(find.text('Deck da Nana'), findsOneWidget);
+    expect(find.text('Deck revisado'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

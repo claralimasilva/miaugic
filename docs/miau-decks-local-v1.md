@@ -8,15 +8,15 @@ validação de legalidade, importação, exclusão de deck ou sugestão de carta
 Chave local `miaugic.decks.local.v1`, documento `{schema: 1, decks: [...]}`.
 Cada deck tem UUID v4 estável, nome, revisão local crescente, referência do
 comandante por UUID da linha e linhas com UUID v4 estável e identidade de catálogo separada (`oracle:<uuid>`, senão
-`printing:<set>/<number>/<lang>` preservando a rota de impressão do catálogo),
-snapshot validado de MesaCardArt e quantidade inteira positiva. A escolha de
+`printing:<caminho completo validado>` preservando a rota de impressão do catálogo, incluindo o idioma se presente; o caminho é identidade conservadora local e não pretende ser ID universal de edição),
+uma chave de impressão separada e snapshot validado de MesaCardArt e quantidade inteira positiva. A escolha de
 outra impressão da mesma identidade não substitui a arte já salva. A revisão
 local é diagnóstico, não revisão remota nem relógio global. Não se deduz
 permissão de comandante pelo tipo: legalidade e múltiplos comandantes são etapas
 posteriores. A remoção da última cópia limpa a referência do comandante.
 
 O armazenamento rejeita o documento inteiro quando inválido, versão futura ou
-identidades duplicadas; não o regrava vazio. O método de save deste MVP recebe
+identidades duplicadas; não o regrava vazio. Após gravação, a tela exige leitura persistida idêntica (reload do cache); falha ou estado concorrente bloqueia novas edições até recarregar. A comparação local não é uma transação nem substitui CAS de servidor. O método de save deste MVP recebe
 apenas estado local editado por uma única tela, nunca uma biblioteca remota.
 
 ## Compatibilidade futura com Miau Decks no Obsidian

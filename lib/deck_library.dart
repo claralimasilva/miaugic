@@ -3,7 +3,6 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'card_favorites.dart';
 import 'mesa_card_art.dart';
 
 final _uuid = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
@@ -17,16 +16,23 @@ String newDeckId() {
   return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
+// With no Oracle ID, the full trusted catalog path is a conservative
+// identity: it includes translated printing routes and never merges them.
+String deckPrintingKey(MesaCardArt card) => 'printing:${card.source.path}';
+String deckCatalogKey(MesaCardArt card) =>
+    card.oracleId == null ? deckPrintingKey(card) : 'oracle:${card.oracleId}';
+
 class DeckCard {
   const DeckCard(this.id, this.card, this.quantity);
   final String id;
   final MesaCardArt card;
   final int quantity;
-  String get key => favoriteCardKey(card);
+  String get key => deckCatalogKey(card);
 
   Map<String, Object> toJson() => {
     'id': id,
     'key': key,
+    'printingKey': deckPrintingKey(card),
     'card': card.toJson(),
     'quantity': quantity,
   };
@@ -35,12 +41,13 @@ class DeckCard {
     if (value case {
       'id': final String id,
       'key': final String key,
+      'printingKey': final String printingKey,
       'card': final Object cardData,
       'quantity': final int quantity,
     }) {
       final card = MesaCardArt.fromJson(cardData);
       if (_uuid.hasMatch(id) && card != null && quantity >= 1 && quantity <= 999 &&
-          favoriteCardKey(card) == key) {
+          deckCatalogKey(card) == key && deckPrintingKey(card) == printingKey) {
         return DeckCard(id, card, quantity);
       }
     }
@@ -88,7 +95,7 @@ class LocalDeck {
 
   LocalDeck changeCard(MesaCardArt card, int delta) {
     if (delta != 1 && delta != -1) throw ArgumentError.value(delta);
-    final key = favoriteCardKey(card);
+    final key = deckCatalogKey(card);
     final list = [...cards];
     final index = list.indexWhere((row) => row.key == key);
     if (index < 0) {
@@ -154,6 +161,31 @@ class LocalDeck {
   }
 }
 
+/// A read must return persisted data, not an optimistic preference cache.
+abstract interface class DeckStorage {
+  Future<String?> read();
+  Future<bool> write(String raw);
+}
+
+class _PreferencesDeckStorage implements DeckStorage {
+  @override
+  Future<String?> read() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    return prefs.getString(DeckLibrary.storageKey);
+  }
+
+  @override
+  Future<bool> write(String raw) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.setString(DeckLibrary.storageKey, raw);
+  }
+}
+
+class DeckSaveUncertain implements Exception {
+  const DeckSaveUncertain();
+}
+
 class DeckLibrary {
   static const storageKey = 'miaugic.decks.local.v1';
   static const maxDecks = 200;
@@ -177,18 +209,34 @@ class DeckLibrary {
     throw const FormatException('Formato de decks não reconhecido.');
   }
 
-  static Future<List<LocalDeck>> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(storageKey);
+  static Future<List<LocalDeck>> load({DeckStorage? storage}) async {
+    final raw = await (storage ?? _PreferencesDeckStorage()).read();
     return raw == null ? const [] : decode(raw);
   }
 
-  static Future<void> save(List<LocalDeck> decks) async {
+  static Future<void> save(
+    List<LocalDeck> decks, {
+    required List<LocalDeck> expected,
+    DeckStorage? storage,
+  }) async {
     final raw = encode(decks);
     decode(raw); // All-or-nothing validation, including capacity.
-    final prefs = await SharedPreferences.getInstance();
-    if (!await prefs.setString(storageKey, raw)) {
-      throw StateError('Não foi possível salvar os decks.');
+    final backend = storage ?? _PreferencesDeckStorage();
+    try {
+      final persisted = await backend.read();
+      final current = persisted == null ? const <LocalDeck>[] : decode(persisted);
+      if (encode(current) != encode(expected)) throw const DeckSaveUncertain();
+      // A backend may mutate its cache before reporting failure. Always
+      // verify the persisted document after the write, including on failure.
+      try {
+        await backend.write(raw);
+      } catch (_) {
+        // Readback determines whether the requested state was persisted.
+      }
+      if (await backend.read() != raw) throw const DeckSaveUncertain();
+    } catch (_) {
+      // A failed or unverifiable write requires a reload before more edits.
+      throw const DeckSaveUncertain();
     }
   }
 }

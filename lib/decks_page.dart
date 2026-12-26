@@ -51,10 +51,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (_busy || _loadFailed) return;
     setState(() => _busy = true);
     try {
-      await DeckLibrary.save(next);
+      await DeckLibrary.save(next, expected: _decks);
       if (mounted) setState(() { _decks = List.unmodifiable(next); _selected = select ?? _selected; });
+    } on DeckSaveUncertain {
+      if (mounted) setState(() => _loadFailed = true);
+      _message('Não foi possível confirmar o salvamento. Recarregue os decks antes de editar.');
     } catch (_) {
-      _message('Não foi possível salvar. Seu deck anterior foi mantido.');
+      _message('Não foi possível salvar estes dados.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -143,7 +146,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       return Center(child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Não foi possível carregar seus decks. Nenhum dado foi substituído.'),
+          const Text('Não foi possível confirmar os dados salvos. Recarregue antes de editar.'),
           TextButton(onPressed: _busy ? null : _load, child: const Text('Tentar novamente')),
         ]),
       ));
