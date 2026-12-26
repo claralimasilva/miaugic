@@ -32,7 +32,11 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   Future<void> _load() async {
-    if (mounted) setState(() { _busy = true; _loadFailed = false; });
+    if (mounted)
+      setState(() {
+        _busy = true;
+        _loadFailed = false;
+      });
     try {
       final decks = await DeckLibrary.load();
       if (mounted) setState(() => _decks = decks);
@@ -44,7 +48,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   void _message(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (mounted)
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _commit(List<LocalDeck> next, {String? select}) async {
@@ -52,10 +57,16 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     setState(() => _busy = true);
     try {
       await DeckLibrary.save(next, expected: _decks);
-      if (mounted) setState(() { _decks = List.unmodifiable(next); _selected = select ?? _selected; });
+      if (mounted)
+        setState(() {
+          _decks = List.unmodifiable(next);
+          _selected = select ?? _selected;
+        });
     } on DeckSaveUncertain {
       if (mounted) setState(() => _loadFailed = true);
-      _message('Não foi possível confirmar o salvamento. Recarregue os decks antes de editar.');
+      _message(
+        'Não foi possível confirmar o salvamento. Recarregue os decks antes de editar.',
+      );
     } catch (_) {
       _message('Não foi possível salvar estes dados.');
     } finally {
@@ -84,12 +95,15 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
 
   Future<void> _rename(LocalDeck deck) async {
     final name = await _askName('Renomear deck', deck.name);
-    if (!mounted || _busy || name == null || _deck?.revision != deck.revision) return;
+    if (!mounted || _busy || name == null || _deck?.revision != deck.revision)
+      return;
     await _replace(deck.rename(name));
   }
 
-  Future<void> _replace(LocalDeck deck) =>
-    _commit([for (final item in _decks) if (item.id == deck.id) deck else item]);
+  Future<void> _replace(LocalDeck deck) => _commit([
+    for (final item in _decks)
+      if (item.id == deck.id) deck else item,
+  ]);
 
   Future<void> _change(LocalDeck deck, MesaCardArt card, int delta) async {
     if (_busy || _deck?.revision != deck.revision) return;
@@ -121,17 +135,30 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              IconButton(tooltip: 'Remover uma cópia de ${row.card.name}',
+              IconButton(
+                tooltip: 'Remover uma cópia de ${row.card.name}',
                 onPressed: _busy ? null : () => _change(deck, row.card, -1),
-                icon: const Icon(Icons.remove_circle_outline)),
+                icon: const Icon(Icons.remove_circle_outline),
+              ),
               Text('${row.quantity}'),
-              IconButton(tooltip: 'Adicionar uma cópia de ${row.card.name}',
+              IconButton(
+                tooltip: 'Adicionar uma cópia de ${row.card.name}',
                 onPressed: _busy ? null : () => _change(deck, row.card, 1),
-                icon: const Icon(Icons.add_circle_outline)),
+                icon: const Icon(Icons.add_circle_outline),
+              ),
               TextButton(
-                onPressed: _busy ? null : () => _replace(deck.chooseCommander(
-                  deck.commanderRowId == row.id ? null : row.id)),
-                child: Text(deck.commanderRowId == row.id ? 'Tirar comandante' : 'Definir comandante'),
+                onPressed: _busy
+                    ? null
+                    : () => _replace(
+                        deck.chooseCommander(
+                          deck.commanderRowId == row.id ? null : row.id,
+                        ),
+                      ),
+                child: Text(
+                  deck.commanderRowId == row.id
+                      ? 'Tirar comandante'
+                      : 'Definir comandante',
+                ),
               ),
             ],
           ),
@@ -143,65 +170,115 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   @override
   Widget build(BuildContext context) {
     if (_loadFailed) {
-      return Center(child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Não foi possível confirmar os dados salvos. Recarregue antes de editar.'),
-          TextButton(onPressed: _busy ? null : _load, child: const Text('Tentar novamente')),
-        ]),
-      ));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Não foi possível confirmar os dados salvos. Recarregue antes de editar.',
+              ),
+              TextButton(
+                onPressed: _busy ? null : _load,
+                child: const Text('Tentar novamente'),
+              ),
+            ],
+          ),
+        ),
+      );
     }
     final deck = _deck;
-    if (_busy && _decks.isEmpty) return const Center(child: CircularProgressIndicator());
+    if (_busy && _decks.isEmpty)
+      return const Center(child: CircularProgressIndicator());
     if (deck == null) {
-      return ListView(padding: const EdgeInsets.all(16), children: [
-        Text('Meus decks', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: _busy ? null : _create,
-          icon: const Icon(Icons.add), label: const Text('Novo deck'),
-        ),
-        if (_decks.isEmpty) const Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
-          child: Text('Crie seu primeiro deck. Ele fica salvo neste dispositivo.'),
-        ),
-        for (final item in _decks) Card(child: ListTile(
-          title: Text(item.name),
-          subtitle: Text('${item.count} ${item.count == 1 ? 'carta' : 'cartas'}'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _busy ? null : () => setState(() => _selected = item.id),
-        )),
-      ]);
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text('Meus decks', style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _busy ? null : _create,
+            icon: const Icon(Icons.add),
+            label: const Text('Novo deck'),
+          ),
+          if (_decks.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Text(
+                'Crie seu primeiro deck. Ele fica salvo neste dispositivo.',
+              ),
+            ),
+          for (final item in _decks)
+            Card(
+              child: ListTile(
+                title: Text(item.name),
+                subtitle: Text(
+                  '${item.count} ${item.count == 1 ? 'carta' : 'cartas'}',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _busy ? null : () => setState(() => _selected = item.id),
+              ),
+            ),
+        ],
+      );
     }
     final commander = deck.commander;
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-        onPressed: _busy ? null : () => setState(() => _selected = null),
-        icon: const Icon(Icons.arrow_back), label: const Text('Meus decks'),
-      )),
-      Text(deck.name, style: Theme.of(context).textTheme.headlineSmall),
-      Text('${deck.count} ${deck.count == 1 ? 'carta' : 'cartas'} · rascunho local', style: Theme.of(context).textTheme.bodyMedium),
-      const Text('A legalidade do deck ainda não é verificada.'),
-      const SizedBox(height: 12),
-      FilledButton.icon(onPressed: _busy ? null : () => _add(deck),
-        icon: const Icon(Icons.search), label: const Text('Adicionar carta')),
-      OutlinedButton.icon(onPressed: _busy ? null : () => _rename(deck),
-        icon: const Icon(Icons.edit_outlined), label: const Text('Renomear deck')),
-      if (_busy) const LinearProgressIndicator(),
-      if (commander != null) ...[
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _busy ? null : () => setState(() => _selected = null),
+            icon: const Icon(Icons.arrow_back),
+            label: const Text('Meus decks'),
+          ),
+        ),
+        Text(deck.name, style: Theme.of(context).textTheme.headlineSmall),
+        Text(
+          '${deck.count} ${deck.count == 1 ? 'carta' : 'cartas'} · rascunho local',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        const Text('A legalidade do deck ainda não é verificada.'),
         const SizedBox(height: 12),
-        Text('Comandante', style: Theme.of(context).textTheme.titleLarge),
-        _row(deck, commander),
+        FilledButton.icon(
+          onPressed: _busy ? null : () => _add(deck),
+          icon: const Icon(Icons.search),
+          label: const Text('Adicionar carta'),
+        ),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () => _rename(deck),
+          icon: const Icon(Icons.edit_outlined),
+          label: const Text('Renomear deck'),
+        ),
+        if (_busy) const LinearProgressIndicator(),
+        if (commander != null) ...[
+          const SizedBox(height: 12),
+          Text('Comandante', style: Theme.of(context).textTheme.titleLarge),
+          _row(deck, commander),
+        ],
+        for (final category in FavoriteCardType.values)
+          if (deck.cards.any(
+            (row) =>
+                row.id != deck.commanderRowId &&
+                FavoriteCardType.of(row.card) == category,
+          ))
+            _category(deck, category),
+        if (deck.cards.isEmpty)
+          const Text('Adicione cartas do catálogo para montar seu deck.'),
       ],
-      for (final category in FavoriteCardType.values)
-        if (deck.cards.any((row) => row.id != deck.commanderRowId && FavoriteCardType.of(row.card) == category))
-          _category(deck, category),
-      if (deck.cards.isEmpty) const Text('Adicione cartas do catálogo para montar seu deck.'),
-    ]);
+    );
   }
 
   Widget _category(LocalDeck deck, FavoriteCardType category) {
-    final rows = deck.cards.where((row) => row.id != deck.commanderRowId && FavoriteCardType.of(row.card) == category).toList();
+    final rows = deck.cards
+        .where(
+          (row) =>
+              row.id != deck.commanderRowId &&
+              FavoriteCardType.of(row.card) == category,
+        )
+        .toList();
     final count = rows.fold<int>(0, (total, row) => total + row.quantity);
     return ExpansionTile(
       key: ValueKey(category),
@@ -223,17 +300,32 @@ class _DeckNameDialog extends StatefulWidget {
 class _DeckNameDialogState extends State<_DeckNameDialog> {
   late final _name = TextEditingController(text: widget.initial);
   @override
-  void dispose() { _name.dispose(); super.dispose(); }
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(widget.title),
-    content: TextField(controller: _name, maxLength: 80, autofocus: true,
+    content: TextField(
+      controller: _name,
+      maxLength: 80,
+      autofocus: true,
       decoration: const InputDecoration(labelText: 'Nome do deck'),
-      onChanged: (_) => setState(() {})),
+      onChanged: (_) => setState(() {}),
+    ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-      FilledButton(onPressed: _name.text.trim().isEmpty || _name.text.trim().length > 80 ? null : () => Navigator.pop(context, _name.text.trim()),
-        child: const Text('Salvar')),
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: _name.text.trim().isEmpty || _name.text.trim().length > 80
+            ? null
+            : () => Navigator.pop(context, _name.text.trim()),
+        child: const Text('Salvar'),
+      ),
     ],
   );
 }
@@ -252,20 +344,29 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
   bool _searched = false;
   List<MesaCardArt> _cards = const [];
   @override
-  void dispose() { _query.dispose(); super.dispose(); }
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
 
   Future<void> _search() async {
     final text = _query.text.trim();
     if (_busy || text.isEmpty) return;
     FocusScope.of(context).unfocus();
-    setState(() { _busy = true; _error = null; _searched = true; _cards = const []; });
+    setState(() {
+      _busy = true;
+      _error = null;
+      _searched = true;
+      _cards = const [];
+    });
     try {
       final cards = await widget.catalog.search(text, catalog: true);
       if (mounted) setState(() => _cards = cards);
     } on MesaArtSearchProblem catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Não foi possível buscar. Tente novamente.');
+      if (mounted)
+        setState(() => _error = 'Não foi possível buscar. Tente novamente.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -277,26 +378,50 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
     scrollable: true,
     content: SizedBox(
       width: 500,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(controller: _query, maxLength: 80,
-          decoration: const InputDecoration(labelText: 'Nome da carta'),
-          enabled: !_busy, onSubmitted: (_) => _search()),
-        FilledButton(onPressed: _busy ? null : _search, child: const Text('Pesquisar')),
-        if (_busy) const LinearProgressIndicator(),
-        if (_error != null) Text(_error!),
-        if (_searched && !_busy && _error == null && _cards.isEmpty)
-          const Text('Nenhuma carta encontrada.'),
-        SizedBox(height: 230, child: ListView(
-          children: [
-            for (final card in _cards) ListTile(
-              title: Text(card.name),
-              subtitle: Text([if (card.editionName != null) card.editionName!, if (card.typeLine != null) card.typeLine!].join(' · ')),
-              onTap: _busy ? null : () => Navigator.pop(context, card),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _query,
+            maxLength: 80,
+            decoration: const InputDecoration(labelText: 'Nome da carta'),
+            enabled: !_busy,
+            onSubmitted: (_) => _search(),
+          ),
+          FilledButton(
+            onPressed: _busy ? null : _search,
+            child: const Text('Pesquisar'),
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          if (_error != null) Text(_error!),
+          if (_searched && !_busy && _error == null && _cards.isEmpty)
+            const Text('Nenhuma carta encontrada.'),
+          SizedBox(
+            height: 230,
+            child: ListView(
+              children: [
+                for (final card in _cards)
+                  ListTile(
+                    title: Text(card.name),
+                    subtitle: Text(
+                      [
+                        if (card.editionName != null) card.editionName!,
+                        if (card.typeLine != null) card.typeLine!,
+                      ].join(' · '),
+                    ),
+                    onTap: _busy ? null : () => Navigator.pop(context, card),
+                  ),
+              ],
             ),
-          ],
-        )),
-      ]),
+          ),
+        ],
+      ),
     ),
-    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar'))],
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+    ],
   );
 }

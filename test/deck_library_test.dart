@@ -47,27 +47,29 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('stable UUID and revisions; card quantities and commander round trip', () async {
-    final start = LocalDeck.create('Meu deck');
-    final first = sample();
-    var deck = start.changeCard(first, 1)
-        .changeCard(sample(set: 'xyz'), 1);
-    expect(deck.count, 2);
-    expect(deck.cards.single.card.source, first.source);
-    deck = deck.chooseCommander(deck.cards.single.id).rename('Novo nome');
-    expect(deck.id, start.id);
-    expect(deck.revision, 5);
-    await DeckLibrary.save([deck], expected: const []);
-    final restored = (await DeckLibrary.load()).single;
-    expect(restored.id, start.id);
-    expect(restored.name, 'Novo nome');
-    expect(restored.commander?.quantity, 2);
-    expect(restored.cards.single.id, deck.cards.single.id);
-    expect(restored.revision, 5);
-    final removed = restored.changeCard(first, -1).changeCard(first, -1);
-    expect(removed.commander, isNull);
-    expect(removed.count, 0);
-  });
+  test(
+    'stable UUID and revisions; card quantities and commander round trip',
+    () async {
+      final start = LocalDeck.create('Meu deck');
+      final first = sample();
+      var deck = start.changeCard(first, 1).changeCard(sample(set: 'xyz'), 1);
+      expect(deck.count, 2);
+      expect(deck.cards.single.card.source, first.source);
+      deck = deck.chooseCommander(deck.cards.single.id).rename('Novo nome');
+      expect(deck.id, start.id);
+      expect(deck.revision, 5);
+      await DeckLibrary.save([deck], expected: const []);
+      final restored = (await DeckLibrary.load()).single;
+      expect(restored.id, start.id);
+      expect(restored.name, 'Novo nome');
+      expect(restored.commander?.quantity, 2);
+      expect(restored.cards.single.id, deck.cards.single.id);
+      expect(restored.revision, 5);
+      final removed = restored.changeCard(first, -1).changeCard(first, -1);
+      expect(removed.commander, isNull);
+      expect(removed.count, 0);
+    },
+  );
 
   test('invalid schema fails without changing persistent data', () async {
     const raw = '{"schema":2,"decks":[]}';
@@ -76,8 +78,10 @@ void main() {
     await expectLater(DeckLibrary.load(), throwsFormatException);
     expect(prefs.getString(DeckLibrary.storageKey), raw);
     final deck = LocalDeck.create('Um');
-    expect(() => DeckLibrary.decode(DeckLibrary.encode([deck, deck])),
-      throwsFormatException);
+    expect(
+      () => DeckLibrary.decode(DeckLibrary.encode([deck, deck])),
+      throwsFormatException,
+    );
   });
 
   test('failed write is not confirmed from optimistic cache; reload restores actual storage', () async {
@@ -118,10 +122,15 @@ void main() {
       DeckCard(row.id, MesaCardArt.fromJson(alternate)!, 2),
       DeckCard(newDeckId(), row.card, 1),
     ]) {
-      final invalid = LocalDeck(id: deck.id, name: deck.name,
-        cards: [row, duplicate]);
-      expect(() => DeckLibrary.decode(DeckLibrary.encode([invalid])),
-        throwsFormatException);
+      final invalid = LocalDeck(
+        id: deck.id,
+        name: deck.name,
+        cards: [row, duplicate],
+      );
+      expect(
+        () => DeckLibrary.decode(DeckLibrary.encode([invalid])),
+        throwsFormatException,
+      );
     }
   });
 
@@ -132,35 +141,51 @@ void main() {
     final second = MesaCardArt.fromJson(pt)!;
     expect(deckCatalogKey(first), isNot(deckCatalogKey(second)));
     expect(deckPrintingKey(second), 'printing:/card/abc/1/pt/carta');
-    final deck = LocalDeck.create('Edições').changeCard(first, 1).changeCard(second, 1);
-    expect(DeckLibrary.decode(DeckLibrary.encode([deck])).single.cards, hasLength(2));
+    final deck = LocalDeck.create('Edições')
+        .changeCard(first, 1)
+        .changeCard(second, 1);
+    expect(
+      DeckLibrary.decode(DeckLibrary.encode([deck])).single.cards,
+      hasLength(2),
+    );
   });
 
-  testWidgets('create deck and choose a searched card at phone width', (tester) async {
+  testWidgets('create deck and choose a searched card at phone width', (
+    tester,
+  ) async {
     tester.view
       ..devicePixelRatio = 1
       ..physicalSize = const Size(390, 844);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     var calls = 0;
-    final search = MesaArtSearch(get: (_, _) async {
-      calls++;
-      return http.Response(jsonEncode({
-        'object': 'list',
-        'data': [
-          {
-            'name': 'Carta de teste',
-            'artist': 'Artista sintético',
-            'lang': 'en',
-            'type_line': 'Legendary Creature — Cat',
-            'oracle_id': 'ab000000-0000-0000-0000-000000000001',
-            'scryfall_uri': cardJson()['source'],
-            'image_uris': {'art_crop': cardJson()['image']},
-          },
-        ],
-      }), 200);
-    });
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MiaugicDecksPage(search: search))));
+    final search = MesaArtSearch(
+      get: (_, _) async {
+        calls++;
+        return http.Response(
+          jsonEncode({
+            'object': 'list',
+            'data': [
+              {
+                'name': 'Carta de teste',
+                'artist': 'Artista sintético',
+                'lang': 'en',
+                'type_line': 'Legendary Creature — Cat',
+                'oracle_id': 'ab000000-0000-0000-0000-000000000001',
+                'scryfall_uri': cardJson()['source'],
+                'image_uris': {'art_crop': cardJson()['image']},
+              },
+            ],
+          }),
+          200,
+        );
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: MiaugicDecksPage(search: search)),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(calls, 0);
     await tester.tap(find.text('Novo deck'));
@@ -182,7 +207,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Comandante'), findsOneWidget);
     expect(find.text('1 carta · rascunho local'), findsOneWidget);
-    expect((await DeckLibrary.load()).single.commander?.card.name, 'Carta de teste');
+    expect(
+      (await DeckLibrary.load()).single.commander?.card.name,
+      'Carta de teste',
+    );
     await tester.ensureVisible(find.text('Renomear deck'));
     await tester.tap(find.text('Renomear deck'));
     await tester.pumpAndSettle();

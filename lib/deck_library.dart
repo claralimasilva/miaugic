@@ -5,14 +5,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'mesa_card_art.dart';
 
-final _uuid = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+final _uuid = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
 
 String newDeckId() {
   final random = Random.secure();
   final bytes = List.generate(16, (_) => random.nextInt(256));
   bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
-  final hex = bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  final hex = bytes
+      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+      .join();
   return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
@@ -46,8 +50,12 @@ class DeckCard {
       'quantity': final int quantity,
     }) {
       final card = MesaCardArt.fromJson(cardData);
-      if (_uuid.hasMatch(id) && card != null && quantity >= 1 && quantity <= 999 &&
-          deckCatalogKey(card) == key && deckPrintingKey(card) == printingKey) {
+      if (_uuid.hasMatch(id) &&
+          card != null &&
+          quantity >= 1 &&
+          quantity <= 999 &&
+          deckCatalogKey(card) == key &&
+          deckPrintingKey(card) == printingKey) {
         return DeckCard(id, card, quantity);
       }
     }
@@ -89,8 +97,11 @@ class LocalDeck {
   }
 
   LocalDeck rename(String value) => LocalDeck(
-    id: id, name: _validName(value), revision: revision + 1,
-    commanderRowId: commanderRowId, cards: cards,
+    id: id,
+    name: _validName(value),
+    revision: revision + 1,
+    commanderRowId: commanderRowId,
+    cards: cards,
   );
 
   LocalDeck changeCard(MesaCardArt card, int delta) {
@@ -100,12 +111,14 @@ class LocalDeck {
     final index = list.indexWhere((row) => row.key == key);
     if (index < 0) {
       if (delta < 0) return this;
-      if (list.length >= 1000) throw const FormatException('Limite local de cartas distintas.');
+      if (list.length >= 1000)
+        throw const FormatException('Limite local de cartas distintas.');
       list.add(DeckCard(newDeckId(), card, 1));
     } else {
       final row = list[index];
       final quantity = row.quantity + delta;
-      if (quantity > 999) throw const FormatException('Limite local de quantidade.');
+      if (quantity > 999)
+        throw const FormatException('Limite local de quantidade.');
       if (quantity == 0) {
         list.removeAt(index);
       } else {
@@ -114,8 +127,13 @@ class LocalDeck {
       }
     }
     return LocalDeck(
-      id: id, name: name, revision: revision + 1, cards: list,
-      commanderRowId: list.any((row) => row.id == commanderRowId) ? commanderRowId : null,
+      id: id,
+      name: name,
+      revision: revision + 1,
+      cards: list,
+      commanderRowId: list.any((row) => row.id == commanderRowId)
+          ? commanderRowId
+          : null,
     );
   }
 
@@ -124,12 +142,19 @@ class LocalDeck {
       throw const FormatException('Selecione uma carta deste deck.');
     }
     if (rowId == commanderRowId) return this;
-    return LocalDeck(id: id, name: name, revision: revision + 1,
-      commanderRowId: rowId, cards: cards);
+    return LocalDeck(
+      id: id,
+      name: name,
+      revision: revision + 1,
+      commanderRowId: rowId,
+      cards: cards,
+    );
   }
 
   Map<String, Object?> toJson() => {
-    'id': id, 'name': name, 'revision': revision,
+    'id': id,
+    'name': name,
+    'revision': revision,
     'commanderRowId': commanderRowId,
     'cards': cards.map((row) => row.toJson()).toList(),
   };
@@ -143,19 +168,27 @@ class LocalDeck {
     }) {
       final map = value as Map;
       final commander = map['commanderRowId'];
-      if (!_uuid.hasMatch(id) || revision < 1 || rows.length > 1000 ||
+      if (!_uuid.hasMatch(id) ||
+          revision < 1 ||
+          rows.length > 1000 ||
           (commander != null && commander is! String)) {
         throw const FormatException('Deck inválido.');
       }
       final cards = rows.map(DeckCard.decode).toList();
       final keys = cards.map((row) => row.key).toSet();
       final ids = cards.map((row) => row.id).toSet();
-      if (keys.length != cards.length || ids.length != cards.length ||
+      if (keys.length != cards.length ||
+          ids.length != cards.length ||
           (commander != null && !ids.contains(commander))) {
         throw const FormatException('Identidades de carta inválidas.');
       }
-      return LocalDeck(id: id, name: _validName(name), revision: revision,
-        commanderRowId: commander as String?, cards: cards);
+      return LocalDeck(
+        id: id,
+        name: _validName(name),
+        revision: revision,
+        commanderRowId: commander as String?,
+        cards: cards,
+      );
     }
     throw const FormatException('Deck inválido.');
   }
@@ -197,7 +230,8 @@ class DeckLibrary {
 
   static List<LocalDeck> decode(String raw) {
     // Fail closed; an unreadable or future document is not an empty library.
-    if (raw.length > 16000000) throw const FormatException('Biblioteca muito grande.');
+    if (raw.length > 16000000)
+      throw const FormatException('Biblioteca muito grande.');
     if (jsonDecode(raw) case {'schema': 1, 'decks': final List rows}) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();
@@ -224,7 +258,9 @@ class DeckLibrary {
     final backend = storage ?? _PreferencesDeckStorage();
     try {
       final persisted = await backend.read();
-      final current = persisted == null ? const <LocalDeck>[] : decode(persisted);
+      final current = persisted == null
+          ? const <LocalDeck>[]
+          : decode(persisted);
       if (encode(current) != encode(expected)) throw const DeckSaveUncertain();
       // A backend may mutate its cache before reporting failure. Always
       // verify the persisted document after the write, including on failure.
