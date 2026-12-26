@@ -55,3 +55,11 @@ conservar conflitos e apresentar resolução ao usuário; lápides/tombstones
 permanecem até política confirmada de retenção e restauração; revisão remota
 monotônica e trilha de idempotência devem sobreviver a restaurações. Exclusão
 não está implementada neste MVP. Nenhum dado real, API ou migração é alterado.
+
+## Arte alternativa e fontes de preço
+
+A aba Decks mantém a impressão original, a identidade Oracle, quantidade, comandante, reserva e classificação. A arte escolhida é uma apresentação local independente (`alternateArt`), persistida somente após confirmação no popup. A versão 3 do documento protege a escolha de clientes antigos; documentos 1/2 continuam legíveis. Restaurar a arte original remove o campo, sem mudar a impressão. O catálogo atual ainda agrega cópias da mesma identidade Oracle e não representa uma impressão diferente por cópia.
+
+Outras artes consultam explicitamente o mesmo endpoint Scryfall de busca, usando `unique=prints`, o cache e limites existentes (até oito resultados da primeira resposta, PT/EN); só aceita candidatos com Oracle ID igual ao da carta. Não pesquisa obras sem identidade confirmada ou toda a biblioteca. A visualização por setas não modifica os dados até confirmação. Sem paginação de todas as artes nesta etapa.
+
+Os detalhes mostram dois controles compactos sob as informações da carta. MYP abre o popup oficial já existente e LigaMagic reutiliza a consulta autorizada de menor edição, ou o link quando indisponível. Não muda o preço de referência ao escolher uma arte; o cadastro da impressão original permanece. A aba Decks não armazena nem inventa preços inline; os valores e limitações permanecem nos respectivos popups, sem consulta automática na lista ou ao abrir detalhes. A autorização e o serviço Liga existentes continuam responsáveis por acesso e cache. Sem sincronização Conta Miau, novos fornecedores ou credenciais.

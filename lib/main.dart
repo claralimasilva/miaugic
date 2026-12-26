@@ -261,7 +261,29 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
                 fullTable: fullTable,
               ),
               MiaugicRulesPage(onOpenOfficialRules: _openSource),
-              MiaugicDecksPage(search: widget.cardSearch),
+              MiaugicDecksPage(
+                search: widget.cardSearch,
+                open: widget.openCardLink,
+                authorizePrices: () async {
+                  final mesa = _mesa.currentState;
+                  return mesa == null
+                      ? false
+                      : await mesa.canUseLigaMagicPilot();
+                },
+                ligaPrice:
+                    const bool.fromEnvironment('MIAUGIC_LIGAMAGIC_ENABLED') &&
+                        const bool.fromEnvironment(
+                          'MIAUGIC_LIGAMAGIC_BEST_EDITION_ENABLED',
+                        )
+                    ? (card) async {
+                        final mesa = _mesa.currentState;
+                        if (mesa == null) {
+                          throw StateError('Consulta indisponível.');
+                        }
+                        return mesa.lookupLowestLigaMagicPrice(card);
+                      }
+                    : null,
+              ),
             ],
           ),
           bottomNavigationBar: fullTable

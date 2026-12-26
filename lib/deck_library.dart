@@ -28,10 +28,12 @@ String deckCatalogKey(MesaCardArt card) =>
     card.oracleId == null ? deckPrintingKey(card) : 'oracle:${card.oracleId}';
 
 class DeckCard {
-  const DeckCard(this.id, this.card, this.quantity);
+  const DeckCard(this.id, this.card, this.quantity, {this.alternateArt});
   final String id;
   final MesaCardArt card;
   final int quantity;
+  final MesaCardArt? alternateArt;
+  MesaCardArt get displayedArt => alternateArt ?? card;
   String get key => deckCatalogKey(card);
 
   // null means insufficient data, not a negative classification.
@@ -48,7 +50,13 @@ class DeckCard {
     'printingKey': deckPrintingKey(card),
     'card': card.toJson(),
     'quantity': quantity,
+    if (alternateArt case final art?) 'alternateArt': art.toJson(),
   };
+
+  static bool canUseAlternate(MesaCardArt original, MesaCardArt art) =>
+      original.oracleId != null &&
+      original.oracleId == art.oracleId &&
+      original.image.path != art.image.path;
 
   static DeckCard decode(Object? value) {
     if (value case {
@@ -65,7 +73,14 @@ class DeckCard {
           quantity <= 999 &&
           deckCatalogKey(card) == key &&
           deckPrintingKey(card) == printingKey) {
-        return DeckCard(id, card, quantity);
+        final map = value as Map;
+        final data = map['alternateArt'];
+        final alternate = MesaCardArt.fromJson(data);
+        if (map.containsKey('alternateArt') &&
+            (alternate == null || !canUseAlternate(card, alternate))) {
+          throw const FormatException('Arte alternativa inválida.');
+        }
+        return DeckCard(id, card, quantity, alternateArt: alternate);
       }
     }
     throw const FormatException('Carta inválida no deck.');
@@ -79,7 +94,9 @@ class LocalDeck {
     this.revision = 1,
     this.commanderRowId,
     List<DeckCard> cards = const [],
-  }) : cards = List.unmodifiable(cards);
+    List<DeckCard> sideboard = const [],
+  }) : cards = List.unmodifiable(cards),
+       sideboard = List.unmodifiable(sideboard);
 
   factory LocalDeck.create(String name) =>
       LocalDeck(id: newDeckId(), name: _validName(name));
@@ -89,6 +106,9 @@ class LocalDeck {
   final int revision;
   final String? commanderRowId;
   final List<DeckCard> cards;
+  final List<DeckCard> sideboard;
+  int get sideboardCount =>
+      sideboard.fold(0, (total, row) => total + row.quantity);
   int get count => cards.fold(0, (total, row) => total + row.quantity);
   DeckCard? get commander {
     for (final row in cards) {
@@ -111,6 +131,7 @@ class LocalDeck {
     revision: revision + 1,
     commanderRowId: commanderRowId,
     cards: cards,
+    sideboard: sideboard,
   );
 
   LocalDeck changeCard(MesaCardArt card, int delta) {
@@ -120,7 +141,7 @@ class LocalDeck {
     final index = list.indexWhere((row) => row.key == key);
     if (index < 0) {
       if (delta < 0) return this;
-      if (list.length >= 1000) {
+      if (list.length + sideboard.length >= 1000) {
         throw const FormatException('Limite local de cartas distintas.');
       }
       list.add(DeckCard(newDeckId(), card, 1));
@@ -143,7 +164,12 @@ class LocalDeck {
                 card.oracleMetadata != null
             ? row.card.withOracleMetadata(card.oracleMetadata!)
             : row.card;
-        list[index] = DeckCard(row.id, enriched, quantity);
+        list[index] = DeckCard(
+          row.id,
+          enriched,
+          quantity,
+          alternateArt: row.alternateArt,
+        );
       }
     }
     return LocalDeck(
@@ -151,9 +177,69 @@ class LocalDeck {
       name: name,
       revision: revision + 1,
       cards: list,
+      sideboard: sideboard,
       commanderRowId: list.any((row) => row.id == commanderRowId)
           ? commanderRowId
           : null,
+    );
+  }
+
+  LocalDeck changeReserve(DeckCard row, int delta) {
+    if (delta != 1 && delta != -1) throw ArgumentError.value(delta);
+    final list = [...sideboard];
+    final index = list.indexWhere((item) => item.id == row.id);
+    if (index < 0) {
+      throw const FormatException('Carta de reserva indisponível.');
+    }
+    final current = list[index];
+    final quantity = current.quantity + delta;
+    if (quantity > 999) {
+      throw const FormatException('Limite local de quantidade.');
+    }
+    if (quantity == 0) {
+      list.removeAt(index);
+    } else {
+      list[index] = DeckCard(
+        current.id,
+        current.card,
+        quantity,
+        alternateArt: current.alternateArt,
+      );
+    }
+    return LocalDeck(
+      id: id,
+      name: name,
+      revision: revision + 1,
+      commanderRowId: commanderRowId,
+      cards: cards,
+      sideboard: list,
+    );
+  }
+
+  LocalDeck chooseArt(String rowId, MesaCardArt? alternate) {
+    final main = cards.any((row) => row.id == rowId);
+    final source = main ? cards : sideboard;
+    final index = source.indexWhere((row) => row.id == rowId);
+    if (index < 0) throw const FormatException('Carta indisponível.');
+    final row = source[index];
+    if (alternate != null && !DeckCard.canUseAlternate(row.card, alternate)) {
+      throw const FormatException('Arte de outra carta ou não confirmada.');
+    }
+    if (row.alternateArt?.image.path == alternate?.image.path) return this;
+    final next = [...source];
+    next[index] = DeckCard(
+      row.id,
+      row.card,
+      row.quantity,
+      alternateArt: alternate,
+    );
+    return LocalDeck(
+      id: id,
+      name: name,
+      revision: revision + 1,
+      cards: main ? next : cards,
+      sideboard: main ? sideboard : next,
+      commanderRowId: commanderRowId,
     );
   }
 
@@ -168,6 +254,7 @@ class LocalDeck {
       revision: revision + 1,
       commanderRowId: rowId,
       cards: cards,
+      sideboard: sideboard,
     );
   }
 
@@ -177,6 +264,8 @@ class LocalDeck {
     'revision': revision,
     'commanderRowId': commanderRowId,
     'cards': cards.map((row) => row.toJson()).toList(),
+    if (sideboard.isNotEmpty)
+      'sideboard': sideboard.map((row) => row.toJson()).toList(),
   };
 
   static LocalDeck decode(Object? value) {
@@ -188,16 +277,26 @@ class LocalDeck {
     }) {
       final map = value as Map;
       final commander = map['commanderRowId'];
+      final reserve = map['sideboard'];
+      if (reserve != null && reserve is! List) {
+        throw const FormatException('Reserva inválida.');
+      }
+      final reserveRows = reserve as List? ?? const [];
       if (!_uuid.hasMatch(id) ||
           revision < 1 ||
-          rows.length > 1000 ||
+          rows.length + reserveRows.length > 1000 ||
           (commander != null && commander is! String)) {
         throw const FormatException('Deck inválido.');
       }
       final cards = rows.map(DeckCard.decode).toList();
+      final sideboard = reserveRows.map(DeckCard.decode).toList();
+      final reserveKeys = sideboard.map((row) => row.key).toSet();
       final keys = cards.map((row) => row.key).toSet();
       final ids = cards.map((row) => row.id).toSet();
       if (keys.length != cards.length ||
+          reserveKeys.length != sideboard.length ||
+          {...ids, ...sideboard.map((row) => row.id)}.length !=
+              cards.length + sideboard.length ||
           ids.length != cards.length ||
           (commander != null && !ids.contains(commander))) {
         throw const FormatException('Identidades de carta inválidas.');
@@ -208,6 +307,7 @@ class LocalDeck {
         revision: revision,
         commanderRowId: commander as String?,
         cards: cards,
+        sideboard: sideboard,
       );
     }
     throw const FormatException('Deck inválido.');
@@ -243,8 +343,21 @@ class DeckLibrary {
   static const storageKey = 'miaugic.decks.local.v1';
   static const maxDecks = 200;
 
+  static int _schema(List<LocalDeck> decks) {
+    if (decks.any(
+      (deck) => [
+        ...deck.cards,
+        ...deck.sideboard,
+      ].any((row) => row.alternateArt != null),
+    )) {
+      return 3;
+    }
+    return decks.any((deck) => deck.sideboard.isNotEmpty) ? 2 : 1;
+  }
+
   static String encode(List<LocalDeck> decks) => jsonEncode({
-    'schema': 1,
+    // Older clients reject newer schemas rather than dropping choices.
+    'schema': _schema(decks),
     'decks': decks.map((deck) => deck.toJson()).toList(),
   });
 
@@ -253,9 +366,14 @@ class DeckLibrary {
     if (raw.length > 16000000) {
       throw const FormatException('Biblioteca muito grande.');
     }
-    if (jsonDecode(raw) case {'schema': 1, 'decks': final List rows}) {
+    if (jsonDecode(raw)
+        case {'schema': final int schema, 'decks': final List rows}
+        when schema == 1 || schema == 2 || schema == 3) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();
+      if (schema != _schema(decks)) {
+        throw const FormatException('Versão dos dados locais inválida.');
+      }
       if (decks.map((deck) => deck.id).toSet().length != decks.length) {
         throw const FormatException('Identidades de deck duplicadas.');
       }
