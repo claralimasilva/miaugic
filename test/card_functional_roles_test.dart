@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/card_functional_roles.dart';
+import 'package:miaugic/card_functional_roles.dart';
 
 Map<String, dynamic> card(String oracle, {String type = 'Sorcery'}) => {
   'oracle_text': oracle,
