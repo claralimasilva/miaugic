@@ -111,14 +111,16 @@ class LocalDeck {
     final index = list.indexWhere((row) => row.key == key);
     if (index < 0) {
       if (delta < 0) return this;
-      if (list.length >= 1000)
+      if (list.length >= 1000) {
         throw const FormatException('Limite local de cartas distintas.');
+      }
       list.add(DeckCard(newDeckId(), card, 1));
     } else {
       final row = list[index];
       final quantity = row.quantity + delta;
-      if (quantity > 999)
+      if (quantity > 999) {
         throw const FormatException('Limite local de quantidade.');
+      }
       if (quantity == 0) {
         list.removeAt(index);
       } else {
@@ -230,8 +232,9 @@ class DeckLibrary {
 
   static List<LocalDeck> decode(String raw) {
     // Fail closed; an unreadable or future document is not an empty library.
-    if (raw.length > 16000000)
+    if (raw.length > 16000000) {
       throw const FormatException('Biblioteca muito grande.');
+    }
     if (jsonDecode(raw) case {'schema': 1, 'decks': final List rows}) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();

@@ -32,11 +32,12 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   Future<void> _load() async {
-    if (mounted)
+    if (mounted) {
       setState(() {
         _busy = true;
         _loadFailed = false;
       });
+    }
     try {
       final decks = await DeckLibrary.load();
       if (mounted) setState(() => _decks = decks);
@@ -48,8 +49,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   void _message(String text) {
-    if (mounted)
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    }
   }
 
   Future<void> _commit(List<LocalDeck> next, {String? select}) async {
@@ -57,11 +59,12 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     setState(() => _busy = true);
     try {
       await DeckLibrary.save(next, expected: _decks);
-      if (mounted)
+      if (mounted) {
         setState(() {
           _decks = List.unmodifiable(next);
           _selected = select ?? _selected;
         });
+      }
     } on DeckSaveUncertain {
       if (mounted) setState(() => _loadFailed = true);
       _message(
@@ -95,8 +98,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
 
   Future<void> _rename(LocalDeck deck) async {
     final name = await _askName('Renomear deck', deck.name);
-    if (!mounted || _busy || name == null || _deck?.revision != deck.revision)
+    if (!mounted || _busy || name == null || _deck?.revision != deck.revision) {
       return;
+    }
     await _replace(deck.rename(name));
   }
 
@@ -189,8 +193,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       );
     }
     final deck = _deck;
-    if (_busy && _decks.isEmpty)
+    if (_busy && _decks.isEmpty) {
       return const Center(child: CircularProgressIndicator());
+    }
     if (deck == null) {
       return ListView(
         padding: const EdgeInsets.all(16),
@@ -365,8 +370,9 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
     } on MesaArtSearchProblem catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'Não foi possível buscar. Tente novamente.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
