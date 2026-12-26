@@ -134,8 +134,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         deck == null ||
         _busy ||
         _loadFailed ||
-        _decks.length >= DeckLibrary.maxDecks)
+        _decks.length >= DeckLibrary.maxDecks) {
       return;
+    }
     await _commit([..._decks, deck], select: deck.id);
   }
 
@@ -621,11 +622,12 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
       );
       if (current()) setState(() => _review = review);
     } catch (_) {
-      if (current())
+      if (current()) {
         setState(
           () =>
               _error = 'Não foi possível consultar a lista. Tente mais tarde.',
         );
+      }
     } finally {
       if (current()) setState(() => _busy = false);
     }

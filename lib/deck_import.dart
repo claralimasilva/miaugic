@@ -194,8 +194,9 @@ class DeckImportReview {
   int get count => rows.fold(0, (total, row) => total + row.line.quantity);
 
   LocalDeck newDeck(String name) {
-    if (!complete)
+    if (!complete) {
       throw const FormatException('Revise todas as cartas antes de salvar.');
+    }
     final deck = LocalDeck.create(name);
     final merged = <String, DeckCard>{};
     final reserve = <String, DeckCard>{};
@@ -223,8 +224,9 @@ class DeckImportReview {
       } else {
         final id = newDeckId();
         if (row.line.commander) {
-          if (commander != null)
+          if (commander != null) {
             throw const FormatException('Há mais de um comandante.');
+          }
           commander = id;
         }
         section[key] = DeckCard(id, card, row.line.quantity);
@@ -237,8 +239,9 @@ class DeckImportReview {
       sideboard: reserve.values.toList(),
       commanderRowId: commander,
     );
-    if (imported.count + imported.sideboardCount != count)
+    if (imported.count + imported.sideboardCount != count) {
       throw const FormatException('Quantidade divergente.');
+    }
     return LocalDeck.decode(imported.toJson());
   }
 }
@@ -321,8 +324,9 @@ class DeckImportCatalog {
     try {
       for (var offset = 0; offset < unique.length; offset += 75) {
         if (offset != 0) await _delay(const Duration(milliseconds: 550));
-        if (stillCurrent?.call() == false)
+        if (stillCurrent?.call() == false) {
           throw const FormatException('Consulta encerrada.');
+        }
         final batch = unique.skip(offset).take(75).toList();
         try {
           final response = await _post(
@@ -332,8 +336,9 @@ class DeckImportCatalog {
               'identifiers': batch.map((line) => line.identifier).toList(),
             }),
           ).timeout(const Duration(seconds: 20));
-          if (stillCurrent?.call() == false)
+          if (stillCurrent?.call() == false) {
             throw const FormatException('Consulta encerrada.');
+          }
           if (response.statusCode == 429) {
             final raw = response.headers['retry-after'];
             final wait = raw == null ? 60 : int.tryParse(raw);
@@ -354,8 +359,9 @@ class DeckImportCatalog {
             _matchBatch(batch, jsonDecode(utf8.decode(response.bodyBytes))),
           );
         } catch (_) {
-          if (stillCurrent?.call() == false)
+          if (stillCurrent?.call() == false) {
             throw const FormatException('Consulta encerrada.');
+          }
           // Do not issue any further requests on failure, rate limit or malformed response.
           result.addAll([
             for (final line in unique.skip(offset))
@@ -413,8 +419,9 @@ class DeckImportCatalog {
     } finally {
       _busy = false;
       final next = _now().add(const Duration(milliseconds: 550));
-      if (_retryAfter == null || _retryAfter!.isBefore(next))
+      if (_retryAfter == null || _retryAfter!.isBefore(next)) {
         _retryAfter = next;
+      }
     }
   }
 
@@ -533,8 +540,9 @@ class DeckImportCatalog {
     });
     if (card == null ||
         card.oracleId == null ||
-        card.image.pathSegments.last != '${row['id']}.jpg')
+        card.image.pathSegments.last != '${row['id']}.jpg') {
       return null;
+    }
     final route = card.source.pathSegments;
     if (route.length < 4 ||
         route[0] != 'card' ||

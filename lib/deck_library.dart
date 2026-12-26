@@ -168,12 +168,14 @@ class LocalDeck {
     if (delta != 1 && delta != -1) throw ArgumentError.value(delta);
     final list = [...sideboard];
     final index = list.indexWhere((item) => item.id == row.id);
-    if (index < 0)
+    if (index < 0) {
       throw const FormatException('Carta de reserva indisponível.');
+    }
     final current = list[index];
     final quantity = current.quantity + delta;
-    if (quantity > 999)
+    if (quantity > 999) {
       throw const FormatException('Limite local de quantidade.');
+    }
     if (quantity == 0) {
       list.removeAt(index);
     } else {
