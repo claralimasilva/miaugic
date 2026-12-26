@@ -178,6 +178,7 @@ void main() {
             ],
           }),
           200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
         );
       },
     );
@@ -207,8 +208,16 @@ void main() {
     await tester.tap(find.text('Pesquisar'));
     await tester.pumpAndSettle();
     expect(calls, 1);
-    await tester.tap(find.text('Carta de teste'));
+    // The query field also contains this name; select the actual result tile.
+    final result = find.widgetWithText(ListTile, 'Carta de teste');
+    expect(result, findsOneWidget);
+    await tester.ensureVisible(result);
+    await tester.tap(result);
     await tester.pumpAndSettle();
+    final added = (await DeckLibrary.load()).single.cards.single;
+    expect(added.card.name, 'Carta de teste');
+    expect(added.card.typeLine, 'Legendary Creature — Cat');
+    expect(added.quantity, 1);
     expect(find.text('Criaturas (1)'), findsOneWidget);
     await tester.ensureVisible(find.text('Definir comandante'));
     await tester.tap(find.text('Definir comandante'));
