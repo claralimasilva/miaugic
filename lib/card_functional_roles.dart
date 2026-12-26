@@ -1,7 +1,5 @@
-/// Classificação funcional de cartas, portada do Miau Decks (`autoRoles`).
-/// Usa só metadados Scryfall já carregados; não faz chamadas nem persiste.
-library;
-
+/// A local, best-effort classification of English Oracle text.
+/// It intentionally does not try to simulate the rules of Magic.
 const List<String> cardFunctionalRoleKeys = [
   'ramp',
   'draw',
@@ -22,181 +20,160 @@ const List<String> cardFunctionalRoleKeys = [
   'win',
 ];
 
+String _string(Object? value) => value is String ? value : '';
+
+Iterable<Map> _faces(Map<String, dynamic> card) sync* {
+  final faces = card['card_faces'];
+  if (faces is List) {
+    yield* faces.whereType<Map>();
+  }
+}
+
+String _clean(String text) => text
+    .toLowerCase()
+    .replaceAll('’', "'")
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
 bool isLandCard(Map<String, dynamic>? card) {
-  final type = (card?['type_line'] as String? ?? '').split('—').first;
-  return RegExp(r'\bland\b', caseSensitive: false).hasMatch(type);
+  if (card == null) return false;
+  var type = _string(card['type_line']);
+  if (type.trim().isEmpty) {
+    for (final face in _faces(card)) {
+      type = _string(face['type_line']);
+      if (type.trim().isNotEmpty) break;
+    }
+  }
+  // Use the front face to identify the card, not a modal land back face.
+  final front = type.split('//').first.split('—').first;
+  return RegExp(r'\bland\b', caseSensitive: false).hasMatch(front);
 }
 
-String _oracle(Map<String, dynamic> c) {
-  final o = c['oracle_text'];
-  final text = o is String
-      ? o
-      : (c['card_faces'] is List
-                ? (c['card_faces'] as List)
-                      .map((f) => f is Map ? (f['oracle_text'] ?? '') : '')
-                      .join('\n')
-                : '')
-            .toString();
-  return text.toLowerCase().replaceAll('’', "'").replaceAll('−', '-');
+List<String> sanitizeCardRoles(Object? roles) {
+  if (roles is! List) return [];
+  final requested = roles.whereType<String>().toSet();
+  return cardFunctionalRoleKeys.where(requested.contains).toList();
 }
 
-bool _m(String p, String t) => RegExp(p).hasMatch(t);
+List<String> assignedCardRoles(
+  Object? manual,
+  Map<String, dynamic>? card,
+) =>
+    manual is List ? sanitizeCardRoles(manual) : autoCardRoles(card);
 
-/// Funções automáticas (stax e win são sempre manuais). Terrenos: vazio.
 List<String> autoCardRoles(Map<String, dynamic>? card) {
-  if (card == null || isLandCard(card)) return const [];
-  final t = _oracle(card);
-  final tags = <String>[];
-  void add(String k, bool ok) {
-    if (ok) tags.add(k);
+  if (card == null || isLandCard(card)) return [];
+  final results = <String>{};
+  final texts = <String>{
+    _string(card['oracle_text']),
+    for (final face in _faces(card)) _string(face['oracle_text']),
+  };
+  for (final text in texts) {
+    _classify(_clean(text), results);
+  }
+  return cardFunctionalRoleKeys.where(results.contains).toList();
+}
+
+bool _has(String text, String pattern) => RegExp(pattern).hasMatch(text);
+
+void _classify(String text, Set<String> roles) {
+  if (text.isEmpty) return;
+
+  // Keep effects local to their sentence unless the rule explicitly ties
+  // two sentences together (e.g. discard then draw, or search then put).
+  final effects = text.split(RegExp(r'[.!?]\s*'));
+  void add(String role, bool found) {
+    if (found) roles.add(role);
   }
 
-  const landWord = r'(?:land|forest|island|mountain|swamp|plains)';
-  add(
-    'ramp',
-    _m(
-          r'\badd\s+(?:\{[^}]+\}|(?:one|two|three|four|five|six|an amount of|x) mana|one mana of any color|mana of any color|an additional \{)',
-          t,
-        ) ||
-        _m(
-          'search your library for[^.\\n]*$landWord[^.\\n]*(?:onto|to) the battlefield',
-          t,
-        ) ||
-        _m(
-          r'play an additional land|untap (?:all|up to (?:two|three|four)|two|three|four) (?:target )?lands|create[^.\n]*treasure token',
-          t,
-        ),
+  final mana = _has(
+    text,
+    r'\badd(?:s)? (?:an additional )?(?:\{[a-z0-9/]+\}|(?:one|two|three|x|that much|an amount of|one or more|any amount of) mana)',
   );
-  add(
-    'draw',
-    _m(
-          r'\bdraws? (?:a|one|two|three|four|five|six|seven|eight|nine|x|that many|a number of) cards?\b|\bdraws? cards? equal to\b',
-          t,
-        ) &&
-        !_m(r'^(?:target opponent|each opponent) draws?[^.]*\.?$', t),
-  );
-  add(
-    'counter',
-    _m(
-      r'\bcounter\s+(?:target|up to (?:one|two|three|x) target|that|the)\s+(?:[^.\n]{0,55}\s+)?spell\b',
-      t,
-    ),
-  );
-  add(
-    'removal',
-    (_m(
-              r'\b(?:destroy|exile|return|bounce)\s+(?:up to (?:one|two|three|x) )?target\s+[^.\n]{0,65}\b(?:creature|artifact|enchantment|planeswalker|battle|permanent|land)s?\b',
-              t,
-            ) &&
-            !_m(
-              r"(?:return|exile) target [^.\n]+ you control[^.\n]*(?:to its owner's hand|return)|(?:return|exile) target [^.\n]+ card[^.\n]*from[^.\n]*graveyard",
-              t,
-            )) ||
-        _m(r'\btarget (?:creature|planeswalker)[^.\n]*gets -\d+/-\d+', t) ||
-        _m(
-          r'\btarget (?:opponent|player) sacrifices (?:a|one|two) (?:creature|permanent|artifact|enchantment)',
-          t,
-        ),
-  );
-  add(
-    'wipe',
-    _m(
-          r'\b(?:destroy|exile|return) (?:all|each|every) [^.\n]{0,50}\b(?:creatures?|artifacts?|enchantments?|permanents?|planeswalkers?|lands?)\b',
-          t,
-        ) ||
-        _m(
-          r'all creatures[^.\n]*get -\d+/-\d+|deals? [^.\n]+ damage to (?:each|all) creatures?\b|each player sacrifices (?:all|each|every) [^.\n]*permanents',
-          t,
-        ),
-  );
-  add(
-    'tutor',
-    _m('search your library for', t) &&
-        !(_m(
-              'search your library for[^.\\n]*$landWord[^.\\n]*(?:onto|to) the battlefield',
-              t,
-            ) &&
-            !_m(
-              r'search your library for[^.\n]*(?:nonland|creature|artifact|enchantment|planeswalker)',
-              t,
-            )),
-  );
-  add(
-    'protect',
-    _m(r'\b(?:hexproof|shroud|indestructible|ward)\b', t) ||
-        _m(
-          r'protection from|phase out|prevent all damage that would be dealt to',
-          t,
-        ),
-  );
-  add(
-    'recursion',
-    _m(
-      r"\breturn[^.\n]*from (?:your|a) graveyard[^.\n]*(?:to (?:your|its owner's) hand|to the battlefield)|cast[^.\n]*from your graveyard|escape|flashback|unearth|reanimate",
-      t,
-    ),
-  );
-  add(
-    'gravehate',
-    _m(
-      r"exile (?:all|target|up to (?:one|two|x) target|any number of target)[^.\n]*cards? (?:from|in) [^.\n]*graveyard|exile (?:target player's|all) graveyards?|cards in graveyards? can't",
-      t,
-    ),
-  );
-  add(
-    'discard',
-    _m(
-      r'\b(?:target opponent|each opponent|all opponents|each player|target player) discards? (?:a|one|two|three|their|x)\b',
-      t,
-    ),
-  );
-  add('tokens', _m(r'\bcreate(?:s)?\s+[^.\n]{0,100}\btoken(?:s)?\b', t));
-  add(
-    'burn',
-    _m(
-      r'\bdeals? [^.\n]{0,65} damage to (?:any target|target player|target opponent|each opponent|each player)|\b(?:target opponent|each opponent) loses? [^.\n]* life',
-      t,
-    ),
-  );
-  add(
-    'lifegain',
-    _m(
-      r'\b(?:you gain|gain) (?:\d+|x|that much|life equal to)[^.\n]*life|\blifelink\b',
-      t,
-    ),
-  );
-  add(
-    'wheel',
-    _m(
-      r'\b(?:each player|all players|target player|each opponent)[^.\n]*discard[^.\n]*(?:hand|hands)[^.\n]*draw|discard[^.\n]*hand[^.\n]*then draw|shuffle[^.\n]*hand[^.\n]*into[^.\n]*library[^.\n]*draw',
-      t,
-    ),
-  );
-  add(
-    'cost',
-    t
-        .split(RegExp(r'[.\n]+'))
-        .any(
-          (p) =>
-              !_m(r'\bthis (?:spell|ability)\b[^.]*\bcosts?\b', p) &&
-              _m(
-                r'(?:spells?[^.]*costs?\s+[^.]*less to cast|abilities[^.]*cost[^.]*less to activate)',
-                p,
-              ),
-        ),
-  );
-  return tags;
+  add('ramp', mana);
+
+  for (var i = 0; i < effects.length; i++) {
+    final effect = effects[i];
+    final next = i + 1 < effects.length ? effects[i + 1] : '';
+    final connected = '$effect. $next';
+
+    if (_has(effect, r'\bsearch(?:es)? [^.]*\blibrar(?:y|ies)\b')) {
+      final land = _has(effect, r'\b(?:basic |nonbasic )?land cards?\b') &&
+          !_has(effect, r'\b(?:nonland|creature|artifact|enchantment|instant|sorcery|planeswalker) cards?\b');
+      final deploy = _has(
+        connected,
+        r'\bput(?:s)? [^.]*\b(?:onto|on) the battlefield\b',
+      );
+      add('ramp', land && deploy);
+      add('tutor', !land || !deploy);
+    }
+    add('ramp', _has(
+      effect,
+      r'\bput(?:s)? [^.]*\bland cards?\b[^.]*\b(?:onto|on) the battlefield\b|\bplay (?:an|one|two) additional lands?\b',
+    ));
+
+    final draws = _has(effect, r'\bdraw(?:s)?\s+(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|x|\d+|that many|up to|cards?\b)\b') &&
+        !_has(effect, r'\b(?:instead of drawing|can.t draw|can.t be drawn|skip[^.]*draw)\b');
+    add('draw', draws && !_has(effect, r'\b(?:target|each|an) opponent draws\b'));
+    add('counter', _has(
+      effect,
+      r'\bcounter(?:s)? (?:target|that|the|it|all|each|up to|any number of) [^.]*(?:spells?|activated abilit(?:y|ies)|triggered abilit(?:y|ies))\b',
+    ));
+
+    final grave = _has(effect, r'\bgraveyards?\b');
+    final permanent = r'(?:creatures?|artifacts?|enchantments?|planeswalkers?|battles?|permanents?|lands?)';
+    final all = r'(?:all|each|every|everything)';
+    final damage = _has(effect, r'\bdeal(?:s)? [^.]*\bdamage to\b');
+    final broadDamage = _has(effect, '\\bdamage to (?:$all) [^.]*\\b$permanent\\b');
+    final broadRemoval = _has(
+      effect,
+      '\\b(?:destroy|exile|return) (?:$all) [^.]*\\b$permanent\\b|\\b(?:each|all) (?:opponents?|players?) sacrifices? [^.]*(?:all|each)\\b',
+    );
+    final broadDebuff = _has(effect, '\\b(?:$all) [^.]*\\b$permanent\\b[^.]*\\bgets? -[0-9x]+/-[0-9x]+');
+    final wipe = !grave && (broadDamage || broadRemoval || broadDebuff);
+    add('wipe', wipe);
+    final targetedRemoval = _has(
+      effect,
+      '\\b(?:destroy|exile|return) (?:target|up to|another target) [^.]*\\b$permanent\\b|\\b(?:target|each|an) (?:opponent|player) sacrifices?\\b|\\btarget [^.]*\\b$permanent\\b[^.]*\\bgets? -[0-9x]+/-[0-9x]+',
+    );
+    // Flicker effects are not removal; graveyard cards are separate.
+    add('removal', !wipe && !grave &&
+        ((targetedRemoval && !_has(connected, r'\breturn (?:it|that card|that permanent) (?:to|onto) the battlefield\b')) ||
+         (damage && _has(effect, r'\bdamage to (?:any target|target [^.]*\b(?:creature|planeswalker|battle)\b)'))));
+
+    add('burn', damage && _has(effect, r'\bdamage to (?:each|all|target|that|any) (?:opponents?|players?|target)\b|\bdamage to you and each opponent\b'));
+    add('protect', _has(
+      effect,
+      r'\b(?:you|permanents? you control|creatures? you control|target [^.]*you control) (?:have|has|gain|gains) (?:hexproof|shroud|indestructible|protection)\b|\b(?:target|another target) [^.]*\b(?:gains?|gets?) (?:hexproof|indestructible|protection from|shroud)\b|\b(?:this creature|this permanent|this card) (?:has|gains?) (?:hexproof|indestructible|shroud|protection)\b|\bprevent [^.]*\bdamage [^.]*\b(?:you|you control)\b',
+    ));
+
+    add('recursion', grave && _has(
+      connected,
+      r'\b(?:return|put|cast|play) [^.]*\bfrom [^.]*\bgraveyards?\b[^.]*\b(?:hand|battlefield|library)\b|\b(?:cast|play) [^.]*\bfrom [^.]*\bgraveyards?\b',
+    ));
+    add('gravehate', grave && _has(
+      effect,
+      r'\bexile (?:all|each|target|up to|any number of) [^.]*\bgraveyards?\b|\bexile (?:target |all |each |up to )?[^.]*\b(?:cards?|creatures?)\b[^.]*\bfrom [^.]*\bgraveyards?\b|\b(?:cards?|creatures?) [^.]*\bgraveyards?\b[^.]*\b(?:can.t|cannot)\b|\bexile it instead\b',
+    ));
+
+    final discards = _has(effect, r'\bdiscard(?:s)? (?:a|an|one|two|three|x|that many|all|their|your|up to|any number of)\b');
+    add('discard', discards && !_has(effect, r'\b(?:as an additional cost|discard [^:]*:)\b'));
+    add('tokens', _has(effect, r'\bcreat(?:e|es) [^.]*\btokens?\b'));
+    add('lifegain', _has(effect, r'\b(?:you gain|gain|gains) (?:\d+|x|that much|that many|life equal to) (?:life\b|[^.]*\blife\b)|\b(?:you )?gain life equal to\b|\blifelink\b'));
+
+    // Self-discounting spells do not reduce future casting costs.
+    add('cost', _has(
+      effect,
+      r'\b(?:spells? you cast|spells? your [^.]*cast|activated abilities [^.]*activate) [^.]*\bcosts? [^.]*\bless\b|\b(?:spells?|activated abilities) (?:cost|costs) [^.]*\bless\b',
+    ) && !_has(effect, r'\bthis spell costs\b'));
+
+    add('stax', _has(
+      effect,
+      r'\b(?:opponents?|players?|permanents?|lands?|creatures?|artifacts?) [^.]*\b(?:can.t|cannot|don.t) (?:cast|play|activate|untap|attack|draw|search|enter)\b|\b(?:spells?|abilities) [^.]*\bcosts? [^.]*\bmore\b|\b(?:only|no more than) one spell each turn\b',
+    ));
+    add('win', _has(effect, r'\byou win the game\b|\b(?:each|all|target) opponents? lose the game\b'));
+  }
+  final handReset = _has(text, r'\b(?:each|all|target) (?:player|players|opponent|opponents) [^.]*(?:discard|discards|shuffle|shuffles|put|puts|exile|exiles) [^.]*\b(?:hand|hands)\b');
+  final refill = _has(text, r'\bdraw(?:s)? (?:a|one|two|three|four|five|six|seven|eight|nine|ten|x|\d+|that many|cards equal to)\b');
+  add('wheel', handReset && refill);
 }
-
-/// Mantém só chaves conhecidas, sem repetição.
-List<String> sanitizeCardRoles(Object? roles) => roles is List
-    ? roles
-          .whereType<String>()
-          .where(cardFunctionalRoleKeys.contains)
-          .toSet()
-          .toList()
-    : <String>[];
-
-/// Categoria manual (lista, mesmo vazia) vence a automática; ausente = auto.
-List<String> assignedCardRoles(Object? manual, Map<String, dynamic>? card) =>
-    manual is List ? sanitizeCardRoles(manual) : autoCardRoles(card);

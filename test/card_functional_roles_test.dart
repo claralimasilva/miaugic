@@ -1,68 +1,105 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:miaugic/card_functional_roles.dart';
 
-Map<String, dynamic> c(String text, [String type = 'Sorcery']) => {
-  'oracle_text': text,
+import '../lib/card_functional_roles.dart';
+
+Map<String, dynamic> card(String oracle, {String type = 'Sorcery'}) => {
+  'oracle_text': oracle,
   'type_line': type,
 };
 
 void main() {
-  test('ramp, compra, counter, remoção e tutor', () {
-    expect(autoCardRoles(c('{T}: Add {C}{C}.', 'Artifact')), contains('ramp'));
-    expect(autoCardRoles(c('Draw three cards.')), contains('draw'));
-    expect(
-      autoCardRoles(c('Counter target spell.', 'Instant')),
-      contains('counter'),
-    );
-    expect(autoCardRoles(c('Destroy target creature.', 'Instant')), [
-      'removal',
+  test('canonical ordering and invalid manual input', () {
+    expect(cardFunctionalRoleKeys, [
+      'ramp', 'draw', 'counter', 'removal', 'wipe', 'tutor', 'protect',
+      'recursion', 'gravehate', 'discard', 'tokens', 'burn', 'lifegain',
+      'wheel', 'cost', 'stax', 'win',
     ]);
-    expect(
-      autoCardRoles(
-        c('Search your library for a card, put it into your hand.'),
-      ),
-      ['tutor'],
-    );
+    expect(sanitizeCardRoles(['win', 2, null, 'draw', 'draw', 'bad']),
+        ['draw', 'win']);
+    expect(sanitizeCardRoles('draw'), isEmpty);
+    final c = card('Draw two cards.');
+    expect(assignedCardRoles(null, c), ['draw']);
+    expect(assignedCardRoles([], c), isEmpty);
+    expect(assignedCardRoles(['tokens'], c), ['tokens']);
   });
 
-  test('Blasphemous Act é limpeza de mesa, não redução de custo', () {
-    final r = autoCardRoles(
-      c(
-        'This spell costs {1} less to cast for each creature on the battlefield.\nBlasphemous Act deals 13 damage to each creature.',
-      ),
-    );
-    expect(r, contains('wipe'));
-    expect(r, isNot(contains('cost')));
-  });
-
-  test('redução de custo para outras mágicas conta', () {
-    expect(
-      autoCardRoles(
-        c('Creature spells you cast cost {1} less to cast.', 'Enchantment'),
-      ),
-      ['cost'],
-    );
-  });
-
-  test('terreno e dados ausentes não têm função; faces são lidas', () {
-    expect(autoCardRoles(c('{T}: Add {G}.', 'Basic Land — Forest')), isEmpty);
+  test('invalid text and land exclusion', () {
     expect(autoCardRoles(null), isEmpty);
-    expect(
-      autoCardRoles({
-        'type_line': 'Creature',
-        'card_faces': [
-          {'oracle_text': 'Draw a card.'},
-          {'oracle_text': ''},
-        ],
-      }),
-      ['draw'],
-    );
+    expect(autoCardRoles({
+      'oracle_text': 22,
+      'type_line': false,
+      'card_faces': [null, 'Draw two cards.', {'oracle_text': []}],
+    }), isEmpty);
+    final land = card('{T}: Add {G}.', type: 'Basic Land — Forest');
+    expect(isLandCard(land), isTrue);
+    expect(autoCardRoles(land), isEmpty);
+    expect(assignedCardRoles(['ramp'], land), ['ramp']);
   });
 
-  test('manual vence automático, inclusive lista vazia', () {
-    final card = c('Counter target spell.', 'Instant');
-    expect(assignedCardRoles(['stax', 'x', 'stax'], card), ['stax']);
-    expect(assignedCardRoles(<String>[], card), isEmpty);
-    expect(assignedCardRoles(null, card), ['counter']);
+  test('independent faces and deterministic role order', () {
+    expect(autoCardRoles({
+      'type_line': 'Instant // Sorcery',
+      'oracle_text': null,
+      'card_faces': [
+        {'oracle_text': 'Create two 1/1 white Cat creature tokens.'},
+        {'oracle_text': 'Draw two cards. You gain 3 life.'},
+      ],
+    }), ['draw', 'tokens', 'lifegain']);
+  });
+
+  test('mana and land deployment differ from library tutors', () {
+    expect(autoCardRoles(card('{T}: Add {G}.')), ['ramp']);
+    expect(autoCardRoles(card(
+      'Search your library for a basic land card, reveal it. '
+      'Put it onto the battlefield tapped. Shuffle.',
+    )), ['ramp']);
+    expect(autoCardRoles(card(
+      'Search your library for an artifact card, put it onto the battlefield.',
+    )), ['tutor']);
+    expect(autoCardRoles(card(
+      'Search your library for a land card, put it into your hand.',
+    )), ['tutor']);
+  });
+
+  test('counter spells rather than marking creatures', () {
+    expect(autoCardRoles(card('Counter target spell. Draw a card.')),
+        ['draw', 'counter']);
+    expect(autoCardRoles(card('Put two +1/+1 counters on target creature.')),
+        isEmpty);
+  });
+
+  test('single removal, global removal and self-discount', () {
+    expect(autoCardRoles(card('Destroy target artifact.')), ['removal']);
+    expect(autoCardRoles(card('Exile all creatures.')), ['wipe']);
+    expect(autoCardRoles(card(
+      'This spell costs {1} less to cast for each creature on the battlefield. '
+      'This spell deals 13 damage to each creature.',
+    )), ['wipe']);
+    expect(autoCardRoles(card('Creature spells you cast cost {1} less to cast.')),
+        ['cost']);
+    expect(autoCardRoles(card('Exile target creature you control. '
+        'Return it to the battlefield.')), isEmpty);
+  });
+
+  test('protect, hate and return have separate scopes', () {
+    expect(autoCardRoles(card('Creatures you control gain indestructible.')),
+        ['protect']);
+    expect(autoCardRoles(card(
+      'Return target creature card from your graveyard to your hand.',
+    )), ['recursion']);
+    expect(autoCardRoles(card('Exile all cards from target graveyard.')),
+        ['gravehate']);
+  });
+
+  test('player-facing effects and alternate victory', () {
+    expect(autoCardRoles(card('Target opponent discards a card.')), ['discard']);
+    expect(autoCardRoles(card('This creature deals 2 damage to each opponent.')),
+        ['burn']);
+    expect(autoCardRoles(card('Each player discards their hand, then draws seven cards.')),
+        ['draw', 'discard', 'wheel']);
+    expect(autoCardRoles(card('Players can’t cast more than one spell each turn.')),
+        ['stax']);
+    expect(autoCardRoles(card('At your upkeep, if you control ten Cats, you win the game.')),
+        ['win']);
   });
 }
