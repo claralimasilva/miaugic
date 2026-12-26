@@ -130,8 +130,12 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       context: context,
       builder: (_) => _DeckImportDialog(catalog: _importCatalog),
     );
-    if (!mounted || deck == null || _busy || _loadFailed ||
-        _decks.length >= DeckLibrary.maxDecks) return;
+    if (!mounted ||
+        deck == null ||
+        _busy ||
+        _loadFailed ||
+        _decks.length >= DeckLibrary.maxDecks)
+      return;
     await _commit([..._decks, deck], select: deck.id);
   }
 
@@ -175,7 +179,12 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
-  Widget _row(LocalDeck deck, DeckCard row, List<String>? roles, {bool reserve = false}) => Card(
+  Widget _row(
+    LocalDeck deck,
+    DeckCard row,
+    List<String>? roles, {
+    bool reserve = false,
+  }) => Card(
     child: Padding(
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -202,30 +211,38 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             children: [
               IconButton(
                 tooltip: 'Remover uma cópia de ${row.card.name}',
-                onPressed: _busy ? null : () => reserve ? _changeReserve(deck, row, -1) : _change(deck, row.card, -1),
+                onPressed: _busy
+                    ? null
+                    : () => reserve
+                          ? _changeReserve(deck, row, -1)
+                          : _change(deck, row.card, -1),
                 icon: const Icon(Icons.remove_circle_outline),
               ),
               Text('${row.quantity}'),
               IconButton(
                 tooltip: 'Adicionar uma cópia de ${row.card.name}',
-                onPressed: _busy ? null : () => reserve ? _changeReserve(deck, row, 1) : _change(deck, row.card, 1),
+                onPressed: _busy
+                    ? null
+                    : () => reserve
+                          ? _changeReserve(deck, row, 1)
+                          : _change(deck, row.card, 1),
                 icon: const Icon(Icons.add_circle_outline),
               ),
               if (!reserve)
                 TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _replace(
-                        deck.chooseCommander(
-                          deck.commanderRowId == row.id ? null : row.id,
+                  onPressed: _busy
+                      ? null
+                      : () => _replace(
+                          deck.chooseCommander(
+                            deck.commanderRowId == row.id ? null : row.id,
+                          ),
                         ),
-                      ),
-                child: Text(
-                  deck.commanderRowId == row.id
-                      ? 'Tirar comandante'
-                      : 'Definir comandante',
+                  child: Text(
+                    deck.commanderRowId == row.id
+                        ? 'Tirar comandante'
+                        : 'Definir comandante',
+                  ),
                 ),
-              ),
             ],
           ),
         ],
@@ -349,7 +366,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             _category(deck, category, rolesByRow),
         if (deck.sideboard.isNotEmpty) ...[
           const SizedBox(height: 12),
-          Text('Reserva (${deck.sideboardCount})', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            'Reserva (${deck.sideboardCount})',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           for (final row in deck.sideboard)
             _row(deck, row, row.functionalRoles, reserve: true),
         ],
@@ -572,8 +592,8 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
   String? _error;
   DeckImportReview? _review;
 
-  bool get _validName => _name.text.trim().isNotEmpty &&
-      _name.text.trim().length <= 80;
+  bool get _validName =>
+      _name.text.trim().isNotEmpty && _name.text.trim().length <= 80;
 
   Future<void> _consult() async {
     if (_busy) return;
@@ -595,10 +615,17 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
     });
     bool current() => mounted && generation == _generation;
     try {
-      final review = await widget.catalog.resolve(parsed, stillCurrent: current);
+      final review = await widget.catalog.resolve(
+        parsed,
+        stillCurrent: current,
+      );
       if (current()) setState(() => _review = review);
     } catch (_) {
-      if (current()) setState(() => _error = 'Não foi possível consultar a lista. Tente mais tarde.');
+      if (current())
+        setState(
+          () =>
+              _error = 'Não foi possível consultar a lista. Tente mais tarde.',
+        );
     } finally {
       if (current()) setState(() => _busy = false);
     }
@@ -633,7 +660,9 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Importa um novo deck. Seus decks existentes não serão alterados.'),
+            const Text(
+              'Importa um novo deck. Seus decks existentes não serão alterados.',
+            ),
             const SizedBox(height: 8),
             TextField(
               key: const Key('deck-import-name'),
@@ -685,12 +714,23 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
                     children: [
                       Text(
                         '${row.line.label}'
-                        '${row.line.commander ? ' • Comandante' : row.line.sideboard ? ' • Reserva' : ''}',
+                        '${row.line.commander
+                            ? ' • Comandante'
+                            : row.line.sideboard
+                            ? ' • Reserva'
+                            : ''}',
                       ),
                       if (row.card case final card?)
-                        Text('${card.catalogName} · ${card.editionName ?? card.source.path} · ${card.source.pathSegments[1]}/${card.source.pathSegments[2]}'),
+                        Text(
+                          '${card.catalogName} · ${card.editionName ?? card.source.path} · ${card.source.pathSegments[1]}/${card.source.pathSegments[2]}',
+                        ),
                       if (row.problem case final problem?)
-                        Text(problem, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                        Text(
+                          problem,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -704,7 +744,9 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
           child: const Text('Cancelar'),
         ),
         FilledButton(
-          onPressed: !_busy && _validName && review?.complete == true ? _save : null,
+          onPressed: !_busy && _validName && review?.complete == true
+              ? _save
+              : null,
           child: const Text('Salvar novo deck'),
         ),
       ],

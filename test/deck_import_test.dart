@@ -11,8 +11,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'deck_library_test.dart' show FakeDeckStorage, sample;
 
-Map<String, Object> fakeCard(String name, int number, {String set = 'syn', int? oracle}) {
-  String uuid(int n) => 'ab000000-0000-0000-0000-${n.toRadixString(16).padLeft(12, '0')}';
+Map<String, Object> fakeCard(
+  String name,
+  int number, {
+  String set = 'syn',
+  int? oracle,
+}) {
+  String uuid(int n) =>
+      'ab000000-0000-0000-0000-${n.toRadixString(16).padLeft(12, '0')}';
   final id = uuid(number + (set == 'alt' ? 1000 : 0));
   return {
     'object': 'card',
@@ -34,14 +40,17 @@ Map<String, Object> fakeCard(String name, int number, {String set = 'syn', int? 
 
 http.Response reply(List<Object> data, {List<Object> missing = const []}) =>
     http.Response.bytes(
-      utf8.encode(jsonEncode({'object': 'list', 'data': data, 'not_found': missing})),
+      utf8.encode(
+        jsonEncode({'object': 'list', 'data': data, 'not_found': missing}),
+      ),
       200,
       headers: {'content-type': 'application/json; charset=utf-8'},
     );
 
 List<Map<String, String>> identifiers(String body) =>
     ((jsonDecode(body) as Map)['identifiers'] as List)
-        .map((item) => Map<String, String>.from(item as Map)).toList();
+        .map((item) => Map<String, String>.from(item as Map))
+        .toList();
 
 Map<String, Object> resolveFake(Map<String, String> id) {
   final name = id['name'];
@@ -66,8 +75,12 @@ void main() {
     expect(list.lines[1].quantity, 5);
     expect(list.lines[2].sideboard, isTrue);
     for (final input in [
-      '', 'Carta sem quantidade', '0 Carta 1', '1000 Carta 1',
-      'Commander\n2 Carta 1', 'Commander\n1 Carta 1\n1 Carta 2',
+      '',
+      'Carta sem quantidade',
+      '0 Carta 1',
+      '1000 Carta 1',
+      'Commander\n2 Carta 1',
+      'Commander\n1 Carta 1\n1 Carta 2',
       'Commander\n1 Carta 1\nDeck\n1 Carta 1',
       '1 Carta 1 (ABC) 3 *F*',
       '1 Carta 1\nMaybeboard\n1 Carta 2',
@@ -78,11 +91,16 @@ void main() {
   });
 
   test('100-card list resolves in two bounded batches, no ordering dependence and distinct sideboard', () async {
-    final input = DeckImportList.parse([
-      'Commander', '1 Carta 1 (SYN) 1', 'Deck',
-      for (var i = 2; i <= 100; i++) '1 Carta $i',
-      'Sideboard', '2 Carta 2',
-    ].join('\n'));
+    final input = DeckImportList.parse(
+      [
+        'Commander',
+        '1 Carta 1 (SYN) 1',
+        'Deck',
+        for (var i = 2; i <= 100; i++) '1 Carta $i',
+        'Sideboard',
+        '2 Carta 2',
+      ].join('\n'),
+    );
     final sizes = <int>[];
     final waits = <Duration>[];
     final catalog = DeckImportCatalog(
@@ -111,7 +129,11 @@ void main() {
     final existing = LocalDeck.create('Manual').changeCard(sample(), 1);
     final storage = FakeDeckStorage(DeckLibrary.encode([existing]));
     expect(jsonDecode(storage.persisted!)['schema'], 1);
-    await DeckLibrary.save([existing, deck], expected: [existing], storage: storage);
+    await DeckLibrary.save(
+      [existing, deck],
+      expected: [existing],
+      storage: storage,
+    );
     expect(jsonDecode(storage.persisted!)['schema'], 2);
     final restored = await DeckLibrary.load(storage: storage);
     expect(restored.first.toJson(), existing.toJson());
@@ -119,9 +141,15 @@ void main() {
     final renamed = imported.rename('Novo');
     final changed = renamed.changeCard(sample(), 1);
     expect(changed.sideboard.single.toJson(), deck.sideboard.single.toJson());
-    expect(changed.changeReserve(changed.sideboard.single, -1).sideboardCount, 1);
+    expect(
+      changed.changeReserve(changed.sideboard.single, -1).sideboardCount,
+      1,
+    );
     expect(imported.sideboardCount, 2);
-    expect(() => imported.chooseCommander(imported.sideboard.single.id), throwsFormatException);
+    expect(
+      () => imported.chooseCommander(imported.sideboard.single.id),
+      throwsFormatException,
+    );
     await expectLater(
       DeckLibrary.save([existing], expected: [existing], storage: storage),
       throwsA(isA<DeckSaveUncertain>()),
@@ -130,65 +158,85 @@ void main() {
   });
 
   test('different printings of one Oracle in a section are blocked, across sections preserved', () async {
-    Future<DeckImportReview> run(String raw) => DeckImportCatalog(post: (_, _, body) async {
-      final cards = identifiers(body).map((id) =>
-        fakeCard('Carta 1', 1, set: id['set']!, oracle: 1)).toList();
-      return reply(cards);
-    }).resolve(DeckImportList.parse(raw));
+    Future<DeckImportReview> run(String raw) => DeckImportCatalog(
+      post: (_, _, body) async {
+        final cards = identifiers(body)
+            .map((id) => fakeCard('Carta 1', 1, set: id['set']!, oracle: 1))
+            .toList();
+        return reply(cards);
+      },
+    ).resolve(DeckImportList.parse(raw));
 
     final conflict = await run('1 Carta 1 (SYN) 1\n1 Carta 1 (ALT) 1');
     expect(conflict.complete, isFalse);
     expect(() => conflict.newDeck('Conflito'), throwsFormatException);
-    final separate = await run('1 Carta 1 (SYN) 1\nSideboard\n1 Carta 1 (ALT) 1');
+    final separate = await run(
+      '1 Carta 1 (SYN) 1\nSideboard\n1 Carta 1 (ALT) 1',
+    );
     expect(separate.complete, isTrue);
     final deck = separate.newDeck('Separado');
     expect(deck.cards.single.card.source.path, '/card/syn/1/card');
     expect(deck.sideboard.single.card.source.path, '/card/alt/1/card');
   });
 
-  test('not_found and partial network failures never create a partial deck', () async {
-    final missed = await DeckImportCatalog(post: (_, _, body) async {
-      final items = identifiers(body);
-      return reply([resolveFake(items.last)], missing: [items.first]);
-    }).resolve(DeckImportList.parse('1 Carta 1\n1 Carta 2'));
-    expect(missed.rows.first.card, isNull);
-    expect(missed.rows.last.card?.name, 'Carta 2');
-    expect(missed.complete, isFalse);
-    expect(() => missed.newDeck('Incompleto'), throwsFormatException);
+  test(
+    'not_found and partial network failures never create a partial deck',
+    () async {
+      final missed = await DeckImportCatalog(
+        post: (_, _, body) async {
+          final items = identifiers(body);
+          return reply([resolveFake(items.last)], missing: [items.first]);
+        },
+      ).resolve(DeckImportList.parse('1 Carta 1\n1 Carta 2'));
+      expect(missed.rows.first.card, isNull);
+      expect(missed.rows.last.card?.name, 'Carta 2');
+      expect(missed.complete, isFalse);
+      expect(() => missed.newDeck('Incompleto'), throwsFormatException);
 
-    var calls = 0;
-    final partial = await DeckImportCatalog(
-      delay: (_) async {},
-      post: (_, _, body) async {
-        if (++calls == 2) return http.Response('', 503);
-        return reply(identifiers(body).map(resolveFake).toList());
-      },
-    ).resolve(DeckImportList.parse([for (var i = 1; i <= 200; i++) '1 Carta $i'].join('\n')));
-    expect(calls, 2);
-    expect(partial.rows, hasLength(200));
-    expect(partial.complete, isFalse);
-    expect(() => partial.newDeck('Incompleto'), throwsFormatException);
-  });
+      var calls = 0;
+      final partial =
+          await DeckImportCatalog(
+            delay: (_) async {},
+            post: (_, _, body) async {
+              if (++calls == 2) return http.Response('', 503);
+              return reply(identifiers(body).map(resolveFake).toList());
+            },
+          ).resolve(
+            DeckImportList.parse(
+              [for (var i = 1; i <= 200; i++) '1 Carta $i'].join('\n'),
+            ),
+          );
+      expect(calls, 2);
+      expect(partial.rows, hasLength(200));
+      expect(partial.complete, isFalse);
+      expect(() => partial.newDeck('Incompleto'), throwsFormatException);
+    },
+  );
 
-  test('rate limit stops batches and cannot be retried during the requested wait', () async {
-    var calls = 0;
-    var now = DateTime.utc(2026, 12, 26);
-    final catalog = DeckImportCatalog(
-      now: () => now,
-      delay: (_) async {},
-      post: (_, _, _) async {
-        calls++;
-        return http.Response('', 429, headers: {'retry-after': '7200'});
-      },
-    );
-    final input = DeckImportList.parse([for (var i = 1; i <= 100; i++) '1 Carta $i'].join('\n'));
-    final review = await catalog.resolve(input);
-    expect(review.complete, isFalse);
-    expect(calls, 1);
-    now = now.add(const Duration(hours: 1));
-    await expectLater(catalog.resolve(input), throwsFormatException);
-    expect(calls, 1);
-  });
+  test(
+    'rate limit stops batches and cannot be retried during the requested wait',
+    () async {
+      var calls = 0;
+      var now = DateTime.utc(2026, 12, 26);
+      final catalog = DeckImportCatalog(
+        now: () => now,
+        delay: (_) async {},
+        post: (_, _, _) async {
+          calls++;
+          return http.Response('', 429, headers: {'retry-after': '7200'});
+        },
+      );
+      final input = DeckImportList.parse(
+        [for (var i = 1; i <= 100; i++) '1 Carta $i'].join('\n'),
+      );
+      final review = await catalog.resolve(input);
+      expect(review.complete, isFalse);
+      expect(calls, 1);
+      now = now.add(const Duration(hours: 1));
+      await expectLater(catalog.resolve(input), throwsFormatException);
+      expect(calls, 1);
+    },
+  );
 
   test('explicit printing mismatch, malformed catalog and transport exception are not accepted', () async {
     final input = DeckImportList.parse('1 Carta 1 (SYN) 1');
@@ -212,25 +260,43 @@ void main() {
       post: (_, _, _) async => reply([fakeCard('Carta 1', 1)]),
     ).resolve(DeckImportList.parse('1 Carta 1'));
     await expectLater(
-      DeckLibrary.save([existing, review.newDeck('Importado')], expected: [existing], storage: storage),
+      DeckLibrary.save(
+        [existing, review.newDeck('Importado')],
+        expected: [existing],
+        storage: storage,
+      ),
       throwsA(isA<DeckSaveUncertain>()),
     );
     expect(storage.persisted, original);
   });
 
-  testWidgets('cancel while checking list leaves persisted decks untouched', (tester) async {
+  testWidgets('cancel while checking list leaves persisted decks untouched', (
+    tester,
+  ) async {
     final pending = Completer<http.Response>();
     var calls = 0;
-    final catalog = DeckImportCatalog(post: (_, _, _) {
-      calls++;
-      return pending.future;
-    });
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MiaugicDecksPage(importCatalog: catalog))));
+    final catalog = DeckImportCatalog(
+      post: (_, _, _) {
+        calls++;
+        return pending.future;
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: MiaugicDecksPage(importCatalog: catalog)),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Importar lista de deck'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('deck-import-name')), 'Importado');
-    await tester.enterText(find.byKey(const Key('deck-import-list')), '1 Carta 1');
+    await tester.enterText(
+      find.byKey(const Key('deck-import-name')),
+      'Importado',
+    );
+    await tester.enterText(
+      find.byKey(const Key('deck-import-list')),
+      '1 Carta 1',
+    );
     final consult = find.text('Consultar cartas');
     await tester.ensureVisible(consult);
     await tester.tap(consult);
@@ -244,14 +310,26 @@ void main() {
   });
 
   testWidgets('preview then explicit save imports a new deck', (tester) async {
-    final catalog = DeckImportCatalog(post: (_, _, body) async =>
-      reply(identifiers(body).map(resolveFake).toList()));
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MiaugicDecksPage(importCatalog: catalog))));
+    final catalog = DeckImportCatalog(
+      post: (_, _, body) async =>
+          reply(identifiers(body).map(resolveFake).toList()),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: MiaugicDecksPage(importCatalog: catalog)),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Importar lista de deck'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('deck-import-name')), 'Importado');
-    await tester.enterText(find.byKey(const Key('deck-import-list')), 'Commander\n1 Carta 1\nDeck\n2 Carta 2');
+    await tester.enterText(
+      find.byKey(const Key('deck-import-name')),
+      'Importado',
+    );
+    await tester.enterText(
+      find.byKey(const Key('deck-import-list')),
+      'Commander\n1 Carta 1\nDeck\n2 Carta 2',
+    );
     final consult = find.text('Consultar cartas');
     await tester.ensureVisible(consult);
     await tester.tap(consult);

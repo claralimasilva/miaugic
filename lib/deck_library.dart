@@ -92,7 +92,8 @@ class LocalDeck {
   final String? commanderRowId;
   final List<DeckCard> cards;
   final List<DeckCard> sideboard;
-  int get sideboardCount => sideboard.fold(0, (total, row) => total + row.quantity);
+  int get sideboardCount =>
+      sideboard.fold(0, (total, row) => total + row.quantity);
   int get count => cards.fold(0, (total, row) => total + row.quantity);
   DeckCard? get commander {
     for (final row in cards) {
@@ -167,10 +168,12 @@ class LocalDeck {
     if (delta != 1 && delta != -1) throw ArgumentError.value(delta);
     final list = [...sideboard];
     final index = list.indexWhere((item) => item.id == row.id);
-    if (index < 0) throw const FormatException('Carta de reserva indisponível.');
+    if (index < 0)
+      throw const FormatException('Carta de reserva indisponível.');
     final current = list[index];
     final quantity = current.quantity + delta;
-    if (quantity > 999) throw const FormatException('Limite local de quantidade.');
+    if (quantity > 999)
+      throw const FormatException('Limite local de quantidade.');
     if (quantity == 0) {
       list.removeAt(index);
     } else {
@@ -207,7 +210,8 @@ class LocalDeck {
     'revision': revision,
     'commanderRowId': commanderRowId,
     'cards': cards.map((row) => row.toJson()).toList(),
-    if (sideboard.isNotEmpty) 'sideboard': sideboard.map((row) => row.toJson()).toList(),
+    if (sideboard.isNotEmpty)
+      'sideboard': sideboard.map((row) => row.toJson()).toList(),
   };
 
   static LocalDeck decode(Object? value) {
@@ -237,7 +241,8 @@ class LocalDeck {
       final ids = cards.map((row) => row.id).toSet();
       if (keys.length != cards.length ||
           reserveKeys.length != sideboard.length ||
-          {...ids, ...sideboard.map((row) => row.id)}.length != cards.length + sideboard.length ||
+          {...ids, ...sideboard.map((row) => row.id)}.length !=
+              cards.length + sideboard.length ||
           ids.length != cards.length ||
           (commander != null && !ids.contains(commander))) {
         throw const FormatException('Identidades de carta inválidas.');
@@ -295,7 +300,8 @@ class DeckLibrary {
     if (raw.length > 16000000) {
       throw const FormatException('Biblioteca muito grande.');
     }
-    if (jsonDecode(raw) case {'schema': final int schema, 'decks': final List rows}
+    if (jsonDecode(raw)
+        case {'schema': final int schema, 'decks': final List rows}
         when schema == 1 || schema == 2) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();

@@ -59,7 +59,9 @@ class DeckImportList {
     var section = 'deck';
     var commanderRows = 0;
     var total = 0;
-    final input = const LineSplitter().convert(raw.replaceFirst(RegExp(r'^\ufeff'), ''));
+    final input = const LineSplitter().convert(
+      raw.replaceFirst(RegExp(r'^\ufeff'), ''),
+    );
     if (input.length > 500) {
       throw const FormatException('Limite de 500 linhas.');
     }
@@ -82,14 +84,21 @@ class DeckImportList {
         section = 'sideboard';
         continue;
       }
-      if (['maybeboard', 'considering', 'companheiro', 'companion'].contains(header)) {
+      if ([
+        'maybeboard',
+        'considering',
+        'companheiro',
+        'companion',
+      ].contains(header)) {
         section = 'unsupported';
         continue;
       }
       FormatException error(String message) =>
           FormatException('Linha ${index + 1}: $message');
       if (section == 'unsupported') {
-        throw error('Esta seção adicional ainda não é suportada. Nada foi importado.');
+        throw error(
+          'Esta seção adicional ainda não é suportada. Nada foi importado.',
+        );
       }
       final match = RegExp(r'^(\d{1,3})[xX]?\s+(.+)$').firstMatch(text);
       if (match == null) throw error('Use quantidade e nome da carta.');
@@ -120,7 +129,9 @@ class DeckImportList {
       final commander = section == 'commander';
       final sideboard = section == 'sideboard';
       if (commander && (qty != 1 || ++commanderRows != 1)) {
-        throw error('O gerenciador atual aceita apenas um comandante com quantidade 1.');
+        throw error(
+          'O gerenciador atual aceita apenas um comandante com quantidade 1.',
+        );
       }
       total += qty;
       if (total > 1000) throw error('Limite de 1000 cartas por importação.');
@@ -137,7 +148,9 @@ class DeckImportList {
       final old = rows[key];
       if (old != null) {
         if (old.commander || commander || old.quantity + qty > 999) {
-          throw error('Carta repetida em seção incompatível ou quantidade excedida.');
+          throw error(
+            'Carta repetida em seção incompatível ou quantidade excedida.',
+          );
         }
         rows[key] = old.withQuantity(old.quantity + qty);
       } else {
@@ -176,11 +189,13 @@ class DeckImportReview {
     : rows = List.unmodifiable(rows);
   final List<DeckImportResolved> rows;
   bool get complete =>
-      rows.isNotEmpty && rows.every((row) => row.card != null && row.problem == null);
+      rows.isNotEmpty &&
+      rows.every((row) => row.card != null && row.problem == null);
   int get count => rows.fold(0, (total, row) => total + row.line.quantity);
 
   LocalDeck newDeck(String name) {
-    if (!complete) throw const FormatException('Revise todas as cartas antes de salvar.');
+    if (!complete)
+      throw const FormatException('Revise todas as cartas antes de salvar.');
     final deck = LocalDeck.create(name);
     final merged = <String, DeckCard>{};
     final reserve = <String, DeckCard>{};
@@ -196,13 +211,20 @@ class DeckImportReview {
             old.id == commander ||
             row.line.commander ||
             old.quantity + row.line.quantity > 999) {
-          throw const FormatException('Há cartas ou edições conflitantes. Nada foi salvo.');
+          throw const FormatException(
+            'Há cartas ou edições conflitantes. Nada foi salvo.',
+          );
         }
-        section[key] = DeckCard(old.id, old.card, old.quantity + row.line.quantity);
+        section[key] = DeckCard(
+          old.id,
+          old.card,
+          old.quantity + row.line.quantity,
+        );
       } else {
         final id = newDeckId();
         if (row.line.commander) {
-          if (commander != null) throw const FormatException('Há mais de um comandante.');
+          if (commander != null)
+            throw const FormatException('Há mais de um comandante.');
           commander = id;
         }
         section[key] = DeckCard(id, card, row.line.quantity);
@@ -215,7 +237,8 @@ class DeckImportReview {
       sideboard: reserve.values.toList(),
       commanderRowId: commander,
     );
-    if (imported.count + imported.sideboardCount != count) throw const FormatException('Quantidade divergente.');
+    if (imported.count + imported.sideboardCount != count)
+      throw const FormatException('Quantidade divergente.');
     return LocalDeck.decode(imported.toJson());
   }
 }
@@ -261,15 +284,23 @@ class DeckImportCatalog {
         ..followRedirects = false
         ..headers.addAll(headers)
         ..body = body;
-      final response = await client.send(request).timeout(const Duration(seconds: 12));
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 12));
       final bytes = <int>[];
-      await for (final chunk in response.stream.timeout(const Duration(seconds: 12))) {
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 12),
+      )) {
         if (bytes.length + chunk.length > _maxBytes) {
           throw const FormatException('Resposta do catálogo muito grande.');
         }
         bytes.addAll(chunk);
       }
-      return http.Response.bytes(bytes, response.statusCode, headers: response.headers);
+      return http.Response.bytes(
+        bytes,
+        response.statusCode,
+        headers: response.headers,
+      );
     } finally {
       client.close();
     }
@@ -290,15 +321,19 @@ class DeckImportCatalog {
     try {
       for (var offset = 0; offset < unique.length; offset += 75) {
         if (offset != 0) await _delay(const Duration(milliseconds: 550));
-        if (stillCurrent?.call() == false) throw const FormatException('Consulta encerrada.');
+        if (stillCurrent?.call() == false)
+          throw const FormatException('Consulta encerrada.');
         final batch = unique.skip(offset).take(75).toList();
         try {
           final response = await _post(
             _endpoint,
             _headers,
-            jsonEncode({'identifiers': batch.map((line) => line.identifier).toList()}),
+            jsonEncode({
+              'identifiers': batch.map((line) => line.identifier).toList(),
+            }),
           ).timeout(const Duration(seconds: 20));
-          if (stillCurrent?.call() == false) throw const FormatException('Consulta encerrada.');
+          if (stillCurrent?.call() == false)
+            throw const FormatException('Consulta encerrada.');
           if (response.statusCode == 429) {
             final raw = response.headers['retry-after'];
             final wait = raw == null ? 60 : int.tryParse(raw);
@@ -311,16 +346,24 @@ class DeckImportCatalog {
             }
             throw const FormatException('Scryfall pediu uma pausa.');
           }
-          if (response.statusCode != 200 || response.bodyBytes.length > _maxBytes) {
+          if (response.statusCode != 200 ||
+              response.bodyBytes.length > _maxBytes) {
             throw const FormatException('Resposta indisponível.');
           }
-          result.addAll(_matchBatch(batch, jsonDecode(utf8.decode(response.bodyBytes))));
+          result.addAll(
+            _matchBatch(batch, jsonDecode(utf8.decode(response.bodyBytes))),
+          );
         } catch (_) {
-          if (stillCurrent?.call() == false) throw const FormatException('Consulta encerrada.');
+          if (stillCurrent?.call() == false)
+            throw const FormatException('Consulta encerrada.');
           // Do not issue any further requests on failure, rate limit or malformed response.
           result.addAll([
             for (final line in unique.skip(offset))
-              DeckImportResolved(line, null, 'Consulta interrompida. Confira a conexão e tente mais tarde.'),
+              DeckImportResolved(
+                line,
+                null,
+                'Consulta interrompida. Confira a conexão e tente mais tarde.',
+              ),
           ]);
           break;
         }
@@ -342,7 +385,12 @@ class DeckImportCatalog {
       final byOracle = <(bool, String), List<int>>{};
       for (final (index, row) in result.indexed) {
         if (row.card != null) {
-          byOracle.putIfAbsent((row.line.sideboard, deckCatalogKey(row.card!)), () => []).add(index);
+          byOracle
+              .putIfAbsent((
+                row.line.sideboard,
+                deckCatalogKey(row.card!),
+              ), () => [])
+              .add(index);
         }
       }
       for (final indexes in byOracle.values) {
@@ -365,11 +413,15 @@ class DeckImportCatalog {
     } finally {
       _busy = false;
       final next = _now().add(const Duration(milliseconds: 550));
-      if (_retryAfter == null || _retryAfter!.isBefore(next)) _retryAfter = next;
+      if (_retryAfter == null || _retryAfter!.isBefore(next))
+        _retryAfter = next;
     }
   }
 
-  List<DeckImportResolved> _matchBatch(List<DeckImportLine> lines, Object? value) {
+  List<DeckImportResolved> _matchBatch(
+    List<DeckImportLine> lines,
+    Object? value,
+  ) {
     if (value is! Map ||
         value['object'] != 'list' ||
         value['data'] is! List ||
@@ -384,7 +436,8 @@ class DeckImportCatalog {
     final known = lines.map((line) => _identifierKey(line.identifier)).toSet();
     final missing = <String>{};
     for (final item in notFound) {
-      if (item is! Map || item.keys.any((key) => key is! String) ||
+      if (item is! Map ||
+          item.keys.any((key) => key is! String) ||
           item.values.any((value) => value is! String)) {
         throw const FormatException('Identificador inválido.');
       }
@@ -405,7 +458,9 @@ class DeckImportCatalog {
         throw const FormatException('Carta inválida.');
       }
       final id = row['id'] as String;
-      if (!RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$').hasMatch(id)) {
+      if (!RegExp(
+        r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+      ).hasMatch(id)) {
         throw const FormatException('Identidade inválida.');
       }
       final prior = candidates[id];
@@ -425,19 +480,27 @@ class DeckImportCatalog {
         final name = _normalized(row['name'] as String);
         final printed = row['printed_name'];
         return (_normalized(line.name) == name ||
-                (printed is String && _normalized(line.name) == _normalized(printed))) &&
+                (printed is String &&
+                    _normalized(line.name) == _normalized(printed))) &&
             (line.setCode == null || row['set'] == line.setCode) &&
-            (line.collector == null || row['collector_number'] == line.collector);
+            (line.collector == null ||
+                row['collector_number'] == line.collector);
       }).toList();
       for (final match in matches) {
         matchedIds.add(match.key);
       }
-      final card = matches.length == 1 ? _decodeCard(matches.single.value) : null;
-      result.add(DeckImportResolved(
-        line,
-        card,
-        card == null ? 'Nome ou edição não confirmado(a). Confira a lista.' : null,
-      ));
+      final card = matches.length == 1
+          ? _decodeCard(matches.single.value)
+          : null;
+      result.add(
+        DeckImportResolved(
+          line,
+          card,
+          card == null
+              ? 'Nome ou edição não confirmado(a). Confira a lista.'
+              : null,
+        ),
+      );
     }
     // Never accept extra unsolicited catalog rows, even if all inputs match.
     if (!matchedIds.containsAll(candidates.keys)) {
@@ -468,11 +531,15 @@ class DeckImportCatalog {
       'cardPreview': image['normal'],
       'oracleMetadata': row,
     });
-    if (card == null || card.oracleId == null ||
-        card.image.pathSegments.last != '${row['id']}.jpg') return null;
+    if (card == null ||
+        card.oracleId == null ||
+        card.image.pathSegments.last != '${row['id']}.jpg')
+      return null;
     final route = card.source.pathSegments;
-    if (route.length < 4 || route[0] != 'card' ||
-        route[1] != row['set'] || route[2] != row['collector_number']) {
+    if (route.length < 4 ||
+        route[0] != 'card' ||
+        route[1] != row['set'] ||
+        route[2] != row['collector_number']) {
       return null;
     }
     return card;
