@@ -5,6 +5,8 @@ import 'card_functional_roles.dart';
 import 'deck_library.dart';
 import 'deck_import.dart';
 import 'mesa_card_art.dart';
+import 'mesa_ligamagic.dart';
+import 'myp_cards_popup.dart';
 
 const _roleLabels = {
   'ramp': 'Ramp',
@@ -27,9 +29,21 @@ const _roleLabels = {
 };
 
 class MiaugicDecksPage extends StatefulWidget {
-  const MiaugicDecksPage({super.key, this.search, this.importCatalog});
+  const MiaugicDecksPage({
+    super.key,
+    this.search,
+    this.importCatalog,
+    this.open,
+    this.ligaPrice,
+    this.authorizePrices,
+    this.artPreviewBuilder,
+  });
   final MesaArtSearch? search;
   final DeckImportCatalog? importCatalog;
+  final Future<bool> Function(Uri)? open;
+  final LigaPriceLookup? ligaPrice;
+  final Future<bool> Function()? authorizePrices;
+  final Widget Function(MesaCardArt)? artPreviewBuilder;
   @override
   State<MiaugicDecksPage> createState() => _MiaugicDecksPageState();
 }
@@ -180,6 +194,105 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
+  Future<void> _chooseArt(LocalDeck deck, DeckCard row) async {
+    final choice = await showDialog<_DeckArtChoice>(
+      context: context,
+      builder: (_) => _DeckArtDialog(
+        row: row,
+        catalog: _catalog,
+        previewBuilder: widget.artPreviewBuilder,
+      ),
+    );
+    if (!mounted || choice == null || _busy || _loadFailed ||
+        _deck?.id != deck.id || _deck?.revision != deck.revision) return;
+    try {
+      final next = deck.chooseArt(row.id, choice.art);
+      if (!identical(next, deck)) await _replace(next);
+    } on FormatException catch (error) {
+      _message(error.message);
+    }
+  }
+
+  Future<void> _cardDetails(DeckCard row) async {
+    final open = widget.open;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(row.card.name),
+        content: SizedBox(
+          width: 360,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: 160,
+                  child: Center(
+                    child: _deckArtPreview(row.displayedArt, widget.artPreviewBuilder),
+                  ),
+                ),
+                if (row.card.editionName case final edition?) Text(edition),
+                if (row.card.typeLine case final type?) Text(type),
+                if (row.alternateArt != null)
+                  const Text('Arte escolhida separadamente da edição da carta.'),
+                const SizedBox(height: 8),
+                const Text('Preços da carta original'),
+                LayoutBuilder(
+                  builder: (_, bounds) {
+                    final width = bounds.maxWidth >= 260
+                        ? (bounds.maxWidth - 8) / 2
+                        : bounds.maxWidth;
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        SizedBox(
+                          width: width,
+                          child: OutlinedButton(
+                            onPressed: open == null ? null : () => showMypCardsPopup(
+                              dialogContext, card: row.card, open: open,
+                            ),
+                            child: const Text('MYP Cards\nConsultar'),
+                          ),
+                        ),
+                        SizedBox(
+                          width: width,
+                          child: OutlinedButton(
+                            onPressed: open == null ? null : () => showDialog<void>(
+                              context: dialogContext,
+                              builder: (_) => LigaMagicDialog(
+                                displayName: row.card.name,
+                                catalogName: row.card.catalogName,
+                                printing: row.card.source,
+                                cheapestEdition: true,
+                                lookup: widget.authorizePrices == null ? null : widget.ligaPrice,
+                                authorize: widget.authorizePrices,
+                                open: (uri) async { await open(uri); },
+                              ),
+                            ),
+                            child: const Text('LigaMagic\nConsultar'),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                const Text('Consulte cada fonte quando quiser. Nenhum preço é estimado aqui.'),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Fechar'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _row(
     LocalDeck deck,
     DeckCard row,
@@ -194,6 +307,21 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           Text(row.card.name, style: Theme.of(context).textTheme.titleMedium),
           if (row.card.editionName case final edition?) Text(edition),
           if (row.card.typeLine case final type?) Text(type),
+          Wrap(
+            spacing: 4,
+            children: [
+              TextButton.icon(
+                onPressed: _busy ? null : () => _chooseArt(deck, row),
+                icon: const Icon(Icons.image_outlined),
+                label: Text(row.alternateArt == null ? 'Outras artes' : 'Arte escolhida'),
+              ),
+              TextButton.icon(
+                onPressed: _busy ? null : () => _cardDetails(row),
+                icon: const Icon(Icons.info_outline),
+                label: const Text('Detalhes e preços'),
+              ),
+            ],
+          ),
           if (roles == null)
             const Text('Funções: sem dados')
           else if (roles.isEmpty)
@@ -431,6 +559,139 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       initiallyExpanded: true,
       title: Text('${category.label} ($count)'),
       children: [for (final row in rows) _row(deck, row, rolesByRow[row.id])],
+    );
+  }
+}
+
+Widget _deckArtPreview(
+  MesaCardArt art,
+  Widget Function(MesaCardArt)? builder,
+) => builder?.call(art) ?? Image.network(
+  (art.cardPreview ?? art.image).toString(),
+  fit: BoxFit.contain,
+  cacheWidth: 360,
+  errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+);
+
+class _DeckArtChoice {
+  const _DeckArtChoice(this.art);
+  final MesaCardArt? art;
+}
+
+class _DeckArtDialog extends StatefulWidget {
+  const _DeckArtDialog({
+    required this.row,
+    required this.catalog,
+    this.previewBuilder,
+  });
+  final DeckCard row;
+  final MesaArtSearch catalog;
+  final Widget Function(MesaCardArt)? previewBuilder;
+
+  @override
+  State<_DeckArtDialog> createState() => _DeckArtDialogState();
+}
+
+class _DeckArtDialogState extends State<_DeckArtDialog> {
+  late final List<MesaCardArt> _arts = [
+    widget.row.card,
+    if (widget.row.alternateArt case final art?) art,
+  ];
+  late int _index = widget.row.alternateArt == null ? 0 : 1;
+  bool _loading = false;
+  String? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.row.card.oracleId == null) {
+      _status = 'Carta antiga sem identidade confirmada. Não é possível buscar outras artes.';
+    } else {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final found = await widget.catalog.printings(widget.row.card);
+      if (!mounted) return;
+      setState(() {
+        final seen = _arts.map((art) => art.image.path).toSet();
+        _arts.addAll(found.where(
+          (art) => DeckCard.canUseAlternate(widget.row.card, art) && seen.add(art.image.path),
+        ));
+        _status = _arts.length == 1
+            ? 'Nenhuma outra arte confirmada nesta consulta.'
+            : 'Até 8 resultados do catálogo por consulta, além da arte salva.';
+      });
+    } on MesaArtSearchProblem catch (error) {
+      if (mounted) setState(() => _status = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Não foi possível consultar as artes.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final art = _arts[_index];
+    return AlertDialog(
+      title: const Text('Outras artes'),
+      content: SizedBox(
+        width: 360,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Arte ${_index + 1} de ${_arts.length}'),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Arte anterior',
+                    onPressed: _index == 0 ? null : () => setState(() => _index--),
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Expanded(
+                    child: SizedBox(
+                      height: 180,
+                      child: _deckArtPreview(art, widget.previewBuilder),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Próxima arte',
+                    onPressed: _index + 1 == _arts.length
+                        ? null : () => setState(() => _index++),
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ],
+              ),
+              Text(_index == 0 ? 'Arte original' : art.editionName ?? 'Outra impressão'),
+              Text(art.artist),
+              if (_loading) const LinearProgressIndicator(),
+              if (_status case final status?) Text(status),
+              const Text('A edição, quantidade e função da carta não mudam.'),
+              const Text(mesaArtNotice),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        TextButton(
+          onPressed: widget.row.alternateArt == null
+              ? null : () => Navigator.pop(context, const _DeckArtChoice(null)),
+          child: const Text('Voltar arte original'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _DeckArtChoice(_index == 0 ? null : art)),
+          child: const Text('Usar arte'),
+        ),
+      ],
     );
   }
 }

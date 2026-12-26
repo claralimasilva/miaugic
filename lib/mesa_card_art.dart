@@ -434,11 +434,24 @@ class MesaArtSearch {
     }
   }
 
+  Future<List<MesaCardArt>> printings(MesaCardArt card) {
+    final id = card.oracleId;
+    if (id == null) {
+      throw const MesaArtSearchProblem('Identidade da carta não confirmada.');
+    }
+    return search(card.catalogName, catalog: true, printingOracleId: id);
+  }
+
   Future<List<MesaCardArt>> search(
     String text, {
     bool catalog = false,
     bool includeOracleText = false,
+    String? printingOracleId,
   }) async {
+    if (printingOracleId != null &&
+        (!catalog || _catalogUuid(printingOracleId) != printingOracleId)) {
+      throw const MesaArtSearchProblem('Identidade da carta não confirmada.');
+    }
     final name = text
         .trim()
         .replaceAll(RegExp(r'[\x00-\x1f"\\]'), ' ')
@@ -447,10 +460,10 @@ class MesaArtSearch {
     if (name.runes.length < 2 || name.runes.length > 80) {
       throw const MesaArtSearchProblem('Digite de 2 a 80 caracteres do nome.');
     }
-    final retainOracle = catalog && includeOracleText;
-    final scope = retainOracle
-        ? 'catalog-oracle'
-        : (catalog ? 'catalog' : 'art');
+    final retainOracle = printingOracleId == null && catalog && includeOracleText;
+    final scope = printingOracleId != null
+        ? 'printings:$printingOracleId'
+        : (retainOracle ? 'catalog-oracle' : (catalog ? 'catalog' : 'art'));
     final key = '$scope:${name.toLowerCase()}';
     final now = _now();
     final cached = _cache.remove(key);
@@ -480,7 +493,7 @@ class MesaArtSearch {
       'q': catalog
           ? 'name:"$safeName" (lang:pt OR lang:en)'
           : 'name:"$name" (is:commander OR t:planeswalker) lang:any',
-      'unique': 'cards',
+      'unique': printingOracleId == null ? 'cards' : 'prints',
     });
     _nextRequest = now.add(const Duration(milliseconds: 150));
     final future = () async {
@@ -488,8 +501,14 @@ class MesaArtSearch {
         uri,
         exactName: catalog ? name : null,
         retainOracle: retainOracle,
+        printingOracleId: printingOracleId,
       );
-      if (!catalog || first.isNotEmpty || catalogName != name) return first;
+      if (printingOracleId != null ||
+          !catalog ||
+          first.isNotEmpty ||
+          catalogName != name) {
+        return first;
+      }
 
       // A manual miss can be retried once with the Portuguese-only syntax.
       // Keep the Scryfall interval and never bypass an active Retry-After.
@@ -519,6 +538,7 @@ class MesaArtSearch {
     Uri uri, {
     String? exactName,
     bool retainOracle = false,
+    String? printingOracleId,
     Duration timeout = const Duration(seconds: 12),
   }) async {
     final response = await _get(uri, const {
@@ -547,6 +567,10 @@ class MesaArtSearch {
       final match = exactName?.toLowerCase();
       for (final row in rows) {
         if (row is! Map || row['scryfall_uri'] is! String) continue;
+        if (printingOracleId != null &&
+            _catalogUuid(row['oracle_id']) != printingOracleId) {
+          continue;
+        }
         final faces = row['card_faces'];
         final parts = row['image_uris'] is Map
             ? <Object?>[row]

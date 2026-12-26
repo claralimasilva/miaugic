@@ -28,10 +28,12 @@ String deckCatalogKey(MesaCardArt card) =>
     card.oracleId == null ? deckPrintingKey(card) : 'oracle:${card.oracleId}';
 
 class DeckCard {
-  const DeckCard(this.id, this.card, this.quantity);
+  const DeckCard(this.id, this.card, this.quantity, {this.alternateArt});
   final String id;
   final MesaCardArt card;
   final int quantity;
+  final MesaCardArt? alternateArt;
+  MesaCardArt get displayedArt => alternateArt ?? card;
   String get key => deckCatalogKey(card);
 
   // null means insufficient data, not a negative classification.
@@ -48,7 +50,13 @@ class DeckCard {
     'printingKey': deckPrintingKey(card),
     'card': card.toJson(),
     'quantity': quantity,
+    if (alternateArt case final art?) 'alternateArt': art.toJson(),
   };
+
+  static bool canUseAlternate(MesaCardArt original, MesaCardArt art) =>
+      original.oracleId != null &&
+      original.oracleId == art.oracleId &&
+      original.image.path != art.image.path;
 
   static DeckCard decode(Object? value) {
     if (value case {
@@ -65,7 +73,14 @@ class DeckCard {
           quantity <= 999 &&
           deckCatalogKey(card) == key &&
           deckPrintingKey(card) == printingKey) {
-        return DeckCard(id, card, quantity);
+        final map = value as Map;
+        final data = map['alternateArt'];
+        final alternate = MesaCardArt.fromJson(data);
+        if (map.containsKey('alternateArt') &&
+            (alternate == null || !canUseAlternate(card, alternate))) {
+          throw const FormatException('Arte alternativa inválida.');
+        }
+        return DeckCard(id, card, quantity, alternateArt: alternate);
       }
     }
     throw const FormatException('Carta inválida no deck.');
@@ -149,7 +164,12 @@ class LocalDeck {
                 card.oracleMetadata != null
             ? row.card.withOracleMetadata(card.oracleMetadata!)
             : row.card;
-        list[index] = DeckCard(row.id, enriched, quantity);
+        list[index] = DeckCard(
+          row.id,
+          enriched,
+          quantity,
+          alternateArt: row.alternateArt,
+        );
       }
     }
     return LocalDeck(
@@ -179,7 +199,12 @@ class LocalDeck {
     if (quantity == 0) {
       list.removeAt(index);
     } else {
-      list[index] = DeckCard(current.id, current.card, quantity);
+      list[index] = DeckCard(
+        current.id,
+        current.card,
+        quantity,
+        alternateArt: current.alternateArt,
+      );
     }
     return LocalDeck(
       id: id,
@@ -188,6 +213,33 @@ class LocalDeck {
       commanderRowId: commanderRowId,
       cards: cards,
       sideboard: list,
+    );
+  }
+
+  LocalDeck chooseArt(String rowId, MesaCardArt? alternate) {
+    final main = cards.any((row) => row.id == rowId);
+    final source = main ? cards : sideboard;
+    final index = source.indexWhere((row) => row.id == rowId);
+    if (index < 0) throw const FormatException('Carta indisponível.');
+    final row = source[index];
+    if (alternate != null && !DeckCard.canUseAlternate(row.card, alternate)) {
+      throw const FormatException('Arte de outra carta ou não confirmada.');
+    }
+    if (row.alternateArt?.image.path == alternate?.image.path) return this;
+    final next = [...source];
+    next[index] = DeckCard(
+      row.id,
+      row.card,
+      row.quantity,
+      alternateArt: alternate,
+    );
+    return LocalDeck(
+      id: id,
+      name: name,
+      revision: revision + 1,
+      cards: main ? next : cards,
+      sideboard: main ? sideboard : next,
+      commanderRowId: commanderRowId,
     );
   }
 
@@ -291,9 +343,20 @@ class DeckLibrary {
   static const storageKey = 'miaugic.decks.local.v1';
   static const maxDecks = 200;
 
+  static int _schema(List<LocalDeck> decks) {
+    if (decks.any(
+      (deck) => [...deck.cards, ...deck.sideboard].any(
+        (row) => row.alternateArt != null,
+      ),
+    )) {
+      return 3;
+    }
+    return decks.any((deck) => deck.sideboard.isNotEmpty) ? 2 : 1;
+  }
+
   static String encode(List<LocalDeck> decks) => jsonEncode({
-    // An old client rejects schema 2 instead of dropping the reserve on write.
-    'schema': decks.any((deck) => deck.sideboard.isNotEmpty) ? 2 : 1,
+    // Older clients reject newer schemas rather than dropping choices.
+    'schema': _schema(decks),
     'decks': decks.map((deck) => deck.toJson()).toList(),
   });
 
@@ -304,11 +367,11 @@ class DeckLibrary {
     }
     if (jsonDecode(raw)
         case {'schema': final int schema, 'decks': final List rows}
-        when schema == 1 || schema == 2) {
+        when schema == 1 || schema == 2 || schema == 3) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();
-      if ((schema == 2) != decks.any((deck) => deck.sideboard.isNotEmpty)) {
-        throw const FormatException('Versão da reserva inválida.');
+      if (schema != _schema(decks)) {
+        throw const FormatException('Versão dos dados locais inválida.');
       }
       if (decks.map((deck) => deck.id).toSet().length != decks.length) {
         throw const FormatException('Identidades de deck duplicadas.');
