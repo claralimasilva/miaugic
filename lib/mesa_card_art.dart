@@ -75,6 +75,58 @@ String? _catalogType(Object? value) {
   return value.trim();
 }
 
+/// Bounded canonical Oracle text, not localized printed text. An absent or
+/// invalid snapshot stays unknown; partial faces are never classified.
+class CardOracleMetadata {
+  const CardOracleMetadata._(this.text, this.faces);
+
+  final String? text;
+  final List<String> faces;
+
+  static bool _valid(Object? value) =>
+      value is String &&
+      value.length <= 4096 &&
+      !RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]').hasMatch(value);
+
+  static CardOracleMetadata? fromJson(Object? value, {String? typeLine}) {
+    if (value is! Map) return null;
+    final text = value['oracle_text'];
+    if (text != null && !_valid(text)) return null;
+    final rawFaces = value['card_faces'];
+    final faces = <String>[];
+    if (rawFaces != null) {
+      if (rawFaces is! List || rawFaces.length > 8) return null;
+      for (final face in rawFaces) {
+        if (face is! Map || !_valid(face['oracle_text'])) return null;
+        faces.add(face['oracle_text'] as String);
+      }
+    }
+    // A combined type describes the expected faces. Never classify only
+    // one half or use top-level text as a substitute for missing faces.
+    if (typeLine != null && typeLine.contains('//')) {
+      final types = typeLine.split('//');
+      if (types.any((type) => type.trim().isEmpty) ||
+          faces.length != types.length) {
+        return null;
+      }
+    }
+    if (text == null && faces.isEmpty) return null;
+    final length =
+        (text is String ? text.length : 0) +
+        faces.fold<int>(0, (sum, face) => sum + face.length);
+    if (length > 8192) return null;
+    return CardOracleMetadata._(text as String?, List.unmodifiable(faces));
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (text != null) 'oracle_text': text,
+    if (faces.isNotEmpty)
+      'card_faces': [
+        for (final face in faces) {'oracle_text': face},
+      ],
+  };
+}
+
 class MesaCardArt {
   const MesaCardArt._(
     this.name,
@@ -87,6 +139,7 @@ class MesaCardArt {
     this.typeLine,
     this.cardThumbnail,
     this.cardPreview,
+    this.oracleMetadata,
   );
 
   static MesaCardArt? fromJson(Object? value) {
@@ -108,6 +161,7 @@ class MesaCardArt {
         final row = value as Map;
         final canonical = row['catalogName'];
         final edition = row['editionName'];
+        final type = _catalogType(row['typeLine']);
         return MesaCardArt._(
           name.trim(),
           artist.trim(),
@@ -124,9 +178,10 @@ class MesaCardArt {
               ? edition.trim()
               : null,
           _catalogUuid(row['oracleId']),
-          _catalogType(row['typeLine']),
+          type,
           _catalogImage(row['cardThumbnail'], 'small'),
           _catalogImage(row['cardPreview'], 'normal'),
+          CardOracleMetadata.fromJson(row['oracleMetadata'], typeLine: type),
         );
       }
     }
@@ -137,8 +192,9 @@ class MesaCardArt {
   final String? editionName, oracleId, typeLine;
   final Uri image, source;
   final Uri? cardThumbnail, cardPreview;
+  final CardOracleMetadata? oracleMetadata;
 
-  Map<String, String> toJson() => {
+  Map<String, Object> toJson() => {
     'name': name,
     if (catalogName != name) 'catalogName': catalogName,
     if (editionName case final edition?) 'editionName': edition,
@@ -150,7 +206,24 @@ class MesaCardArt {
     if (cardThumbnail case final thumbnail?)
       'cardThumbnail': thumbnail.toString(),
     if (cardPreview case final preview?) 'cardPreview': preview.toString(),
+    if (oracleMetadata case final metadata?)
+      'oracleMetadata': metadata.toJson(),
   };
+
+  // Enrich only the missing metadata; preserve the selected printing and art.
+  MesaCardArt withOracleMetadata(CardOracleMetadata metadata) => MesaCardArt._(
+    name,
+    artist,
+    image,
+    source,
+    catalogName,
+    editionName,
+    oracleId,
+    typeLine,
+    cardThumbnail,
+    cardPreview,
+    metadata,
+  );
 }
 
 class MesaArtSearchProblem implements Exception {
@@ -361,7 +434,11 @@ class MesaArtSearch {
     }
   }
 
-  Future<List<MesaCardArt>> search(String text, {bool catalog = false}) async {
+  Future<List<MesaCardArt>> search(
+    String text, {
+    bool catalog = false,
+    bool includeOracleText = false,
+  }) async {
     final name = text
         .trim()
         .replaceAll(RegExp(r'[\x00-\x1f"\\]'), ' ')
@@ -370,7 +447,11 @@ class MesaArtSearch {
     if (name.runes.length < 2 || name.runes.length > 80) {
       throw const MesaArtSearchProblem('Digite de 2 a 80 caracteres do nome.');
     }
-    final key = '${catalog ? 'catalog' : 'art'}:${name.toLowerCase()}';
+    final retainOracle = catalog && includeOracleText;
+    final scope = retainOracle
+        ? 'catalog-oracle'
+        : (catalog ? 'catalog' : 'art');
+    final key = '$scope:${name.toLowerCase()}';
     final now = _now();
     final cached = _cache.remove(key);
     if (cached != null &&
@@ -403,7 +484,11 @@ class MesaArtSearch {
     });
     _nextRequest = now.add(const Duration(milliseconds: 150));
     final future = () async {
-      final first = await _search(uri, exactName: catalog ? name : null);
+      final first = await _search(
+        uri,
+        exactName: catalog ? name : null,
+        retainOracle: retainOracle,
+      );
       if (!catalog || first.isNotEmpty || catalogName != name) return first;
 
       // A manual miss can be retried once with the Portuguese-only syntax.
@@ -415,7 +500,7 @@ class MesaArtSearch {
         'unique': 'cards',
       });
       _nextRequest = _now().add(const Duration(milliseconds: 150));
-      return _search(portuguese, exactName: name);
+      return _search(portuguese, exactName: name, retainOracle: retainOracle);
     }();
     _pending = future;
     _pendingKey = key;
@@ -433,6 +518,7 @@ class MesaArtSearch {
   Future<List<MesaCardArt>> _search(
     Uri uri, {
     String? exactName,
+    bool retainOracle = false,
     Duration timeout = const Duration(seconds: 12),
   }) async {
     final response = await _get(uri, const {
@@ -487,6 +573,7 @@ class MesaArtSearch {
             if (exactName != null) 'editionName': row['set_name'],
             if (exactName != null) 'oracleId': row['oracle_id'],
             if (exactName != null) 'typeLine': row['type_line'],
+            if (retainOracle) 'oracleMetadata': row,
           });
           if (art == null) continue;
           if (match != null && row['lang'] == 'pt') {

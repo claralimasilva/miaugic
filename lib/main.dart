@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'app_update.dart';
 import 'cards_page.dart';
+import 'decks_page.dart';
 import 'mesa_card_art.dart';
 import 'mesa_page.dart';
 import 'rules_page.dart';
@@ -84,6 +85,7 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   static const _cardsTab = 0;
   static const _mesaTab = 1;
   static const _rulesTab = 2;
+  static const _decksTab = 3;
   int _tab = _mesaTab;
   final _updater = MiaugicAppUpdater();
   final _updateCheck = GlobalKey<MiaugicUpdateCheckState>();
@@ -259,6 +261,7 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
                 fullTable: fullTable,
               ),
               MiaugicRulesPage(onOpenOfficialRules: _openSource),
+              MiaugicDecksPage(search: widget.cardSearch),
             ],
           ),
           bottomNavigationBar: fullTable
@@ -283,6 +286,12 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
                       icon: Icon(Icons.menu_book_outlined),
                       selectedIcon: Icon(Icons.menu_book_rounded),
                       label: 'Regras',
+                    ),
+                    NavigationDestination(
+                      key: ValueKey(_decksTab),
+                      icon: Icon(Icons.collections_bookmark_outlined),
+                      selectedIcon: Icon(Icons.collections_bookmark_rounded),
+                      label: 'Decks',
                     ),
                   ],
                 ),
