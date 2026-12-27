@@ -99,7 +99,10 @@ void main() {
       );
       await _tap(tester, trophy);
       final results = find.text('Resultados das partidas');
-      expect(find.text('Maju é o único jogador não eliminado.'), findsOneWidget);
+      expect(
+        find.text('Maju é o único jogador não eliminado.'),
+        findsOneWidget,
+      );
       expect(
         find.text('Comandante: Comandante A + Comandante B'),
         findsOneWidget,
