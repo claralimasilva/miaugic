@@ -127,6 +127,46 @@ class CardOracleMetadata {
   };
 }
 
+/// Optional snapshot of catalog statistics, never inferred from Oracle text.
+class CardAnalysisMetadata {
+  const CardAnalysisMetadata._(this.manaValue, this.colors, this.colorIdentity);
+
+  final double? manaValue;
+  final List<String>? colors;
+  final List<String>? colorIdentity;
+
+  static const _colors = {'W', 'U', 'B', 'R', 'G'};
+
+  static List<String>? _readColors(Object? value) {
+    if (value is! List ||
+        value.length > _colors.length ||
+        value.any((color) => color is! String || !_colors.contains(color)) ||
+        value.toSet().length != value.length) {
+      return null;
+    }
+    return List<String>.unmodifiable(value.cast<String>());
+  }
+
+  static CardAnalysisMetadata? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final raw = value['cmc'];
+    // Finite numeric values only; the generous cap guards corrupted snapshots.
+    final mana = raw is num && raw.isFinite && raw >= 0 && raw <= 100000
+        ? raw.toDouble()
+        : null;
+    final colors = _readColors(value['colors']);
+    final identity = _readColors(value['color_identity']);
+    if (mana == null && colors == null && identity == null) return null;
+    return CardAnalysisMetadata._(mana, colors, identity);
+  }
+
+  Map<String, Object> toJson() => {
+    if (manaValue case final value?) 'cmc': value,
+    if (colors case final value?) 'colors': value,
+    if (colorIdentity case final value?) 'color_identity': value,
+  };
+}
+
 class MesaCardArt {
   const MesaCardArt._(
     this.name,
@@ -140,6 +180,7 @@ class MesaCardArt {
     this.cardThumbnail,
     this.cardPreview,
     this.oracleMetadata,
+    this.analysisMetadata,
   );
 
   static MesaCardArt? fromJson(Object? value) {
@@ -182,6 +223,7 @@ class MesaCardArt {
           _catalogImage(row['cardThumbnail'], 'small'),
           _catalogImage(row['cardPreview'], 'normal'),
           CardOracleMetadata.fromJson(row['oracleMetadata'], typeLine: type),
+          CardAnalysisMetadata.fromJson(row['analysisMetadata']),
         );
       }
     }
@@ -193,6 +235,7 @@ class MesaCardArt {
   final Uri image, source;
   final Uri? cardThumbnail, cardPreview;
   final CardOracleMetadata? oracleMetadata;
+  final CardAnalysisMetadata? analysisMetadata;
 
   Map<String, Object> toJson() => {
     'name': name,
@@ -208,6 +251,8 @@ class MesaCardArt {
     if (cardPreview case final preview?) 'cardPreview': preview.toString(),
     if (oracleMetadata case final metadata?)
       'oracleMetadata': metadata.toJson(),
+    if (analysisMetadata case final metadata?)
+      'analysisMetadata': metadata.toJson(),
   };
 
   // Enrich only the missing metadata; preserve the selected printing and art.
@@ -223,6 +268,7 @@ class MesaCardArt {
     cardThumbnail,
     cardPreview,
     metadata,
+    analysisMetadata,
   );
 }
 
@@ -598,7 +644,10 @@ class MesaArtSearch {
             if (exactName != null) 'editionName': row['set_name'],
             if (exactName != null) 'oracleId': row['oracle_id'],
             if (exactName != null) 'typeLine': row['type_line'],
-            if (retainOracle) 'oracleMetadata': row,
+            if (retainOracle) ...{
+              'oracleMetadata': row,
+              'analysisMetadata': row,
+            },
           });
           if (art == null) continue;
           if (match != null && row['lang'] == 'pt') {

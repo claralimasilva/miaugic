@@ -1,32 +1,15 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'card_favorites.dart';
 import 'card_functional_roles.dart';
+import 'deck_analysis.dart';
+import 'deck_analysis_panel.dart';
 import 'deck_library.dart';
 import 'deck_import.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
 import 'myp_cards_popup.dart';
-
-const _roleLabels = {
-  'ramp': 'Ramp',
-  'draw': 'Compra de cartas',
-  'counter': 'Anulação',
-  'removal': 'Remoção',
-  'wipe': 'Remoção global',
-  'tutor': 'Tutor',
-  'protect': 'Proteção',
-  'recursion': 'Recursão',
-  'gravehate': 'Controle de cemitério',
-  'discard': 'Descarte',
-  'tokens': 'Fichas',
-  'burn': 'Dano direto',
-  'lifegain': 'Ganho de vida',
-  'wheel': 'Renovação de mão',
-  'cost': 'Redução de custo',
-  'stax': 'Stax',
-  'win': 'Condição de vitória',
-};
 
 class MiaugicDecksPage extends StatefulWidget {
   const MiaugicDecksPage({
@@ -55,6 +38,14 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   String? _selected;
   bool _busy = true;
   bool _loadFailed = false;
+  bool _grid = false;
+  int _rows = 3;
+  int _columns = 3;
+  bool _densityLoaded = false;
+  bool _savingDensity = false;
+  final _collapsedSections = <String>{};
+  final _expandedRoleSections = <String>{};
+  static const _densityKey = 'miaugic.deck_view.v1';
   late final _catalog = widget.search ?? MesaArtSearch();
   late final _importCatalog = widget.importCatalog ?? DeckImportCatalog();
 
@@ -69,6 +60,69 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   void initState() {
     super.initState();
     _load();
+    _loadDensity();
+  }
+
+  Future<void> _loadDensity() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_densityKey);
+      final parts = raw?.split(':');
+      if (!mounted) return;
+      setState(() {
+        if (parts != null && parts.length == 3) {
+          final rows = int.tryParse(parts[1]);
+          final columns = int.tryParse(parts[2]);
+          if ((parts.first == 'grid' || parts.first == 'list') &&
+              rows != null &&
+              rows >= 2 &&
+              rows <= 6 &&
+              columns != null &&
+              columns >= 1 &&
+              columns <= 5) {
+            _grid = parts.first == 'grid';
+            _rows = rows;
+            _columns = columns;
+          }
+        }
+        _densityLoaded = true;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _densityLoaded = true);
+        _message('Não foi possível ler a visualização salva.');
+      }
+    }
+  }
+
+  Future<void> _setDensity({bool? grid, int? rows, int? columns}) async {
+    if (!_densityLoaded || _savingDensity) return;
+    final nextGrid = grid ?? _grid;
+    final nextRows = rows ?? _rows;
+    final nextColumns = columns ?? _columns;
+    if (nextGrid == _grid && nextRows == _rows && nextColumns == _columns) {
+      return;
+    }
+    setState(() => _savingDensity = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = await prefs.setString(
+        _densityKey,
+        '${nextGrid ? 'grid' : 'list'}:$nextRows:$nextColumns',
+      );
+      if (!saved) throw StateError('View preference not saved');
+      if (mounted) {
+        setState(() {
+          _grid = nextGrid;
+          _rows = nextRows;
+          _columns = nextColumns;
+        });
+      }
+    } catch (_) {
+      _message('Não foi possível salvar a visualização.');
+    } finally {
+      if (mounted) setState(() => _savingDensity = false);
+    }
   }
 
   Future<void> _load() async {
@@ -222,11 +276,49 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
-  Future<void> _cardDetails(DeckCard row) async {
+  Future<void> _cardDetails(LocalDeck deck, DeckCard selected, {bool reserve = false}) async {
     final open = widget.open;
+    var working = false;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (_) => StatefulBuilder(
+        builder: (dialogContext, update) {
+          final live = _deck;
+          final rows = live != null && live.id == deck.id
+              ? (reserve ? live.sideboard : live.cards)
+              : const <DeckCard>[];
+          DeckCard? found;
+          for (final candidate in rows) {
+            if (candidate.id == selected.id) found = candidate;
+          }
+          final row = found;
+          if (row == null || live == null || _loadFailed) {
+            return AlertDialog(
+              title: const Text('Carta indisponível'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Fechar'),
+                ),
+              ],
+            );
+          }
+          final locked = working || _busy;
+          Future<void> edit(Future<void> Function() action) async {
+            if (working || _busy || _loadFailed ||
+                _deck?.id != live.id || _deck?.revision != live.revision) {
+              return;
+            }
+            update(() => working = true);
+            try {
+              await action();
+            } finally {
+              if (dialogContext.mounted) {
+                update(() => working = false);
+              }
+            }
+          }
+          return AlertDialog(
         title: Text(row.card.name),
         content: SizedBox(
           width: 360,
@@ -236,7 +328,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
-                  height: 160,
+                  height: (MediaQuery.sizeOf(dialogContext).height * .42)
+                      .clamp(180.0, 360.0)
+                      .toDouble(),
                   child: Center(
                     child: _deckArtPreview(
                       row.displayedArt,
@@ -251,6 +345,56 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     'Arte escolhida separadamente da edição da carta.',
                   ),
                 const SizedBox(height: 8),
+                _roleDetails(row.functionalRoles),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: 'Remover uma cópia de ${row.card.name}',
+                      onPressed: locked
+                          ? null
+                          : () => edit(() => reserve
+                              ? _changeReserve(live, row, -1)
+                              : _change(live, row.card, -1)),
+                      icon: const Icon(Icons.remove_circle_outline),
+                    ),
+                    Text('${row.quantity}'),
+                    IconButton(
+                      tooltip: 'Adicionar uma cópia de ${row.card.name}',
+                      onPressed: locked
+                          ? null
+                          : () => edit(() => reserve
+                              ? _changeReserve(live, row, 1)
+                              : _change(live, row.card, 1)),
+                      icon: const Icon(Icons.add_circle_outline),
+                    ),
+                    if (!reserve)
+                      TextButton(
+                        onPressed: locked
+                            ? null
+                            : () => edit(() => _replace(
+                                live.chooseCommander(
+                                  live.commanderRowId == row.id ? null : row.id,
+                                ),
+                              )),
+                        child: Text(
+                          live.commanderRowId == row.id
+                              ? 'Tirar comandante'
+                              : 'Definir comandante',
+                        ),
+                      ),
+                    TextButton.icon(
+                      onPressed: locked
+                          ? null
+                          : () => edit(() => _chooseArt(live, row)),
+                      icon: const Icon(Icons.image_outlined),
+                      label: Text(row.alternateArt == null
+                          ? 'Outras artes'
+                          : 'Arte escolhida'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 const Text('Preços da carta original'),
                 LayoutBuilder(
                   builder: (_, bounds) {
@@ -264,7 +408,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         SizedBox(
                           width: width,
                           child: OutlinedButton(
-                            onPressed: open == null
+                            onPressed: locked || open == null
                                 ? null
                                 : () => showMypCardsPopup(
                                     dialogContext,
@@ -277,7 +421,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         SizedBox(
                           width: width,
                           child: OutlinedButton(
-                            onPressed: open == null
+                            onPressed: locked || open == null
                                 ? null
                                 : () => showDialog<void>(
                                     context: dialogContext,
@@ -315,6 +459,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             child: const Text('Fechar'),
           ),
         ],
+          );
+        },
       ),
     );
   }
@@ -330,7 +476,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(row.card.name, style: Theme.of(context).textTheme.titleMedium),
+          InkWell(
+            onTap: _busy ? null : () => _cardDetails(deck, row, reserve: reserve),
+            child: Text(row.card.name, style: Theme.of(context).textTheme.titleMedium),
+          ),
           if (row.card.editionName case final edition?) Text(edition),
           if (row.card.typeLine case final type?) Text(type),
           Wrap(
@@ -344,25 +493,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 ),
               ),
               TextButton.icon(
-                onPressed: _busy ? null : () => _cardDetails(row),
+                onPressed: _busy ? null : () => _cardDetails(deck, row, reserve: reserve),
                 icon: const Icon(Icons.info_outline),
                 label: const Text('Detalhes e preços'),
               ),
             ],
           ),
-          if (roles == null)
-            const Text('Funções: sem dados')
-          else if (roles.isEmpty)
-            const Text('Funções: nenhuma identificada')
-          else
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                for (final role in roles)
-                  Chip(label: Text(_roleLabels[role] ?? role)),
-              ],
-            ),
+          _roleDetails(roles),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
@@ -406,6 +543,19 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       ),
     ),
   );
+
+  Widget _roleDetails(List<String>? roles) {
+    if (roles == null) return const Text('Funções: sem dados');
+    if (roles.isEmpty) return const Text('Funções: nenhuma identificada');
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        for (final role in roles)
+          Chip(label: Text(deckAnalysisRoleLabels[role] ?? role)),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -474,9 +624,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     final rolesByRow = {
       for (final row in deck.cards) row.id: row.functionalRoles,
     };
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
+    final heading = <Widget>[
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
@@ -507,8 +655,22 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           icon: const Icon(Icons.edit_outlined),
           label: const Text('Renomear deck'),
         ),
+        OutlinedButton.icon(
+          key: const Key('deck-analysis-open'),
+          onPressed: _busy ? null : () => _showAnalysis(deck),
+          icon: const Icon(Icons.bar_chart),
+          label: const Text('Análise do deck'),
+        ),
         if (_busy) const LinearProgressIndicator(),
-        if (deck.cards.isNotEmpty) _roleSummary(deck, rolesByRow),
+        _viewSettings(),
+        if (deck.cards.isNotEmpty) _roleSummary(deck),
+    ];
+    if (_grid) return _gridView(deck, heading);
+    return ListView(
+      key: PageStorageKey<String>('deck-list-${deck.id}'),
+      padding: const EdgeInsets.all(16),
+      children: [
+        ...heading,
         if (commander != null) ...[
           const SizedBox(height: 12),
           Text('Comandante', style: Theme.of(context).textTheme.titleLarge),
@@ -521,53 +683,393 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 FavoriteCardType.of(row.card) == category,
           ))
             _category(deck, category, rolesByRow),
-        if (deck.sideboard.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(
+        if (deck.sideboard.isNotEmpty)
+          _listSection(
+            deck,
+            'reserve',
             'Reserva (${deck.sideboardCount})',
-            style: Theme.of(context).textTheme.titleLarge,
+            [
+              for (final row in _sortedRows(deck.sideboard))
+                _row(deck, row, row.functionalRoles, reserve: true),
+            ],
           ),
-          for (final row in deck.sideboard)
-            _row(deck, row, row.functionalRoles, reserve: true),
-        ],
         if (deck.cards.isEmpty)
           const Text('Adicione cartas do catálogo para montar seu deck.'),
       ],
     );
   }
 
-  Widget _roleSummary(LocalDeck deck, Map<String, List<String>?> rolesByRow) {
-    final counts = <String, int>{};
-    var unknown = 0;
-    for (final row in deck.cards) {
-      final roles = rolesByRow[row.id];
-      if (roles == null) {
-        unknown += row.quantity;
-        continue;
+  Widget _viewSettings() {
+    final enabled = _densityLoaded && !_savingDensity;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Visualização'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            ChoiceChip(
+              label: const Text('Lista por nome'),
+              selected: !_grid,
+              onSelected: enabled ? (_) => _setDensity(grid: false) : null,
+            ),
+            ChoiceChip(
+              label: const Text('Grade de cartas'),
+              selected: _grid,
+              onSelected: enabled ? (_) => _setDensity(grid: true) : null,
+            ),
+          ],
+        ),
+        if (_grid)
+          Wrap(
+            spacing: 16,
+            runSpacing: 4,
+            children: [
+              DropdownButton<int>(
+                key: const Key('deck-grid-rows'),
+                value: _rows,
+                onChanged: enabled ? (value) => _setDensity(rows: value) : null,
+                items: [
+                  for (var value = 2; value <= 6; value++)
+                    DropdownMenuItem(value: value, child: Text('$value linhas')),
+                ],
+              ),
+              DropdownButton<int>(
+                key: const Key('deck-grid-columns'),
+                value: _columns,
+                onChanged: enabled
+                    ? (value) => _setDensity(columns: value)
+                    : null,
+                items: [
+                  for (var value = 1; value <= 5; value++)
+                    DropdownMenuItem(value: value, child: Text('$value colunas')),
+                ],
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  List<DeckCard> _sortedRows(Iterable<DeckCard> rows) => rows.toList()
+    ..sort((a, b) {
+      final name = a.card.name.toLowerCase().compareTo(b.card.name.toLowerCase());
+      return name == 0 ? a.id.compareTo(b.id) : name;
+    });
+
+  Widget _gridView(LocalDeck deck, List<Widget> heading) => LayoutBuilder(
+    builder: (context, viewport) {
+      const gap = 8.0;
+      final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+      final width = (viewport.maxWidth - 32).clamp(1.0, double.infinity);
+      final columns = ((width + gap) / (72 * scale + gap))
+          .floor()
+          .clamp(1, _columns)
+          .toInt();
+      final minHeight = 96 + 28 * scale;
+      final rows = ((viewport.maxHeight + gap) / (minHeight + gap))
+          .floor()
+          .clamp(1, _rows)
+          .toInt();
+      final extent = ((viewport.maxHeight - gap * (rows - 1)) / rows)
+          .clamp(minHeight, double.infinity)
+          .toDouble();
+      final delegate = SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        mainAxisExtent: extent,
+        mainAxisSpacing: gap,
+        crossAxisSpacing: gap,
+      );
+
+      List<Widget> group(
+        String name,
+        String id,
+        List<DeckCard> entries, {
+        bool reserve = false,
+        bool commander = false,
+      }) {
+        final key = '${deck.id}:$id';
+        final expanded = commander || !_collapsedSections.contains(key);
+        final sorted = _sortedRows(entries);
+        return [
+          SliverToBoxAdapter(
+            child: commander
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 8),
+                    child: Text(name, style: Theme.of(context).textTheme.titleLarge),
+                  )
+                : ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(name),
+                    trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+                    onTap: () => setState(() {
+                      if (expanded) {
+                        _collapsedSections.add(key);
+                      } else {
+                        _collapsedSections.remove(key);
+                      }
+                    }),
+                  ),
+          ),
+          if (expanded)
+            SliverGrid(
+              key: ValueKey('deck-grid-section-$key'),
+              gridDelegate: delegate,
+              delegate: SliverChildBuilderDelegate(
+                (_, index) => _gridCard(
+                  deck,
+                  sorted[index],
+                  reserve: reserve,
+                  commander: commander,
+                ),
+                childCount: sorted.length,
+              ),
+            ),
+        ];
       }
-      for (final role in roles) {
-        counts[role] = (counts[role] ?? 0) + row.quantity;
+
+      List<Widget> categoryGroup(FavoriteCardType category) {
+        final entries = deck.cards.where((row) =>
+            row.id != deck.commanderRowId &&
+            FavoriteCardType.of(row.card) == category).toList();
+        if (entries.isEmpty) return [];
+        final count = entries.fold<int>(0, (sum, row) => sum + row.quantity);
+        return group('${category.label} ($count)', category.name, entries);
       }
-    }
-    return ExpansionTile(
-      key: const ValueKey('deck-functional-roles'),
-      title: const Text('Funções estimadas'),
-      subtitle: Text('$unknown ${unknown == 1 ? 'carta' : 'cartas'} sem dados'),
+
+      final commander = deck.commander;
+      return CustomScrollView(
+        key: PageStorageKey<String>('deck-grid-${deck.id}'),
+        cacheExtent: 0,
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ...heading,
+                  if (rows != _rows || columns != _columns)
+                    Text('Nesta tela: $rows linhas × $columns colunas'),
+                ],
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            sliver: SliverMainAxisGroup(
+              slivers: [
+                if (commander != null)
+                  ...group('Comandante', 'commander', [commander], commander: true),
+                for (final category in FavoriteCardType.values)
+                  ...categoryGroup(category),
+                if (deck.sideboard.isNotEmpty)
+                  ...group(
+                    'Reserva (${deck.sideboardCount})',
+                    'reserve',
+                    deck.sideboard,
+                    reserve: true,
+                  ),
+                if (deck.cards.isEmpty)
+                  const SliverToBoxAdapter(
+                    child: Text('Adicione cartas do catálogo para montar seu deck.'),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _gridCard(
+    LocalDeck deck,
+    DeckCard row, {
+    required bool reserve,
+    required bool commander,
+  }) {
+    final action = _busy
+        ? null
+        : () => _cardDetails(deck, row, reserve: reserve);
+    final theme = Theme.of(context);
+    final textStyle = theme.textTheme.labelSmall;
+    return Semantics(
+      key: ValueKey('deck-grid-card-${row.id}'),
+      label: '${row.card.name}, ${row.quantity} cópias',
+      button: true,
+      enabled: action != null,
+      onTap: action,
+      excludeSemantics: true,
+      child: Card(
+        margin: EdgeInsets.zero,
+        color: commander ? theme.colorScheme.secondaryContainer : null,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          excludeFromSemantics: true,
+          onTap: action,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Column(
+              children: [
+                Expanded(
+                  child: Center(
+                    child: AspectRatio(
+                      aspectRatio: 63 / 88,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: _deckArtPreview(
+                          row.displayedArt,
+                          widget.artPreviewBuilder,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Text(
+                  row.card.name,
+                  style: textStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text('×${row.quantity}', style: textStyle, maxLines: 1),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _roleSummary(LocalDeck deck) {
+    final summary = analyzeDeck(deck).active;
+    final unknown = summary.unknownRoles;
+    final roles = cardFunctionalRoleKeys
+        .where((role) => summary.roleCount(role) > 0);
+    final expanded = _expandedRoleSections.contains(deck.id);
+    return _drawer(
+      key: ValueKey('deck-functional-roles-${deck.id}'),
+      expanded: expanded,
+      toggle: () => setState(() {
+        if (expanded) {
+          _expandedRoleSections.remove(deck.id);
+        } else {
+          _expandedRoleSections.add(deck.id);
+        }
+      }),
+      title: 'Funções estimadas',
+      subtitle: '$unknown ${unknown == 1 ? 'carta' : 'cartas'} sem dados',
       children: [
         const Text(
           'Classificação local aproximada. Uma carta pode ter várias funções.',
         ),
-        if (counts.isEmpty) const Text('Nenhuma função identificada.'),
-        for (final role in cardFunctionalRoleKeys)
-          if (counts.containsKey(role))
-            ListTile(
-              dense: true,
-              title: Text(_roleLabels[role] ?? role),
-              trailing: Text('${counts[role]}'),
-            ),
+        if (roles.isEmpty) const Text('Nenhuma função identificada.'),
+        for (final role in roles)
+          ListTile(
+            dense: true,
+            title: Text(deckAnalysisRoleLabels[role] ?? role),
+            trailing: Text('${summary.roleCount(role)}'),
+            onTap: _busy ? null : () => _showRoleCards(deck, role),
+          ),
       ],
     );
   }
+
+  Future<void> _showRoleCards(LocalDeck deck, String role) async {
+    final entry = await showDeckAnalysisRoleCards(
+      context,
+      role,
+      analyzeDeck(deck).active,
+    );
+    if (!mounted || entry == null) return;
+    await _openAnalysisCard(deck, entry);
+  }
+
+  Future<void> _showAnalysis(LocalDeck deck) => showDeckAnalysis(
+    context,
+    deck,
+    openCard: (entry) => _openAnalysisCard(deck, entry),
+  );
+
+  Future<void> _openAnalysisCard(
+    LocalDeck deck,
+    DeckAnalysisEntry entry,
+  ) async {
+    final live = _deck;
+    if (!mounted ||
+        live == null ||
+        live.id != deck.id ||
+        live.revision != deck.revision ||
+        _busy ||
+        _loadFailed) {
+      return;
+    }
+    final reserve = entry.area == DeckAnalysisArea.reserve;
+    final rows = reserve ? live.sideboard : live.cards;
+    for (final row in rows) {
+      if (row.id == entry.row.id) {
+        await _cardDetails(live, row, reserve: reserve);
+        return;
+      }
+    }
+  }
+
+  Widget _listSection(
+    LocalDeck deck,
+    String id,
+    String title,
+    List<Widget> children,
+  ) {
+    final key = '${deck.id}:$id';
+    final expanded = !_collapsedSections.contains(key);
+    return _drawer(
+      key: ValueKey('deck-list-section-$key'),
+      expanded: expanded,
+      toggle: () => setState(() {
+        if (expanded) {
+          _collapsedSections.add(key);
+        } else {
+          _collapsedSections.remove(key);
+        }
+      }),
+      title: title,
+      children: children,
+    );
+  }
+
+  // State belongs to the deck/section, not a lazily recycled ExpansionTile.
+  // Using one controlled source also prevents list and grid from disagreeing.
+  Widget _drawer({
+    required Key key,
+    required bool expanded,
+    required VoidCallback toggle,
+    required String title,
+    String? subtitle,
+    required List<Widget> children,
+  }) => Column(
+    key: key,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ListTile(
+        title: Text(title),
+        subtitle: subtitle == null ? null : Text(subtitle),
+        trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+        onTap: toggle,
+      ),
+      AnimatedSize(
+        duration: MediaQuery.of(context).disableAnimations
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+        alignment: Alignment.topCenter,
+        child: expanded
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              )
+            : const SizedBox.shrink(),
+      ),
+    ],
+  );
 
   Widget _category(
     LocalDeck deck,
@@ -582,11 +1084,14 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         )
         .toList();
     final count = rows.fold<int>(0, (total, row) => total + row.quantity);
-    return ExpansionTile(
-      key: ValueKey(category),
-      initiallyExpanded: true,
-      title: Text('${category.label} ($count)'),
-      children: [for (final row in rows) _row(deck, row, rolesByRow[row.id])],
+    return _listSection(
+      deck,
+      category.name,
+      '${category.label} ($count)',
+      [
+        for (final row in _sortedRows(rows))
+          _row(deck, row, rolesByRow[row.id]),
+      ],
     );
   }
 }
@@ -599,6 +1104,7 @@ Widget _deckArtPreview(
     Image.network(
       (art.cardPreview ?? art.image).toString(),
       fit: BoxFit.contain,
+      gaplessPlayback: true,
       cacheWidth: 360,
       errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
     );
