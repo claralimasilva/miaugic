@@ -17,6 +17,7 @@ import 'mesa_history.dart';
 import 'mesa_zero_life.dart';
 import 'mesa_layout.dart';
 import 'mesa_results.dart';
+import 'mesa_recent_uses.dart';
 import 'mesa_results_backup.dart';
 import 'mesa_seat_profiles.dart';
 import 'mesa_session.dart';
@@ -77,6 +78,12 @@ class _Player {
   final int poison;
   final Map<String, int> damage;
 
+  bool get lostToCommander => hasLethalMesaCommanderDamage(damage);
+  bool get isEliminated => life <= 0 || lostToCommander;
+
+  // The session tracker treats eliminated seats as zero without altering life.
+  int get sessionLife => isEliminated ? 0 : life;
+
   Map<String, Object> toJson() => {
     'life': life,
     'poison': poison,
@@ -124,6 +131,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _undoEvents = <MesaHistoryEntry?>[];
   final _history = MesaHistory();
   final _results = MesaMatchResults();
+  final _recent = <MesaRecentUse>[];
+  final _activeDecks = <int, MesaDeckChoice>{};
+
+  void _pruneRecent() {
+    final ids = _results.newestFirst.map((result) => result.id).toSet();
+    _recent.removeWhere((use) => !ids.contains(use.matchId));
+  }
+
   final _cloud = _supportsResultsBackup ? configuredVictoryCloud() : null;
 
   ValueListenable<Object>? get ligaMagicAccountScope =>
@@ -148,6 +163,32 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   final _playerNames = List<String?>.filled(6, null);
+  List<int> _seatOrder = List.generate(6, (index) => index);
+
+  int _playerAtSlot(int slot) => _seatOrder
+      .where((player) => player < _table.players.length)
+      .elementAt(slot);
+
+  void _swapPlayers(int first, int second) {
+    if (first == second ||
+        first < 0 ||
+        second < 0 ||
+        first >= _table.players.length ||
+        second >= _table.players.length) {
+      return;
+    }
+    final a = _seatOrder.indexOf(first);
+    final b = _seatOrder.indexOf(second);
+    setState(() {
+      _seatOrder[a] = second;
+      _seatOrder[b] = first;
+      _artToolsSeat = null;
+    });
+    // Only the visual permutation changes. History, damage sources, undo and
+    // session rank continue referring to the original logical player seats.
+    _persist();
+  }
+
   bool _matchFinished = false;
   bool _sessionManaged = false;
   DateTime? _sessionStartedAt;
@@ -242,6 +283,27 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         final data = jsonDecode(raw) as Map<String, dynamic>;
         table = _Table.fromJson(data['table']);
         _results.restore(data['results']);
+        if (data['recentUses'] case final List rows) {
+          _recent.addAll(rows.take(1200).map(MesaRecentUse.fromJson).nonNulls);
+          _pruneRecent();
+        }
+        if (data['activeDecks'] case final Map decks) {
+          for (final entry in decks.entries) {
+            final seat = int.tryParse(entry.key.toString());
+            final value = entry.value;
+            if (seat != null &&
+                seat >= 0 &&
+                seat < 6 &&
+                value is Map &&
+                value['id'] is String &&
+                value['label'] is String) {
+              _activeDecks[seat] = (
+                id: value['id'] as String,
+                label: value['label'] as String,
+              );
+            }
+          }
+        }
         _matchFinished =
             data['matchFinished'] == true ||
             _results.newestFirst.any(
@@ -258,7 +320,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           for (final seat in savedSeats.whereType<int>()) {
             if (seat >= 0 &&
                 seat < table.players.length &&
-                table.players[seat].life <= 0 &&
+                table.players[seat].isEliminated &&
                 !_sessionEliminations.contains(seat)) {
               _sessionEliminations.add(seat);
             }
@@ -285,6 +347,13 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               int.tryParse(result.id.substring(5)) ?? 0,
             );
           }
+        }
+        final rawOrder = data['seatOrder'];
+        if (rawOrder is List &&
+            rawOrder.length == 6 &&
+            rawOrder.every((item) => item is int && item >= 0 && item < 6) &&
+            rawOrder.toSet().length == 6) {
+          _seatOrder = rawOrder.cast<int>().toList();
         }
         _layoutId = mesaLayoutFor(
           table.players.length,
@@ -359,6 +428,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   void _persist() {
+    _pruneRecent();
     final snapshot = jsonEncode({
       'table': _table.toJson(),
       'matchSequence': _matchSequence,
@@ -369,7 +439,16 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         'sessionStartedAt': _sessionStartedAt!.toUtc().toIso8601String(),
       if (_sessionActive) 'eliminatedSeats': _sessionEliminations,
       'results': _results.toJson(),
+      'recentUses': _recent.map((use) => use.toJson()).toList(),
+      'activeDecks': {
+        for (final entry in _activeDecks.entries)
+          entry.key.toString(): {
+            'id': entry.value.id,
+            'label': entry.value.label,
+          },
+      },
       'layout': _layoutId,
+      'seatOrder': _seatOrder,
       'seatArt': {
         for (final entry in _seatArt.entries)
           entry.key.toString(): entry.value.toJson(),
@@ -436,8 +515,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     if (!_sessionActive) return;
     updateMesaSessionEliminations(
       _sessionEliminations,
-      [for (final player in previous.players) player.life],
-      [for (final player in next.players) player.life],
+      [for (final player in previous.players) player.sessionLife],
+      [for (final player in next.players) player.sessionLife],
     );
   }
 
@@ -542,18 +621,25 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   Future<void> _renameSeat(int seat) async {
     final input = await showDialog<String>(
       context: context,
-      builder: (_) => _SeatNameDialog(seat: seat, name: _playerNames[seat]),
+      builder: (_) => _SeatNameDialog(
+        seat: seat,
+        name: _playerNames[seat],
+        recentNames: mesaRecentNames(_results.newestFirst),
+      ),
     );
     if (!mounted || input == null) return;
     final name = normalizeMesaPlayerName(input);
     if (_playerNames[seat] == name) return;
-    setState(() => _playerNames[seat] = name);
+    setState(() {
+      _playerNames[seat] = name;
+      _activeDecks.remove(seat);
+    });
     _persist();
   }
 
   List<int> get _survivors => [
     for (var seat = 0; seat < _table.players.length; seat++)
-      if (_table.players[seat].life > 0) seat,
+      if (!_table.players[seat].isEliminated) seat,
   ];
 
   String? _commanderFromArt(int seat) {
@@ -598,6 +684,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           art: _seatArt,
           partners: _partnerArt,
           partnerSeats: _partnerSeats,
+          results: _results.newestFirst,
+          recent: List.of(_recent),
         ),
       );
     } finally {
@@ -622,6 +710,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       _undo.clear();
       _undoEvents.clear();
       _playerNames.setAll(0, selected.names);
+      _activeDecks
+        ..clear()
+        ..addAll(selected.decks);
       _seatArt
         ..clear()
         ..addAll(selected.art);
@@ -659,10 +750,10 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         title: const Text('Confirmar resultado?'),
         content: Text(
           endedEarly
-              ? 'Ainda há jogadores com vida. Encerrar e salvar sem vencedor?'
+              ? 'Ainda há jogadores na partida. Encerrar e salvar sem vencedor?'
               : winner == null
-              ? 'Todos estão sem vida. Registrar empate?'
-              : '${_displayName(winner)} foi o único jogador com vida. '
+              ? 'Todos foram eliminados. Registrar empate?'
+              : '${_displayName(winner)} foi o único jogador não eliminado. '
                     'Comandante: ${commanders[winner] ?? 'Sem fundo escolhido'}.',
         ),
         actions: [
@@ -709,6 +800,23 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     );
     if (!_results.record(result)) return;
     setState(() {
+      for (var seat = 0; seat < names.length; seat++) {
+        final name = normalizeMesaPlayerName(names[seat]);
+        if (name == null) continue;
+        _recent.add(
+          MesaRecentUse(
+            matchId: result.id,
+            seat: seat,
+            profile: MesaSeatProfile(
+              name: name,
+              art: _seatArt[seat],
+              partnerArt: _partnerArt[seat],
+              hasPartner: _partnerSeats.contains(seat),
+            ),
+            deck: _activeDecks[seat],
+          ),
+        );
+      }
       _matchFinished = true;
       _sessionStartedAt = null;
       _sessionEliminations.clear();
@@ -981,6 +1089,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       _undo.clear();
       _undoEvents.clear();
       _playerNames.fillRange(0, _playerNames.length, null);
+      _activeDecks.clear();
       _seatArt.clear();
       _partnerArt.clear();
       _partnerSeats.clear();
@@ -1078,6 +1187,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         onPartnerToggle: (seat, active) {
           if (!mounted || seat >= _table.players.length) return;
           setState(() {
+            _activeDecks.remove(seat);
             if (active) {
               _partnerSeats.add(seat);
             } else {
@@ -1092,6 +1202,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           final target = partner ? _partnerArt : _seatArt;
           if (!mounted || seat >= _table.players.length) return;
           setState(() {
+            _activeDecks.remove(seat);
             if (art == null) {
               target.remove(seat);
             } else {
@@ -1134,6 +1245,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     final saved = selected;
     setState(() {
       _playerNames[seat] = saved.name;
+      _activeDecks.remove(seat);
       if (saved.art case final art?) {
         _seatArt[seat] = art;
       } else {
@@ -1179,8 +1291,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       return;
     }
     setState(() => _artToolsSeat = null);
-    final life = _table.players[seat].life;
-    if (life > 0) _life(seat, -life);
+    final player = _table.players[seat];
+    if (!player.isEliminated) _life(seat, -player.life);
   }
 
   Future<void> _openDetails(
@@ -1207,6 +1319,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 Text('Vida: ${player.life}'),
+                if (player.lostToCommander)
+                  const Text('Eliminado por dano de comandante'),
                 const SizedBox(height: 10),
                 if (section == _SeatDetails.all)
                   Align(
@@ -1250,7 +1364,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   ),
                   const Text(
                     'Registre o dano de combate por origem. Somar dano '
-                    'desconta da vida; corrigir para menos devolve essa vida.',
+                    'desconta da vida; corrigir para menos devolve essa vida. '
+                    '21 ou mais de um único comandante elimina o jogador.',
                   ),
                   const SizedBox(height: 6),
                   for (
@@ -1309,7 +1424,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       children: [
         for (var index = from; index < to; index++) ...[
           if (index > from) const SizedBox(width: 5),
-          Expanded(child: _seat(index, across ? 2 : 0)),
+          Expanded(child: _seat(_playerAtSlot(index), across ? 2 : 0)),
         ],
       ],
     ),
@@ -1324,7 +1439,76 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     });
   }
 
-  Widget _seat(int index, int automaticTurns) {
+  Widget _seat(int index, int automaticTurns) => DragTarget<int>(
+    key: ValueKey('mesa-player-drop-${index + 1}'),
+    onWillAcceptWithDetails: (details) =>
+        details.data != index &&
+        details.data >= 0 &&
+        details.data < _table.players.length,
+    onAcceptWithDetails: (details) => _swapPlayers(details.data, index),
+    builder: (context, candidate, rejected) => Stack(
+      fit: StackFit.expand,
+      children: [
+        _orientedSeat(index, automaticTurns),
+        if (_commanderMatch != _matchId ||
+            _commanderTarget == null ||
+            _commanderTarget! >= _table.players.length)
+          Align(
+            alignment: switch ((_facing.turns ?? automaticTurns) % 4) {
+              1 => Alignment.bottomRight,
+              2 => Alignment.bottomLeft,
+              3 => Alignment.topLeft,
+              _ => Alignment.topRight,
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: LongPressDraggable<int>(
+                key: ValueKey('mesa-player-drag-${index + 1}'),
+                data: index,
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: Material(
+                  key: ValueKey('mesa-player-drag-feedback-${index + 1}'),
+                  elevation: 4,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(_displayName(index)),
+                  ),
+                ),
+                child: Tooltip(
+                  // A long-press tooltip would compete with LongPressDraggable.
+                  triggerMode: TooltipTriggerMode.manual,
+                  message: 'Segure e arraste para mover ${_displayName(index)}',
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surface,
+                    shape: const CircleBorder(),
+                    child: const SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Icon(Icons.drag_indicator, size: 18),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (candidate.isNotEmpty)
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.primary,
+                  width: 3,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _orientedSeat(int index, int automaticTurns) {
     final selected = _commanderTarget;
     final target =
         _commanderMatch == _matchId &&
@@ -1519,7 +1703,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               top: bounds.maxHeight * seats[i].y + gap / 2,
               width: math.max(0, bounds.maxWidth * seats[i].width - gap),
               height: math.max(0, bounds.maxHeight * seats[i].height - gap),
-              child: _seat(i, _automaticTurns(seats[i])),
+              child: _seat(_playerAtSlot(i), _automaticTurns(seats[i])),
             ),
         ],
       ),
@@ -1793,7 +1977,7 @@ class _Seat extends StatelessWidget {
       color.withValues(alpha: dark ? .54 : .84),
       scheme.surface,
     );
-    final surface = player.life <= 0
+    final surface = player.isEliminated
         ? Color.alphaBlend(const Color(0xaa000000), normalSurface)
         : normalSurface;
     // Choose between black and white at the WCAG contrast crossover.
@@ -1862,7 +2046,7 @@ class _Seat extends StatelessWidget {
                 id: 'eliminate',
                 label: 'Eliminar',
                 icon: Icons.person_remove_outlined,
-                action: player.life > 0 ? eliminate : null,
+                action: !player.isEliminated ? eliminate : null,
               ),
               _command(
                 id: 'partner',
@@ -1880,7 +2064,7 @@ class _Seat extends StatelessWidget {
               : MesaArtBackdrop(
                   art: card,
                   partner: art == null ? null : partnerArt,
-                  extraDim: player.life <= 0,
+                  extraDim: player.isEliminated,
                   builder: layers,
                 ),
         ),
@@ -1976,12 +2160,13 @@ class _Seat extends StatelessWidget {
                 IgnorePointer(
                   child: Center(
                     child: FractionallySizedBox(
-                      widthFactor: player.life <= 0 ? .66 : .55,
-                      child: player.life <= 0
+                      widthFactor: player.isEliminated ? .66 : .55,
+                      child: player.isEliminated
                           ? MesaZeroLifeCue(
                               seat: number,
                               life: player.life,
                               match: match,
+                              lostToCommander: player.lostToCommander,
                             )
                           : Semantics(
                               label: 'Vida do jogador $number: ${player.life}',
@@ -2060,13 +2245,14 @@ class _Seat extends StatelessWidget {
         IgnorePointer(
           child: Center(
             child: SizedBox(
-              width: bounds.maxWidth * (player.life <= 0 ? .69 : .55),
-              height: bounds.maxHeight * (player.life <= 0 ? .70 : .87),
-              child: player.life <= 0
+              width: bounds.maxWidth * (player.isEliminated ? .69 : .55),
+              height: bounds.maxHeight * (player.isEliminated ? .70 : .87),
+              child: player.isEliminated
                   ? MesaZeroLifeCue(
                       seat: number,
                       life: player.life,
                       match: match,
+                      lostToCommander: player.lostToCommander,
                     )
                   : Semantics(
                       label: 'Vida do jogador $number: ${player.life}',
@@ -2546,9 +2732,14 @@ class _LayoutPreview extends StatelessWidget {
 }
 
 class _SeatNameDialog extends StatefulWidget {
-  const _SeatNameDialog({required this.seat, this.name});
+  const _SeatNameDialog({
+    required this.seat,
+    this.name,
+    required this.recentNames,
+  });
   final int seat;
   final String? name;
+  final List<String> recentNames;
 
   @override
   State<_SeatNameDialog> createState() => _SeatNameDialogState();
@@ -2567,19 +2758,44 @@ class _SeatNameDialogState extends State<_SeatNameDialog> {
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
     title: Text('Nome do jogador ${widget.seat + 1}'),
-    content: TextField(
-      key: const ValueKey('mesa-player-name'),
-      controller: _name,
-      autofocus: true,
-      maxLength: 40,
-      textCapitalization: TextCapitalization.words,
-      textInputAction: TextInputAction.done,
-      decoration: const InputDecoration(
-        labelText: 'Nome (opcional)',
-        helperText: 'Deixe em branco para usar o número do jogador.',
-        helperMaxLines: 2,
-      ),
-      onSubmitted: (value) => Navigator.pop(context, value),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          key: const ValueKey('mesa-player-name'),
+          controller: _name,
+          autofocus: true,
+          maxLength: 40,
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(
+            labelText: 'Nome (opcional)',
+            helperText: 'Deixe em branco para usar o número do jogador.',
+            helperMaxLines: 2,
+          ),
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (value) => Navigator.pop(context, value),
+        ),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final name
+                in widget.recentNames
+                    .where(
+                      (name) =>
+                          mesaNameKey(name) != mesaNameKey(_name.text) &&
+                          (mesaNameKey(_name.text) == null ||
+                              mesaNameKey(name)!
+                                  .startsWith(mesaNameKey(_name.text)!)),
+                    )
+                    .take(5))
+              ActionChip(
+                label: Text(name),
+                onPressed: () => setState(() => _name.text = name),
+              ),
+          ],
+        ),
+      ],
     ),
     actions: [
       TextButton(
@@ -2674,7 +2890,7 @@ class _ResultsSheet extends StatelessWidget {
                   )
                 else if (survivors > 1) ...[
                   const Text(
-                    'O vencedor aparece aqui quando só um jogador estiver com vida.',
+                    'O vencedor aparece aqui quando só um jogador não estiver eliminado.',
                   ),
                   if (sessionActive)
                     TextButton(
@@ -2684,8 +2900,8 @@ class _ResultsSheet extends StatelessWidget {
                 ] else ...[
                   Text(
                     winner == null
-                        ? 'Todos estão sem vida.'
-                        : '$winner é o único jogador com vida.',
+                        ? 'Todos foram eliminados.'
+                        : '$winner é o único jogador não eliminado.',
                   ),
                   if (winner != null)
                     Text('Comandante: ${commander ?? 'Sem fundo escolhido'}'),

@@ -45,6 +45,10 @@ int maxMesaCommanderDamage(Map<String, int> damage) {
   return highest;
 }
 
+/// Combat damage from a single commander is lethal at 21, independently of life.
+bool hasLethalMesaCommanderDamage(Map<String, int> damage) =>
+    maxMesaCommanderDamage(damage) >= 21;
+
 typedef MesaCommanderDamageEdit = ({
   Map<String, int> damage,
   int before,

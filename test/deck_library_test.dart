@@ -196,6 +196,57 @@ void main() {
     },
   );
 
+  testWidgets('delete deck confirms and preserves other decks on reopen', (
+    tester,
+  ) async {
+    final first = LocalDeck.create('Deck para excluir').changeCard(sample(), 1);
+    final second = LocalDeck.create('Deck mantido')
+        .changeCard(sample(), 1)
+        .changeCard(sample(), 1);
+    await DeckLibrary.save([first, second], expected: const []);
+    const page = MaterialApp(home: Scaffold(body: MiaugicDecksPage()));
+    await tester.pumpWidget(page);
+    await tester.pumpAndSettle();
+    final deleteFirst = find.byKey(ValueKey('delete-deck-${first.id}'));
+
+    await tester.tap(deleteFirst);
+    await tester.pumpAndSettle();
+    expect(find.text('Excluir deck?'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.load()).map((deck) => deck.toJson()), [
+      first.toJson(),
+      second.toJson(),
+    ]);
+
+    await tester.tap(deleteFirst);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Excluir deck'));
+    await tester.pumpAndSettle();
+    expect(find.text(first.name), findsNothing);
+    expect((await DeckLibrary.load()).single.toJson(), second.toJson());
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(page);
+    await tester.pumpAndSettle();
+    expect(find.text(first.name), findsNothing);
+    await tester.tap(find.text(second.name));
+    await tester.pumpAndSettle();
+    final deleteDetail = find.byKey(const Key('deck-delete-open'));
+    await _tapDeckControl(tester, second.id, deleteDetail);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Excluir deck'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Novo deck'), findsOneWidget);
+    expect(await DeckLibrary.load(), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('bulk removal confirms, protects commander and undoes all rows', (
     tester,
   ) async {
@@ -706,8 +757,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Deck sem flash'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Outras artes'));
-    await tester.tap(find.text('Outras artes'));
+    final arts = find.text('Outras artes');
+    await tester.ensureVisible(arts);
+    await tester.pumpAndSettle();
+    expect(arts.hitTestable(), findsOneWidget);
+    await tester.tap(arts.hitTestable());
     await tester.pumpAndSettle();
 
     final imageFinder = find.byKey(const Key('deck-art-decoded-frame'));
@@ -838,8 +892,11 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Deck de slide'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Outras artes'));
-        await tester.tap(find.text('Outras artes'));
+        final arts = find.text('Outras artes');
+        await tester.ensureVisible(arts);
+        await tester.pumpAndSettle();
+        expect(arts.hitTestable(), findsOneWidget);
+        await tester.tap(arts.hitTestable());
         await tester.pumpAndSettle();
         providers[original.image]!.complete(Colors.red);
         providers[alternate.image]!.complete(Colors.blue);

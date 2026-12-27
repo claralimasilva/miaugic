@@ -2,6 +2,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:miaugic/mesa_commander_sources.dart';
 
 void main() {
+  test('21 combat damage is lethal from one commander only', () {
+    expect(hasLethalMesaCommanderDamage({'0': 12, '1': 9}), isFalse);
+    expect(hasLethalMesaCommanderDamage({'0': 11, '0:2': 10}), isFalse);
+    expect(hasLethalMesaCommanderDamage({'0': 20, '1': 20}), isFalse);
+    expect(hasLethalMesaCommanderDamage({'0': 21}), isTrue);
+    expect(hasLethalMesaCommanderDamage({'0:2': 22}), isTrue);
+    expect(hasLethalMesaCommanderDamage({'invalid': 21}), isFalse);
+    final edit = adjustMesaCommanderDamage(
+      damage: {'0': 21, '0:2': 20},
+      source: const MesaCommanderSource(0),
+      life: 7,
+      delta: -1,
+    )!;
+    expect(edit.life, 8);
+    expect(hasLethalMesaCommanderDamage(edit.damage), isFalse);
+  });
+
   test(
     'keys preserve all legacy primary counters and distinguish partners',
     () {

@@ -2,11 +2,16 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/deck_library.dart';
+import 'package:miaugic/mesa_card_art.dart';
+import 'package:miaugic/mesa_recent_uses.dart';
 import 'package:miaugic/mesa_history.dart';
 import 'package:miaugic/mesa_page.dart';
 import 'package:miaugic/mesa_results.dart';
 import 'package:miaugic/mesa_results_backup.dart';
 import 'package:miaugic/mesa_session_record.dart';
+import 'package:miaugic/mesa_seat_profiles.dart';
+import 'package:miaugic/mesa_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _prefsKey = 'miaugic.mesao.v1';
@@ -92,6 +97,93 @@ void main() {
       expect(imported.newestFirst.last.session, isNull);
     },
   );
+
+  testWidgets('setup suggests past names and only selects an existing deck', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    MesaCardArt art(String name) => MesaCardArt.fromJson({
+      'name': name,
+      'artist': 'Sintético',
+      'typeLine': 'Legendary Creature — Cat',
+      'oracleId': 'ab000000-0000-0000-0000-000000000001',
+      'image': 'https://cards.scryfall.io/art_crop/front/a/b/ab000000-0000-0000-0000-000000000001.jpg',
+      'source': 'https://scryfall.com/card/abc/1/carta',
+    })!;
+    final past = art('Comandante anterior');
+    final current = art('Comandante atual');
+    var deck = LocalDeck.create('Deck existe').changeCard(current, 1);
+    deck = deck.chooseCommander(deck.cards.single.id);
+    await DeckLibrary.save([deck], expected: const []);
+    final match = MesaMatchResult(
+      id: 'saved-match',
+      playedAt: DateTime.utc(2026),
+      playerNames: ['Ana Maria', 'Pedro'],
+      playerDecks: [past.name, null],
+      winnerSeat: 0,
+    );
+    final recent = MesaRecentUse(
+      matchId: match.id,
+      seat: 0,
+      profile: MesaSeatProfile(
+        name: 'Ana Maria',
+        art: past,
+        partnerArt: null,
+        hasPartner: false,
+      ),
+      deck: (id: 'deleted-deck', label: 'Deck anterior'),
+    );
+    MesaSessionSetup? setup;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                setup = await showDialog<MesaSessionSetup>(
+                  context: context,
+                  builder: (_) => MesaSessionSetupDialog(
+                    seats: 2,
+                    names: const [null, 'Pedro'],
+                    search: MesaArtSearch(),
+                    art: const {},
+                    partners: const {},
+                    partnerSeats: const {},
+                    results: [match],
+                    recent: [recent],
+                  ),
+                );
+              },
+              child: const Text('Abrir'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _tap(tester, find.text('Abrir'));
+    final name = find.byKey(const ValueKey('mesa-session-name-0'));
+    await tester.enterText(name, 'ana');
+    await tester.pumpAndSettle();
+    await _tap(tester, find.widgetWithText(ActionChip, 'Ana Maria'));
+    expect(tester.widget<TextField>(name).controller!.text, 'Ana Maria');
+    await _tap(tester, find.text('Deck anterior · Comandante anterior'));
+    expect(find.text('Comandante anterior'), findsOneWidget);
+
+    await _tap(tester, find.byTooltip('Escolher este deck salvo'));
+    expect(find.text('Nenhum deck salvo com comandante.'), findsOneWidget);
+    expect(find.text('Deck existe · Comandante atual'), findsNothing);
+    Navigator.of(tester.element(find.byType(SimpleDialog))).pop();
+    await tester.pumpAndSettle();
+
+    await _tap(tester, find.text('Escolher deck salvo').first);
+    await _tap(tester, find.text('Deck existe · Comandante atual'));
+    expect(find.text('Comandante atual'), findsOneWidget);
+    await _tap(tester, find.text('Começar agora'));
+    expect(setup?.names.first, 'Ana Maria');
+    expect(setup?.art[0]?.name, current.name);
+    expect(setup?.decks[0], (id: deck.id, label: deck.name));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('iniciar, encerrar e abrir relatório pelo troféu', (
     tester,

@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'deck_library.dart';
 import 'mesa_card_art.dart';
+import 'mesa_recent_uses.dart';
 import 'mesa_results.dart';
 
 typedef MesaSessionSetup = ({
@@ -11,6 +13,7 @@ typedef MesaSessionSetup = ({
   Map<int, MesaCardArt> art,
   Map<int, MesaCardArt> partners,
   Set<int> partnerSeats,
+  Map<int, MesaDeckChoice> decks,
 });
 
 class MesaSessionSetupDialog extends StatefulWidget {
@@ -22,6 +25,8 @@ class MesaSessionSetupDialog extends StatefulWidget {
     required this.art,
     required this.partners,
     required this.partnerSeats,
+    this.results = const [],
+    this.recent = const [],
   });
 
   final int seats;
@@ -30,6 +35,8 @@ class MesaSessionSetupDialog extends StatefulWidget {
   final Map<int, MesaCardArt> art;
   final Map<int, MesaCardArt> partners;
   final Set<int> partnerSeats;
+  final List<MesaMatchResult> results;
+  final List<MesaRecentUse> recent;
 
   @override
   State<MesaSessionSetupDialog> createState() => _MesaSessionSetupDialogState();
@@ -46,6 +53,76 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
   late final _art = Map<int, MesaCardArt>.of(widget.art);
   late final _partners = Map<int, MesaCardArt>.of(widget.partners);
   late final _partnerSeats = Set<int>.of(widget.partnerSeats);
+  final _decks = <int, MesaDeckChoice>{};
+
+  List<String?> get _roster => [
+    for (final name in _names.take(_seats)) name.text,
+  ];
+
+  Future<void> _selectDeck(int seat, {MesaDeckChoice? recent}) async {
+    List<LocalDeck> decks;
+    try {
+      decks = await DeckLibrary.load();
+      if (recent != null) {
+        decks = decks.where((deck) => deck.id == recent.id).toList();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Não foi possível abrir os decks.')),
+      );
+      return;
+    }
+    if (!mounted) return;
+    final chosen = await showDialog<LocalDeck>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Escolher deck salvo'),
+        children: [
+          if (decks.every((deck) => deck.commander == null))
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Nenhum deck salvo com comandante.'),
+            ),
+          for (final deck in decks)
+            if (deck.commander != null)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, deck),
+                child: Text('${deck.name} · ${deck.commander!.card.name}'),
+              ),
+        ],
+      ),
+    );
+    if (!mounted || chosen == null || seat >= _seats) return;
+    setState(() {
+      _art[seat] = chosen.commander!.displayedArt;
+      _partners.remove(seat);
+      _partnerSeats.remove(seat);
+      _decks[seat] = (id: chosen.id, label: chosen.name);
+    });
+  }
+
+  void _selectRecent(int seat, MesaRecentUse use) {
+    final profile = use.profile;
+    setState(() {
+      _decks.remove(seat);
+      if (profile.art case final art?) {
+        _art[seat] = art;
+      } else {
+        _art.remove(seat);
+      }
+      if (profile.partnerArt case final art?) {
+        _partners[seat] = art;
+      } else {
+        _partners.remove(seat);
+      }
+      if (profile.hasPartner) {
+        _partnerSeats.add(seat);
+      } else {
+        _partnerSeats.remove(seat);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -70,6 +147,7 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
       onPartnerToggle: (seat, active) {
         if (!mounted) return;
         setState(() {
+          _decks.remove(seat);
           if (active) {
             _partnerSeats.add(seat);
           } else {
@@ -80,6 +158,7 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
       onSelection: (seat, partner, art) {
         if (!mounted) return;
         setState(() {
+          _decks.remove(seat);
           final target = partner ? _partners : _art;
           if (art == null) {
             target.remove(seat);
@@ -120,12 +199,76 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
             TextField(
               key: ValueKey('mesa-session-name-$seat'),
               controller: _names[seat],
+              onChanged: (_) => setState(() => _decks.remove(seat)),
               maxLength: mesaPlayerNameLimit,
               textCapitalization: TextCapitalization.words,
               decoration: InputDecoration(
                 labelText: 'Nome do jogador ${seat + 1}',
                 counterText: '',
               ),
+            ),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final name
+                    in mesaRecentNames(widget.results)
+                        .where(
+                          (name) =>
+                              mesaNameKey(name) !=
+                                  mesaNameKey(_names[seat].text) &&
+                              (mesaNameKey(_names[seat].text) == null ||
+                                  mesaNameKey(name)!.startsWith(
+                                    mesaNameKey(_names[seat].text)!,
+                                  )) &&
+                              !_roster.any(
+                                (other) =>
+                                    mesaNameKey(other) == mesaNameKey(name),
+                              ),
+                        )
+                        .take(5))
+                  ActionChip(
+                    label: Text(name),
+                    onPressed: () => setState(() {
+                      _names[seat].text = name;
+                      _decks.remove(seat);
+                    }),
+                  ),
+              ],
+            ),
+            for (final recent in mesaRecentUses(
+              _names[seat].text,
+              _roster,
+              widget.results,
+              widget.recent,
+            ))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.history),
+                title: Text(recent.label),
+                subtitle: Text(
+                  recent.use?.profile.art != null ||
+                          recent.use?.profile.partnerArt != null
+                      ? 'Usar comandantes desta partida'
+                      : 'Comandante de uma partida anterior',
+                ),
+                trailing: recent.use?.deck == null
+                    ? null
+                    : IconButton(
+                        tooltip: 'Escolher este deck salvo',
+                        icon: const Icon(Icons.style_outlined),
+                        onPressed: () =>
+                            _selectDeck(seat, recent: recent.use!.deck),
+                      ),
+                onTap:
+                    recent.use?.profile.art != null ||
+                        recent.use?.profile.partnerArt != null
+                    ? () => _selectRecent(seat, recent.use!)
+                    : null,
+              ),
+            TextButton.icon(
+              onPressed: () => _selectDeck(seat),
+              icon: const Icon(Icons.style_outlined),
+              label: Text(_decks[seat]?.label ?? 'Escolher deck salvo'),
             ),
             ListTile(
               key: ValueKey('mesa-session-art-$seat'),
@@ -154,6 +297,7 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
           art: _art,
           partners: _partners,
           partnerSeats: _partnerSeats,
+          decks: _decks,
         )),
         child: const Text('Começar agora'),
       ),
