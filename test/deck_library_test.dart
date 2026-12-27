@@ -256,12 +256,21 @@ void main() {
         tester.widget<CheckboxListTile>(checkbox(commander)).onChanged,
         isNull,
       );
-      await tester.ensureVisible(checkbox(removable));
-      await tester.tap(checkbox(removable).hitTestable());
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(checkbox(reserve));
-      await tester.tap(checkbox(reserve).hitTestable());
-      await tester.pumpAndSettle();
+      for (final row in [removable, reserve]) {
+        await Scrollable.ensureVisible(
+          tester.element(checkbox(row)),
+          alignment: .5,
+        );
+        await tester.pumpAndSettle();
+        final control = find.descendant(
+          of: checkbox(row),
+          matching: find.byType(Checkbox),
+        );
+        expect(control.hitTestable(), findsOneWidget);
+        await tester.tap(control.hitTestable());
+        await tester.pumpAndSettle();
+        expect(tester.widget<CheckboxListTile>(checkbox(row)).value, isTrue);
+      }
       await tester.tap(find.text('Revisar remoção (2)'));
       await tester.pumpAndSettle();
       expect(find.text('Remover cartas?'), findsOneWidget);
