@@ -188,6 +188,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     // session rank continue referring to the original logical player seats.
     _persist();
   }
+
   bool _matchFinished = false;
   bool _sessionManaged = false;
   DateTime? _sessionStartedAt;
@@ -283,9 +284,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         table = _Table.fromJson(data['table']);
         _results.restore(data['results']);
         if (data['recentUses'] case final List rows) {
-          _recent.addAll(
-            rows.take(1200).map(MesaRecentUse.fromJson).nonNulls,
-          );
+          _recent.addAll(rows.take(1200).map(MesaRecentUse.fromJson).nonNulls);
           _pruneRecent();
         }
         if (data['activeDecks'] case final Map decks) {
@@ -2776,16 +2775,16 @@ class _SeatNameDialogState extends State<_SeatNameDialog> {
         Wrap(
           spacing: 6,
           children: [
-            for (final name in widget.recentNames
-                .where(
-                  (name) =>
-                      mesaNameKey(name) != mesaNameKey(_name.text) &&
-                      (mesaNameKey(_name.text) == null ||
-                          mesaNameKey(name)!.startsWith(
-                            mesaNameKey(_name.text)!,
-                          )),
-                )
-                .take(5))
+            for (final name
+                in widget.recentNames
+                    .where(
+                      (name) =>
+                          mesaNameKey(name) != mesaNameKey(_name.text) &&
+                          (mesaNameKey(_name.text) == null ||
+                              mesaNameKey(name)!
+                                  .startsWith(mesaNameKey(_name.text)!)),
+                    )
+                    .take(5))
               ActionChip(
                 label: Text(name),
                 onPressed: () => setState(() => _name.text = name),

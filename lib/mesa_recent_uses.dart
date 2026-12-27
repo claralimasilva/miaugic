@@ -36,7 +36,8 @@ class MesaRecentUse {
     'matchId': matchId,
     'seat': seat,
     'profile': profile.toJson(),
-    if (deck case final choice?) 'deck': {'id': choice.id, 'label': choice.label},
+    if (deck case final choice?)
+      'deck': {'id': choice.id, 'label': choice.label},
   };
 
   static MesaRecentUse? fromJson(Object? raw) {
@@ -54,9 +55,7 @@ class MesaRecentUse {
       matchId: raw['matchId'] as String,
       seat: raw['seat'] as int,
       profile: profile,
-      deck: choice is Map &&
-              choice['id'] is String &&
-              choice['label'] is String
+      deck: choice is Map && choice['id'] is String && choice['label'] is String
           ? (id: choice['id'] as String, label: choice['label'] as String)
           : null,
     );
@@ -84,12 +83,14 @@ List<({String label, MesaRecentUse? use})> mesaRecentUses(
         .toList();
     if (matches.length != 1) continue;
     final seat = matches.single.$1;
-    final snapshot = snapshots.where(
-      (item) =>
-          item.matchId == result.id &&
-          item.seat == seat &&
-          mesaNameKey(item.profile.name) == key,
-    ).firstOrNull;
+    final snapshot = snapshots
+        .where(
+          (item) =>
+              item.matchId == result.id &&
+              item.seat == seat &&
+              mesaNameKey(item.profile.name) == key,
+        )
+        .firstOrNull;
     final commander = result.playerDecks[seat];
     final label = [
       if (snapshot?.deck case final deck?) deck.label,

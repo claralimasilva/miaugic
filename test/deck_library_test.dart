@@ -212,10 +212,10 @@ void main() {
     expect(find.text('Excluir deck?'), findsOneWidget);
     await tester.tap(find.text('Cancelar'));
     await tester.pumpAndSettle();
-    expect(
-      (await DeckLibrary.load()).map((deck) => deck.toJson()),
-      [first.toJson(), second.toJson()],
-    );
+    expect((await DeckLibrary.load()).map((deck) => deck.toJson()), [
+      first.toJson(),
+      second.toJson(),
+    ]);
 
     await tester.tap(deleteFirst);
     await tester.pumpAndSettle();

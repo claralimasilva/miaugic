@@ -124,7 +124,6 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
     });
   }
 
-
   @override
   void dispose() {
     for (final name in _names) {
@@ -211,19 +210,22 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
             Wrap(
               spacing: 6,
               children: [
-                for (final name in mesaRecentNames(widget.results)
-                    .where(
-                      (name) =>
-                          mesaNameKey(name) != mesaNameKey(_names[seat].text) &&
-                          (mesaNameKey(_names[seat].text) == null ||
-                              mesaNameKey(name)!.startsWith(
-                                mesaNameKey(_names[seat].text)!,
-                              )) &&
-                          !_roster.any(
-                            (other) => mesaNameKey(other) == mesaNameKey(name),
-                          ),
-                    )
-                    .take(5))
+                for (final name
+                    in mesaRecentNames(widget.results)
+                        .where(
+                          (name) =>
+                              mesaNameKey(name) !=
+                                  mesaNameKey(_names[seat].text) &&
+                              (mesaNameKey(_names[seat].text) == null ||
+                                  mesaNameKey(name)!.startsWith(
+                                    mesaNameKey(_names[seat].text)!,
+                                  )) &&
+                              !_roster.any(
+                                (other) =>
+                                    mesaNameKey(other) == mesaNameKey(name),
+                              ),
+                        )
+                        .take(5))
                   ActionChip(
                     label: Text(name),
                     onPressed: () => setState(() {
@@ -254,12 +256,11 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
                     : IconButton(
                         tooltip: 'Escolher este deck salvo',
                         icon: const Icon(Icons.style_outlined),
-                        onPressed: () => _selectDeck(
-                          seat,
-                          recent: recent.use!.deck,
-                        ),
+                        onPressed: () =>
+                            _selectDeck(seat, recent: recent.use!.deck),
                       ),
-                onTap: recent.use?.profile.art != null ||
+                onTap:
+                    recent.use?.profile.art != null ||
                         recent.use?.profile.partnerArt != null
                     ? () => _selectRecent(seat, recent.use!)
                     : null,
