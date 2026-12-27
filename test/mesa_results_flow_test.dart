@@ -99,7 +99,7 @@ void main() {
       );
       await _tap(tester, trophy);
       final results = find.text('Resultados das partidas');
-      expect(find.text('Maju é o único jogador com vida.'), findsOneWidget);
+      expect(find.text('Maju é o único jogador não eliminado.'), findsOneWidget);
       expect(
         find.text('Comandante: Comandante A + Comandante B'),
         findsOneWidget,
@@ -156,7 +156,7 @@ void main() {
         await _tap(tester, find.byKey(ValueKey('player-minus-$i')));
       }
       await _tap(tester, trophy);
-      expect(find.text('Todos estão sem vida.'), findsOneWidget);
+      expect(find.text('Todos foram eliminados.'), findsOneWidget);
       await _tap(tester, find.text('Registrar empate'));
       await _tap(tester, find.text('Salvar resultado'));
       expect(find.text('Empate'), findsOneWidget);

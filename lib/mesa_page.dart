@@ -77,6 +77,12 @@ class _Player {
   final int poison;
   final Map<String, int> damage;
 
+  bool get lostToCommander => hasLethalMesaCommanderDamage(damage);
+  bool get isEliminated => life <= 0 || lostToCommander;
+
+  // The session tracker treats eliminated seats as zero without altering life.
+  int get sessionLife => isEliminated ? 0 : life;
+
   Map<String, Object> toJson() => {
     'life': life,
     'poison': poison,
@@ -258,7 +264,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           for (final seat in savedSeats.whereType<int>()) {
             if (seat >= 0 &&
                 seat < table.players.length &&
-                table.players[seat].life <= 0 &&
+                table.players[seat].isEliminated &&
                 !_sessionEliminations.contains(seat)) {
               _sessionEliminations.add(seat);
             }
@@ -436,8 +442,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     if (!_sessionActive) return;
     updateMesaSessionEliminations(
       _sessionEliminations,
-      [for (final player in previous.players) player.life],
-      [for (final player in next.players) player.life],
+      [for (final player in previous.players) player.sessionLife],
+      [for (final player in next.players) player.sessionLife],
     );
   }
 
@@ -553,7 +559,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
 
   List<int> get _survivors => [
     for (var seat = 0; seat < _table.players.length; seat++)
-      if (_table.players[seat].life > 0) seat,
+      if (!_table.players[seat].isEliminated) seat,
   ];
 
   String? _commanderFromArt(int seat) {
@@ -659,10 +665,10 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         title: const Text('Confirmar resultado?'),
         content: Text(
           endedEarly
-              ? 'Ainda há jogadores com vida. Encerrar e salvar sem vencedor?'
+              ? 'Ainda há jogadores na partida. Encerrar e salvar sem vencedor?'
               : winner == null
-              ? 'Todos estão sem vida. Registrar empate?'
-              : '${_displayName(winner)} foi o único jogador com vida. '
+              ? 'Todos foram eliminados. Registrar empate?'
+              : '${_displayName(winner)} foi o único jogador não eliminado. '
                     'Comandante: ${commanders[winner] ?? 'Sem fundo escolhido'}.',
         ),
         actions: [
@@ -1179,8 +1185,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       return;
     }
     setState(() => _artToolsSeat = null);
-    final life = _table.players[seat].life;
-    if (life > 0) _life(seat, -life);
+    final player = _table.players[seat];
+    if (!player.isEliminated) _life(seat, -player.life);
   }
 
   Future<void> _openDetails(
@@ -1207,6 +1213,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 Text('Vida: ${player.life}'),
+                if (player.lostToCommander)
+                  const Text('Eliminado por dano de comandante'),
                 const SizedBox(height: 10),
                 if (section == _SeatDetails.all)
                   Align(
@@ -1250,7 +1258,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   ),
                   const Text(
                     'Registre o dano de combate por origem. Somar dano '
-                    'desconta da vida; corrigir para menos devolve essa vida.',
+                    'desconta da vida; corrigir para menos devolve essa vida. '
+                    '21 ou mais de um único comandante elimina o jogador.',
                   ),
                   const SizedBox(height: 6),
                   for (
@@ -1793,7 +1802,7 @@ class _Seat extends StatelessWidget {
       color.withValues(alpha: dark ? .54 : .84),
       scheme.surface,
     );
-    final surface = player.life <= 0
+    final surface = player.isEliminated
         ? Color.alphaBlend(const Color(0xaa000000), normalSurface)
         : normalSurface;
     // Choose between black and white at the WCAG contrast crossover.
@@ -1862,7 +1871,7 @@ class _Seat extends StatelessWidget {
                 id: 'eliminate',
                 label: 'Eliminar',
                 icon: Icons.person_remove_outlined,
-                action: player.life > 0 ? eliminate : null,
+                action: !player.isEliminated ? eliminate : null,
               ),
               _command(
                 id: 'partner',
@@ -1880,7 +1889,7 @@ class _Seat extends StatelessWidget {
               : MesaArtBackdrop(
                   art: card,
                   partner: art == null ? null : partnerArt,
-                  extraDim: player.life <= 0,
+                  extraDim: player.isEliminated,
                   builder: layers,
                 ),
         ),
@@ -1976,12 +1985,13 @@ class _Seat extends StatelessWidget {
                 IgnorePointer(
                   child: Center(
                     child: FractionallySizedBox(
-                      widthFactor: player.life <= 0 ? .66 : .55,
-                      child: player.life <= 0
+                      widthFactor: player.isEliminated ? .66 : .55,
+                      child: player.isEliminated
                           ? MesaZeroLifeCue(
                               seat: number,
                               life: player.life,
                               match: match,
+                              lostToCommander: player.lostToCommander,
                             )
                           : Semantics(
                               label: 'Vida do jogador $number: ${player.life}',
@@ -2060,13 +2070,14 @@ class _Seat extends StatelessWidget {
         IgnorePointer(
           child: Center(
             child: SizedBox(
-              width: bounds.maxWidth * (player.life <= 0 ? .69 : .55),
-              height: bounds.maxHeight * (player.life <= 0 ? .70 : .87),
-              child: player.life <= 0
+              width: bounds.maxWidth * (player.isEliminated ? .69 : .55),
+              height: bounds.maxHeight * (player.isEliminated ? .70 : .87),
+              child: player.isEliminated
                   ? MesaZeroLifeCue(
                       seat: number,
                       life: player.life,
                       match: match,
+                      lostToCommander: player.lostToCommander,
                     )
                   : Semantics(
                       label: 'Vida do jogador $number: ${player.life}',
@@ -2674,7 +2685,7 @@ class _ResultsSheet extends StatelessWidget {
                   )
                 else if (survivors > 1) ...[
                   const Text(
-                    'O vencedor aparece aqui quando só um jogador estiver com vida.',
+                    'O vencedor aparece aqui quando só um jogador não estiver eliminado.',
                   ),
                   if (sessionActive)
                     TextButton(
@@ -2684,8 +2695,8 @@ class _ResultsSheet extends StatelessWidget {
                 ] else ...[
                   Text(
                     winner == null
-                        ? 'Todos estão sem vida.'
-                        : '$winner é o único jogador com vida.',
+                        ? 'Todos foram eliminados.'
+                        : '$winner é o único jogador não eliminado.',
                   ),
                   if (winner != null)
                     Text('Comandante: ${commander ?? 'Sem fundo escolhido'}'),

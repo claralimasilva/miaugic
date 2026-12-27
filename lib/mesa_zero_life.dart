@@ -34,13 +34,17 @@ class MesaZeroLifeCue extends StatelessWidget {
     required this.seat,
     required this.life,
     this.match = 0,
+    this.lostToCommander = false,
   });
 
   final int seat, life, match;
+  final bool lostToCommander;
 
   @override
   Widget build(BuildContext context) {
-    final phrase = mesaZeroLifePhrase(seat, match: match);
+    final phrase = lostToCommander
+        ? 'ELIMINADO POR COMANDANTE'
+        : mesaZeroLifePhrase(seat, match: match);
     return IgnorePointer(
       child: Semantics(
         liveRegion: true,
@@ -51,7 +55,9 @@ class MesaZeroLifeCue extends StatelessWidget {
             final words = phrase.split(' ');
             const columns = [2, 1, 2, 1, 1, 1];
             final index = _phraseIndex(seat, match);
-            final split = index < columns.length
+            final split = lostToCommander
+                ? 1
+                : index < columns.length
                 ? columns[index]
                 : words.length ~/ 2;
             final phraseLines = [

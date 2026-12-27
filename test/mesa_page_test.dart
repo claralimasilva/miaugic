@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:miaugic/mesa_page.dart';
@@ -206,6 +208,68 @@ void main() {
       expect(_shownLife(tester, 1), '41');
       await _tap(tester, find.byTooltip('Desfazer'));
       expect(_shownLife(tester, 1), '40');
+    },
+  );
+
+  testWidgets(
+    'commander elimination preserves life, survives reopening and is reversible',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'miaugic.mesao.v1': jsonEncode({
+          'table': {
+            'startingLife': 40,
+            'players': [
+              {'life': 40, 'poison': 0, 'damage': {}},
+              {'life': 0, 'poison': 0, 'damage': {}},
+              {
+                'life': 19,
+                'poison': 0,
+                'damage': {'0': 20, '1': 1},
+              },
+              {'life': 0, 'poison': 0, 'damage': {}},
+            ],
+          },
+          'sessionManaged': true,
+          'sessionStartedAt': DateTime.now().toUtc().toIso8601String(),
+          'eliminatedSeats': [1, 3],
+        }),
+      });
+      final cue = find.byKey(const ValueKey('player-zero-life-3'));
+      await _show(tester);
+      expect(_shownLife(tester, 3), '19');
+      expect(cue, findsNothing);
+      await _tap(tester, find.byKey(const ValueKey('player-commander-3')));
+      await _tap(
+        tester,
+        find.byTooltip('Aumentar dano de comandante · Do jogador 1'),
+      );
+      expect(find.text('Vida: 18'), findsOneWidget);
+      expect(find.text('Eliminado por dano de comandante'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Vida: 18'))).pop();
+      await tester.pumpAndSettle();
+      expect(cue, findsOneWidget);
+      expect(_shownLife(tester, 3), '18');
+      final prefs = await SharedPreferences.getInstance();
+      Map<String, dynamic> saved() =>
+          jsonDecode(prefs.getString('miaugic.mesao.v1')!)
+              as Map<String, dynamic>;
+      expect(saved()['eliminatedSeats'], [1, 3, 2]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await _show(tester);
+      expect(cue, findsOneWidget);
+      expect(_shownLife(tester, 3), '18');
+      await _tap(tester, find.byTooltip('Resultados das partidas'));
+      expect(find.text('Registrar vitória'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Registrar vitória'))).pop();
+      await tester.pumpAndSettle();
+      await _tap(tester, find.byTooltip('Desfazer'));
+      expect(cue, findsNothing);
+      expect(_shownLife(tester, 3), '19');
+      expect(saved()['eliminatedSeats'], [1, 3]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     },
   );
 
