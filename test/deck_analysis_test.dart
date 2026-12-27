@@ -132,10 +132,10 @@ void main() {
     expect(result.commander.roleCount('draw'), 2);
     expect(result.active.unknownRoles, 2);
     expect(result.active.noEstimatedRole, 0);
-    expect(
-      result.active.roleCards['draw']!.map((entry) => entry.area),
-      [DeckAnalysisArea.commander, DeckAnalysisArea.main],
-    );
+    expect(result.active.roleCards['draw']!.map((entry) => entry.area), [
+      DeckAnalysisArea.commander,
+      DeckAnalysisArea.main,
+    ]);
     expect(result.active.roleCards['draw']!.map((entry) => entry.quantity), [
       2,
       2,
@@ -163,7 +163,12 @@ void main() {
         _row(30, 30, type: 'Basic Land — Forest'),
         _row(31, 5, type: 'Land — Desert', oracle: '{T}: Add {C}.'),
         _row(32, 3, type: 'Creature — Cat', oracle: ''),
-        _row(33, 2, type: 'Creature — Cat', oracle: 'This creature has no abilities.'),
+        _row(
+          33,
+          2,
+          type: 'Creature — Cat',
+          oracle: 'This creature has no abilities.',
+        ),
         DeckCard(_uuid(134), MesaCardArt.fromJson(invalidOracle)!, 4),
         _row(35, 2, type: 'Sorcery'),
         _row(36, 1, oracle: 'Draw a card.'),
@@ -193,8 +198,12 @@ void main() {
     final entries = examples.entries.toList();
     final rows = [
       for (var index = 0; index < entries.length; index++)
-        _row(50 + index, index + 1,
-          type: 'Creature — Cat', oracle: entries[index].value),
+        _row(
+          50 + index,
+          index + 1,
+          type: 'Creature — Cat',
+          oracle: entries[index].value,
+        ),
     ];
     final deck = LocalDeck(
       id: _uuid(998),
@@ -229,7 +238,9 @@ void main() {
     expect(DeckLibrary.encode([deck]), raw);
   });
 
-  testWidgets('new display role opens the matching contributor', (tester) async {
+  testWidgets('new display role opens the matching contributor', (
+    tester,
+  ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 640);
     addTearDown(tester.view.resetPhysicalSize);
@@ -237,17 +248,26 @@ void main() {
     final row = _row(77, 2, type: 'Creature — Cat', oracle: 'Flying');
     final other = _row(78, 1, type: 'Sorcery', oracle: 'Scry 2.');
     final deck = LocalDeck(
-      id: _uuid(991), name: 'Funções v2', cards: [row, other],
+      id: _uuid(991),
+      name: 'Funções v2',
+      cards: [row, other],
     );
     final original = DeckLibrary.encode([deck]);
     DeckAnalysisEntry? selected;
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SingleChildScrollView(
-        child: DeckAnalysisPanel(
-          deck: deck, openCard: (entry) async { selected = entry; },
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: DeckAnalysisPanel(
+              deck: deck,
+              openCard: (entry) async {
+                selected = entry;
+              },
+            ),
+          ),
         ),
-      )),
-    ));
+      ),
+    );
     final role = find.byKey(const ValueKey('deck-analysis-role-evasion'));
     await tester.ensureVisible(role);
     await tester.tap(role);
@@ -255,7 +275,10 @@ void main() {
     expect(find.text('2 cópias nesta seção.'), findsOneWidget);
     final contributor = find.byKey(ValueKey('analysis-role-evasion-${row.id}'));
     expect(contributor, findsOneWidget);
-    expect(find.byKey(ValueKey('analysis-role-evasion-${other.id}')), findsNothing);
+    expect(
+      find.byKey(ValueKey('analysis-role-evasion-${other.id}')),
+      findsNothing,
+    );
     await tester.tap(contributor);
     await tester.pumpAndSettle();
     expect(selected?.row.id, row.id);
@@ -270,7 +293,10 @@ void main() {
       2,
       type: 'Sorcery',
       oracle: 'Destroy all creatures.',
-      stats: {'cmc': 5, 'colors': ['R']},
+      stats: {
+        'cmc': 5,
+        'colors': ['R'],
+      },
     );
     final invalid = MesaCardArt.fromJson(
       _cardJson(
@@ -306,106 +332,122 @@ void main() {
     expect(empty.curve, isEmpty);
   });
 
-  test('catalog search and import retain only confirmed statistical fields', () async {
-    final raw = {
-      'object': 'card',
-      'id': _uuid(20),
-      'name': 'Carta 20',
-      'artist': 'Artista sintético',
-      'oracle_id': _uuid(20),
-      'type_line': 'Creature — Cat',
-      'oracle_text': 'Draw a card.',
-      'set': 'syn',
-      'collector_number': '20',
-      'scryfall_uri': 'https://scryfall.com/card/syn/20/card',
-      'image_uris': {
-        'art_crop':
-            'https://cards.scryfall.io/art_crop/front/a/b/${_uuid(20)}.jpg',
-      },
-      'cmc': 1.5,
-      'colors': ['W'],
-      'color_identity': ['W', 'U'],
-      'unrelated': 'do not persist',
-    };
-    var requests = 0;
-    http.Response response() => http.Response(
-      jsonEncode({'object': 'list', 'data': [raw], 'not_found': []}),
-      200,
-    );
-    final search = MesaArtSearch(
-      get: (_, _) async {
-        requests++;
-        return response();
-      },
-    );
-    final found = await search.search(
-      'Carta 20',
-      catalog: true,
-      includeOracleText: true,
-    );
-    expect(requests, 1);
-    expect(found.single.analysisMetadata?.toJson(), {
-      'cmc': 1.5,
-      'colors': ['W'],
-      'color_identity': ['W', 'U'],
-    });
-    final review = await DeckImportCatalog(
-      post: (uri, _, _) async {
-        expect(uri.path, '/cards/collection');
-        requests++;
-        return response();
-      },
-    ).resolve(DeckImportList.parse('2 Carta 20 (SYN) 20'));
-    expect(review.complete, isTrue);
-    final imported = review.newDeck('Importado');
-    expect(requests, 2);
-    final loaded = LocalDeck.decode(jsonDecode(jsonEncode(imported.toJson())));
-    expect(loaded.cards.single.card.analysisMetadata?.manaValue, 1.5);
-    expect(analyzeDeck(loaded).active.meanMana, 1.5);
-    expect(analyzeDeck(loaded).active.knownNonlandMana, 2);
-    expect(requests, 2);
-  });
+  test(
+    'catalog search and import retain only confirmed statistical fields',
+    () async {
+      final raw = {
+        'object': 'card',
+        'id': _uuid(20),
+        'name': 'Carta 20',
+        'artist': 'Artista sintético',
+        'oracle_id': _uuid(20),
+        'type_line': 'Creature — Cat',
+        'oracle_text': 'Draw a card.',
+        'set': 'syn',
+        'collector_number': '20',
+        'scryfall_uri': 'https://scryfall.com/card/syn/20/card',
+        'image_uris': {
+          'art_crop':
+              'https://cards.scryfall.io/art_crop/front/a/b/${_uuid(20)}.jpg',
+        },
+        'cmc': 1.5,
+        'colors': ['W'],
+        'color_identity': ['W', 'U'],
+        'unrelated': 'do not persist',
+      };
+      var requests = 0;
+      http.Response response() => http.Response(
+        jsonEncode({
+          'object': 'list',
+          'data': [raw],
+          'not_found': [],
+        }),
+        200,
+      );
+      final search = MesaArtSearch(
+        get: (_, _) async {
+          requests++;
+          return response();
+        },
+      );
+      final found = await search.search(
+        'Carta 20',
+        catalog: true,
+        includeOracleText: true,
+      );
+      expect(requests, 1);
+      expect(found.single.analysisMetadata?.toJson(), {
+        'cmc': 1.5,
+        'colors': ['W'],
+        'color_identity': ['W', 'U'],
+      });
+      final review = await DeckImportCatalog(
+        post: (uri, _, _) async {
+          expect(uri.path, '/cards/collection');
+          requests++;
+          return response();
+        },
+      ).resolve(DeckImportList.parse('2 Carta 20 (SYN) 20'));
+      expect(review.complete, isTrue);
+      final imported = review.newDeck('Importado');
+      expect(requests, 2);
+      final loaded = LocalDeck.decode(
+        jsonDecode(jsonEncode(imported.toJson())),
+      );
+      expect(loaded.cards.single.card.analysisMetadata?.manaValue, 1.5);
+      expect(analyzeDeck(loaded).active.meanMana, 1.5);
+      expect(analyzeDeck(loaded).active.knownNonlandMana, 2);
+      expect(requests, 2);
+    },
+  );
 
-  testWidgets('role details list matching rows, area, quantity and open callback', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 640);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    DeckAnalysisEntry? opened;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: DeckAnalysisPanel(
-              deck: _fixture(),
-              openCard: (entry) async {
-                opened = entry;
-              },
+  testWidgets(
+    'role details list matching rows, area, quantity and open callback',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      DeckAnalysisEntry? opened;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: DeckAnalysisPanel(
+                deck: _fixture(),
+                openCard: (entry) async {
+                  opened = entry;
+                },
+              ),
             ),
           ),
         ),
-      ),
-    );
-    expect(find.text('Mana média: 2,75'), findsOneWidget);
-    final role = find.byKey(const ValueKey('deck-analysis-role-draw'));
-    await tester.ensureVisible(role);
-    await tester.tap(role);
-    await tester.pumpAndSettle();
-    expect(find.text('4 cópias nesta seção.'), findsOneWidget);
-    final commander = find.widgetWithText(ListTile, 'Carta 1');
-    final main = find.widgetWithText(ListTile, 'Carta 2');
-    expect(commander, findsOneWidget);
-    expect(main, findsOneWidget);
-    expect(find.descendant(of: commander, matching: find.text('×2')), findsOneWidget);
-    expect(find.descendant(of: main, matching: find.text('×2')), findsOneWidget);
-    expect(find.text('×3'), findsNothing);
-    await tester.tap(main);
-    await tester.pumpAndSettle();
-    expect(opened?.row.card.name, 'Carta 2');
-    expect(opened?.quantity, 2);
-    expect(opened?.area, DeckAnalysisArea.main);
-    expect(tester.takeException(), isNull);
-  });
+      );
+      expect(find.text('Mana média: 2,75'), findsOneWidget);
+      final role = find.byKey(const ValueKey('deck-analysis-role-draw'));
+      await tester.ensureVisible(role);
+      await tester.tap(role);
+      await tester.pumpAndSettle();
+      expect(find.text('4 cópias nesta seção.'), findsOneWidget);
+      final commander = find.widgetWithText(ListTile, 'Carta 1');
+      final main = find.widgetWithText(ListTile, 'Carta 2');
+      expect(commander, findsOneWidget);
+      expect(main, findsOneWidget);
+      expect(
+        find.descendant(of: commander, matching: find.text('×2')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: main, matching: find.text('×2')),
+        findsOneWidget,
+      );
+      expect(find.text('×3'), findsNothing);
+      await tester.tap(main);
+      await tester.pumpAndSettle();
+      expect(opened?.row.card.name, 'Carta 2');
+      expect(opened?.quantity, 2);
+      expect(opened?.area, DeckAnalysisArea.main);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

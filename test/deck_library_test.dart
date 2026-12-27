@@ -906,27 +906,44 @@ void main() {
       matching: find.widgetWithText(ListTile, known.name),
     );
     expect(matches, findsOneWidget);
-    expect(find.descendant(of: matches, matching: find.text('×2')), findsOneWidget);
-    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text(unknown.name)), findsNothing);
+    expect(
+      find.descendant(of: matches, matching: find.text('×2')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(unknown.name),
+      ),
+      findsNothing,
+    );
     await tester.tap(find.text('Fechar'));
     await tester.pumpAndSettle();
     final evasion = find.descendant(
       of: summary,
       matching: find.widgetWithText(ListTile, 'Evasão'),
     );
-    expect(find.descendant(of: evasion, matching: find.text('2')), findsOneWidget);
+    expect(
+      find.descendant(of: evasion, matching: find.text('2')),
+      findsOneWidget,
+    );
     await tester.ensureVisible(evasion);
     await tester.tap(evasion);
     await tester.pumpAndSettle();
     expect(find.text('Evasão · função estimada'), findsOneWidget);
-    final byIdentity = find.byKey(ValueKey('analysis-role-evasion-${deck.commanderRowId}'));
+    final byIdentity = find.byKey(
+      ValueKey('analysis-role-evasion-${deck.commanderRowId}'),
+    );
     expect(byIdentity, findsOneWidget);
     await tester.tap(byIdentity);
     await tester.pumpAndSettle();
-    expect(find.descendant(
-      of: find.byType(AlertDialog),
-      matching: find.widgetWithText(Chip, 'Evasão'),
-    ), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(Chip, 'Evasão'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Fechar'));
     await tester.pumpAndSettle();
     expect(calls, 0);
@@ -986,19 +1003,28 @@ void main() {
       cards: main.cards,
       sideboard: [DeckCard(reserveId, reserve, 1)],
     );
-    final alphaId = deck.cards.singleWhere((row) => row.card.name == alpha.name).id;
-    final zetaId = deck.cards.singleWhere((row) => row.card.name == zeta.name).id;
-    final landId = deck.cards.singleWhere((row) => row.card.name == land.name).id;
+    final alphaId = deck.cards
+        .singleWhere((row) => row.card.name == alpha.name)
+        .id;
+    final zetaId = deck.cards
+        .singleWhere((row) => row.card.name == zeta.name)
+        .id;
+    final landId = deck.cards
+        .singleWhere((row) => row.card.name == land.name)
+        .id;
     await DeckLibrary.save([deck], expected: const []);
     var catalogCalls = 0;
-    final search = MesaArtSearch(get: (_, _) async {
-      catalogCalls++;
-      return http.Response('', 500);
-    });
+    final search = MesaArtSearch(
+      get: (_, _) async {
+        catalogCalls++;
+        return http.Response('', 500);
+      },
+    );
 
     Widget app() => MaterialApp(
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(1.3)),
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(1.3)),
         child: child!,
       ),
       home: Scaffold(
@@ -1016,6 +1042,7 @@ void main() {
       );
       await tester.pumpAndSettle();
     }
+
     Future<void> openDeck() async {
       await tester.tap(find.text('Deck visual'));
       await tester.pumpAndSettle();
@@ -1027,8 +1054,10 @@ void main() {
     final creatures = find.text('Criaturas (2)');
     final lands = find.text('Terrenos (1)');
     await reveal(find.text('Alfa'));
-    expect(tester.getTopLeft(find.text('Alfa')).dy,
-        lessThan(tester.getTopLeft(find.text('Zeta')).dy));
+    expect(
+      tester.getTopLeft(find.text('Alfa')).dy,
+      lessThan(tester.getTopLeft(find.text('Zeta')).dy),
+    );
     await reveal(lands);
     await tester.tap(lands);
     await tester.pumpAndSettle();
@@ -1073,14 +1102,25 @@ void main() {
     await tester.tap(a);
     await tester.pumpAndSettle();
     final dialog = find.byType(AlertDialog);
-    expect(find.descendant(of: dialog, matching: find.text('Alfa')), findsOneWidget);
-    expect(find.descendant(of: dialog, matching: find.text('Zeta')), findsNothing);
+    expect(
+      find.descendant(of: dialog, matching: find.text('Alfa')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.text('Zeta')),
+      findsNothing,
+    );
 
     final plus = find.byTooltip('Adicionar uma cópia de Alfa');
     await tester.ensureVisible(plus);
     await tester.tap(plus);
     await tester.pumpAndSettle();
-    expect((await DeckLibrary.load()).single.cards.singleWhere((row) => row.id == alphaId).quantity, 2);
+    expect(
+      (await DeckLibrary.load()).single.cards
+          .singleWhere((row) => row.id == alphaId)
+          .quantity,
+      2,
+    );
     final commander = find.text('Definir comandante');
     await tester.ensureVisible(commander);
     await tester.tap(commander);
@@ -1098,7 +1138,13 @@ void main() {
     await reveal(find.text('Zeta'), delta: -160);
     await tester.tap(find.text('Zeta'));
     await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Zeta')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Zeta'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Fechar'));
     await tester.pumpAndSettle();
 
@@ -1116,7 +1162,13 @@ void main() {
     await reveal(reserveTile);
     await tester.tap(reserveTile);
     await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Definir comandante')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Definir comandante'),
+      ),
+      findsNothing,
+    );
     final reservePlus = find.byTooltip('Adicionar uma cópia de Carta reserva');
     await tester.ensureVisible(reservePlus);
     await tester.tap(reservePlus);
@@ -1132,88 +1184,116 @@ void main() {
     await tester.pumpAndSettle();
     await openDeck();
     expect(find.byKey(const Key('deck-grid-rows')), findsNothing);
-    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Lista por nome')).selected, isTrue);
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Lista por nome'))
+          .selected,
+      isTrue,
+    );
     expect(catalogCalls, 0);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('deck analysis opens the exact reserve card and refreshes after editing', (
-    tester,
-  ) async {
-    tester.view
-      ..devicePixelRatio = 1
-      ..physicalSize = const Size(390, 900);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final card = MesaCardArt.fromJson({
-      ...cardJson(),
-      'oracleMetadata': {'oracle_text': 'Draw two cards.'},
-      'analysisMetadata': {'cmc': 2.5, 'colors': ['U']},
-    })!;
-    final deck = LocalDeck.create('Deck analisado').changeCard(card, 1);
-    final reserve = DeckCard(newDeckId(), card, 3);
-    final withReserve = LocalDeck(
-      id: deck.id,
-      name: deck.name,
-      revision: deck.revision,
-      cards: deck.cards,
-      sideboard: [reserve],
-    );
-    await DeckLibrary.save([withReserve], expected: const []);
-    var calls = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: MiaugicDecksPage(
-            search: MesaArtSearch(get: (_, _) async {
-              calls++;
-              return http.Response('', 500);
-            }),
-            artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
+  testWidgets(
+    'deck analysis opens the exact reserve card and refreshes after editing',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(390, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final card = MesaCardArt.fromJson({
+        ...cardJson(),
+        'oracleMetadata': {'oracle_text': 'Draw two cards.'},
+        'analysisMetadata': {
+          'cmc': 2.5,
+          'colors': ['U'],
+        },
+      })!;
+      final deck = LocalDeck.create('Deck analisado').changeCard(card, 1);
+      final reserve = DeckCard(newDeckId(), card, 3);
+      final withReserve = LocalDeck(
+        id: deck.id,
+        name: deck.name,
+        revision: deck.revision,
+        cards: deck.cards,
+        sideboard: [reserve],
+      );
+      await DeckLibrary.save([withReserve], expected: const []);
+      var calls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MiaugicDecksPage(
+              search: MesaArtSearch(
+                get: (_, _) async {
+                  calls++;
+                  return http.Response('', 500);
+                },
+              ),
+              artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Deck analisado'));
-    await tester.pumpAndSettle();
-    final open = find.byKey(const Key('deck-analysis-open'));
-    await tester.ensureVisible(open);
-    await tester.tap(open);
-    await tester.pumpAndSettle();
-    expect(find.text('Mana média: 2,50'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Reserva'));
-    await tester.pumpAndSettle();
-    final role = find.byKey(const ValueKey('deck-analysis-role-draw'));
-    await tester.ensureVisible(role);
-    await tester.tap(role);
-    await tester.pumpAndSettle();
-    final exactReserve = find.byKey(ValueKey('analysis-role-draw-${reserve.id}'));
-    expect(exactReserve, findsOneWidget);
-    expect(find.byKey(ValueKey('analysis-role-draw-${deck.cards.single.id}')), findsNothing);
-    expect(find.descendant(of: exactReserve, matching: find.text('×3')), findsOneWidget);
-    await tester.tap(exactReserve);
-    await tester.pumpAndSettle();
-    final dialog = find.byType(AlertDialog);
-    expect(dialog, findsOneWidget);
-    expect(find.descendant(of: dialog, matching: find.text(card.name)), findsOneWidget);
-    expect(find.descendant(of: dialog, matching: find.text('Definir comandante')), findsNothing);
-    final plus = find.byTooltip('Adicionar uma cópia de ${card.name}');
-    await tester.ensureVisible(plus);
-    await tester.tap(plus);
-    await tester.pumpAndSettle();
-    final saved = (await DeckLibrary.load()).single;
-    expect(saved.cards.single.quantity, 1);
-    expect(saved.sideboard.single.quantity, 4);
-    await tester.tap(find.text('Fechar'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(open);
-    await tester.tap(open);
-    await tester.pumpAndSettle();
-    expect(find.text('Principal: 1 · Comandante: 0 · Reserva: 4'), findsOneWidget);
-    expect(calls, 0);
-    expect(tester.takeException(), isNull);
-  });
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Deck analisado'));
+      await tester.pumpAndSettle();
+      final open = find.byKey(const Key('deck-analysis-open'));
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(find.text('Mana média: 2,50'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Reserva'));
+      await tester.pumpAndSettle();
+      final role = find.byKey(const ValueKey('deck-analysis-role-draw'));
+      await tester.ensureVisible(role);
+      await tester.tap(role);
+      await tester.pumpAndSettle();
+      final exactReserve = find.byKey(
+        ValueKey('analysis-role-draw-${reserve.id}'),
+      );
+      expect(exactReserve, findsOneWidget);
+      expect(
+        find.byKey(ValueKey('analysis-role-draw-${deck.cards.single.id}')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: exactReserve, matching: find.text('×3')),
+        findsOneWidget,
+      );
+      await tester.tap(exactReserve);
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(
+        find.descendant(of: dialog, matching: find.text(card.name)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.text('Definir comandante')),
+        findsNothing,
+      );
+      final plus = find.byTooltip('Adicionar uma cópia de ${card.name}');
+      await tester.ensureVisible(plus);
+      await tester.tap(plus);
+      await tester.pumpAndSettle();
+      final saved = (await DeckLibrary.load()).single;
+      expect(saved.cards.single.quantity, 1);
+      expect(saved.sideboard.single.quantity, 4);
+      await tester.tap(find.text('Fechar'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Principal: 1 · Comandante: 0 · Reserva: 4'),
+        findsOneWidget,
+      );
+      expect(calls, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('create deck and choose a searched card at phone width', (
     tester,

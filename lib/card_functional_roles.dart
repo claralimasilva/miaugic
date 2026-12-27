@@ -132,7 +132,10 @@ void _classify(String text, Set<String> roles) {
           action,
           '\\badd(?:s)? (?:an additional )?(?:\\{[a-z0-9/]+\\}|(?:$_quantity|an amount of|one or more|any amount of) mana|mana (?:equal to|of any|of the chosen))',
         ) &&
-        !_has(action, r'\b(?:target|each|an|that|one|all) opponents? add(?:s)?\b') &&
+        !_has(
+          action,
+          r'\b(?:target|each|an|that|one|all) opponents? add(?:s)?\b',
+        ) &&
         !_has(action, r"\b(?:can't|cannot|don't|do not) add\b");
     add('ramp', mana);
 
@@ -195,7 +198,10 @@ void _classify(String text, Set<String> roles) {
     add(
       'draw',
       draws &&
-          !_has(action, r'\b(?:target|each|an|that|one|all) opponents? draw(?:s)?\b'),
+          !_has(
+            action,
+            r'\b(?:target|each|an|that|one|all) opponents? draw(?:s)?\b',
+          ),
     );
     final explicitCounter = _has(
       action,
@@ -211,7 +217,10 @@ void _classify(String text, Set<String> roles) {
     add(
       'counter',
       (explicitCounter || referentCounter) &&
-          !_has(action, r"\b(?:can't|cannot|don't|do not|doesn't|does not) counter\b"),
+          !_has(
+            action,
+            r"\b(?:can't|cannot|don't|do not|doesn't|does not) counter\b",
+          ),
     );
 
     final grave = _has(effect, r'\bgraveyards?\b');
@@ -272,10 +281,7 @@ void _classify(String text, Set<String> roles) {
           ),
     );
     final regenerate =
-        _has(
-          action,
-          r'(?:^|[:;,—•]\s*|\byou (?:may|can)\s+)\s*regenerate\b',
-        ) &&
+        _has(action, r'(?:^|[:;,—•]\s*|\byou (?:may|can)\s+)\s*regenerate\b') &&
         !_has(
           action,
           r"\b(?:can't|cannot|don't|do not|doesn't|does not) regenerate\b|\bregenerate [^.]*\b(?:an opponent controls|you don't control)\b",
@@ -332,9 +338,9 @@ void _classify(String text, Set<String> roles) {
     add(
       'lifegain',
       _has(
-        action,
-        '\\b(?:gain|gains) (?:$_quantity|one or more) life\\b|\\b(?:gain|gains) life equal to\\b|\\blifelink\\b',
-      ) &&
+            action,
+            '\\b(?:gain|gains) (?:$_quantity|one or more) life\\b|\\b(?:gain|gains) life equal to\\b|\\blifelink\\b',
+          ) &&
           !_has(
             action,
             '\\b(?:target|each|an|that|one|all) opponents? gains? (?:life|(?:$_quantity|one or more) life)\\b',
@@ -364,7 +370,6 @@ void _classify(String text, Set<String> roles) {
   );
   add('wheel', handReset && refill);
 }
-
 
 /// Display-only role universe. The legacy list above remains the whitelist
 /// for manual edits, portable schema 1 and all version-1 synchronization.
@@ -441,10 +446,8 @@ const _evasionKeywords =
 const _keywordListPrefix =
     r'(?:(?:flying|shadow|menace|fear|intimidate|skulk|horsemanship|deathtouch|double strike|first strike|flash|haste|hexproof|indestructible|lifelink|reach|shroud|trample|vigilance|defender|exalted|prowess),\s*)*';
 
-bool _displayKeyword(String text, String keyword) => _has(
-  text,
-  '^$_keywordListPrefix(?:$keyword)(?=\\s*,|\\s*\$)',
-);
+bool _displayKeyword(String text, String keyword) =>
+    _has(text, '^$_keywordListPrefix(?:$keyword)(?=\\s*,|\\s*\$)');
 
 String _displayEffectBody(String effect) {
   // Ability words are labels, not part of the triggered effect.
@@ -502,10 +505,7 @@ void _classifyDisplayRoles(String text, Set<String> roles) {
               action,
               '\\b$ownSubject (?:gains?|have|has) $_evasionKeywords\\b',
             ) ||
-            _has(
-              action,
-              "\\b$ownSubject (?:can't|cannot) be blocked\\b",
-            ))) {
+            _has(action, "\\b$ownSubject (?:can't|cannot) be blocked\\b"))) {
       roles.add('evasion');
     }
 
@@ -536,10 +536,7 @@ void _classifyDisplayRoles(String text, Set<String> roles) {
     }
 
     final strengthening =
-        _has(
-          action,
-          r'\bgets? \+(?:[0-9]+|x)/\+(?:[0-9]+|x)\b',
-        ) &&
+        _has(action, r'\bgets? \+(?:[0-9]+|x)/\+(?:[0-9]+|x)\b') &&
         !_has(action, r'\bgets? \+0/\+0\b');
     final growthCounter = _has(
       action,
@@ -574,7 +571,10 @@ void _classifyDisplayRoles(String text, Set<String> roles) {
     );
     final directOpponentAccess = _has(action, opponentCard);
     final linkedOpponentAccess =
-        _has(action, r'\b(?:cast|play) (?:it|(?:that|those|the|these) cards?)\b') &&
+        _has(
+          action,
+          r'\b(?:cast|play) (?:it|(?:that|those|the|these) cards?)\b',
+        ) &&
         _has(previous, opponentCard);
     if (canPlay && (directOpponentAccess || linkedOpponentAccess)) {
       roles.add('opponent_access');

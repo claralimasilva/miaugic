@@ -59,7 +59,8 @@ const deckAnalysisRoleLabels = {
   'selection': 'Seleção de cartas',
 };
 
-String deckAnalysisRoleLabel(String role) => deckAnalysisRoleLabels[role] ?? role;
+String deckAnalysisRoleLabel(String role) =>
+    deckAnalysisRoleLabels[role] ?? role;
 
 const _cardTypes = {
   'Artifact': 'Artefato',
@@ -84,11 +85,7 @@ const deckAnalysisUnknownType = 'Indisponível';
 
 Set<String> _frontTypes(String? typeLine) {
   if (typeLine == null) return {};
-  final front = typeLine
-      .split('//')
-      .first
-      .split(RegExp(r'\s+[—–-]\s+'))
-      .first;
+  final front = typeLine.split('//').first.split(RegExp(r'\s+[—–-]\s+')).first;
   return front.split(RegExp(r'\s+')).where(_cardTypes.containsKey).toSet();
 }
 
@@ -154,9 +151,8 @@ class DeckAnalysisSummary {
   final List<DeckManaBin> curve;
   final Map<String, List<DeckAnalysisEntry>> roleCards;
 
-  int roleCount(String role) =>
-      (roleCards[role] ?? const <DeckAnalysisEntry>[])
-          .fold(0, (sum, entry) => sum + entry.quantity);
+  int roleCount(String role) => (roleCards[role] ?? const <DeckAnalysisEntry>[])
+      .fold(0, (sum, entry) => sum + entry.quantity);
 }
 
 class DeckAnalysis {

@@ -10,9 +10,10 @@ String _oracleText(MesaCardArt card) {
   final metadata = card.oracleMetadata;
   return metadata == null
       ? ''
-      : [if (metadata.text != null) metadata.text!, ...metadata.faces]
-          .join(' ')
-          .toLowerCase();
+      : [
+          if (metadata.text != null) metadata.text!,
+          ...metadata.faces,
+        ].join(' ').toLowerCase();
 }
 
 bool matchesImprovementCue(MesaCardArt card, MesaImprovementCue cue) {
@@ -26,8 +27,9 @@ bool matchesImprovementCue(MesaCardArt card, MesaImprovementCue cue) {
 /// Text matches from confirmed Oracle metadata, followed by generic deck roles.
 /// No claims about observed synergy; these are manual search categories.
 List<MesaImprovementCue> commanderImprovementCues(MesaCardArt commander) {
-  final specific = MesaImprovementCue.values
-      .where((cue) => cue.role == null && matchesImprovementCue(commander, cue));
+  final specific = MesaImprovementCue.values.where(
+    (cue) => cue.role == null && matchesImprovementCue(commander, cue),
+  );
   final roles = MesaImprovementCue.values.where((cue) => cue.role != null);
   return List.unmodifiable([...specific, ...roles]);
 }
@@ -37,8 +39,10 @@ Set<String> _knownDeckIds(LocalDeck deck) => {
     if (row.card.oracleId case final id?) id,
 };
 
-bool hasConfirmedDeckIdentities(LocalDeck deck) =>
-    [...deck.cards, ...deck.sideboard].every((row) => row.card.oracleId != null);
+bool hasConfirmedDeckIdentities(LocalDeck deck) => [
+  ...deck.cards,
+  ...deck.sideboard,
+].every((row) => row.card.oracleId != null);
 
 bool missingFromDeck(LocalDeck deck, MesaCardArt candidate) =>
     hasConfirmedDeckIdentities(deck) &&
@@ -58,7 +62,9 @@ List<MesaImprovementCard> improvementMatches({
     for (final item in candidates)
       if (item.card.oracleId != null &&
           item.card.analysisMetadata?.colorIdentity != null &&
-          item.card.analysisMetadata!.colorIdentity!.every(commanderColors.contains) &&
+          item.card.analysisMetadata!.colorIdentity!.every(
+            commanderColors.contains,
+          ) &&
           matchesImprovementCue(item.card, cue) &&
           (maximumUsdCents == null ||
               (item.usdCents != null && item.usdCents! <= maximumUsdCents)) &&
@@ -77,7 +83,9 @@ LocalDeck applyDeckCardAddition(
   bool requireMissing = false,
 }) {
   if (requireMissing && !missingFromDeck(deck, incoming)) {
-    throw const FormatException('Carta já presente ou identidade não confirmada.');
+    throw const FormatException(
+      'Carta já presente ou identidade não confirmada.',
+    );
   }
   if (deck.count < recommendedCommanderDeckSize) {
     if (removeRowId != null) {
@@ -97,9 +105,10 @@ LocalDeck applyDeckCardAddition(
     throw const FormatException('Escolha uma carta principal para substituir.');
   }
   final next = deck.changeCard(selected.card, -1).changeCard(incoming, 1);
-  if (next.count != deck.count ||
-      next.commanderRowId != deck.commanderRowId) {
-    throw const FormatException('Não foi possível preservar o deck durante a troca.');
+  if (next.count != deck.count || next.commanderRowId != deck.commanderRowId) {
+    throw const FormatException(
+      'Não foi possível preservar o deck durante a troca.',
+    );
   }
   return LocalDeck(
     id: deck.id,

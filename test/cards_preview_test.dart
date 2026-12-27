@@ -162,10 +162,12 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: MiaugicCardsPage(
-            search: MesaArtSearch(get: (_, _) async {
-              requests++;
-              return _catalog();
-            }),
+            search: MesaArtSearch(
+              get: (_, _) async {
+                requests++;
+                return _catalog();
+              },
+            ),
             open: (_) async => true,
             ligaPrice: (_) async {
               quotes++;

@@ -31,7 +31,9 @@ void main() {
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     final copied = Completer<Uint8List>();
-    messenger.setMockMethodCallHandler(CardImageClipboard.channel, (call) async {
+    messenger.setMockMethodCallHandler(CardImageClipboard.channel, (
+      call,
+    ) async {
       expect(call.method, 'copyPng');
       expect(call.arguments, isA<Uint8List>());
       copied.complete(call.arguments as Uint8List);
@@ -110,7 +112,10 @@ void main() {
     );
     await tester.longPress(find.byKey(const Key('missing-card-image')));
     await tester.pump();
-    expect(find.text('A imagem ainda não está disponível para copiar.'), findsOneWidget);
+    expect(
+      find.text('A imagem ainda não está disponível para copiar.'),
+      findsOneWidget,
+    );
     expect(calls, 0);
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     await tester.pumpWidget(
@@ -124,10 +129,13 @@ void main() {
         ),
       ),
     );
-    expect(find.descendant(
-      of: find.byKey(const Key('unsupported-card-image')),
-      matching: find.byType(GestureDetector),
-    ), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('unsupported-card-image')),
+        matching: find.byType(GestureDetector),
+      ),
+      findsNothing,
+    );
     expect(calls, 0);
   });
 }

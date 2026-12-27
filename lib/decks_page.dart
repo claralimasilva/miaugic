@@ -323,7 +323,11 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
-  Future<void> _cardDetails(LocalDeck deck, DeckCard selected, {bool reserve = false}) async {
+  Future<void> _cardDetails(
+    LocalDeck deck,
+    DeckCard selected, {
+    bool reserve = false,
+  }) async {
     final open = widget.open;
     var working = false;
     await showDialog<void>(
@@ -352,8 +356,11 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           }
           final locked = working || _busy;
           Future<void> edit(Future<void> Function() action) async {
-            if (working || _busy || _loadFailed ||
-                _deck?.id != live.id || _deck?.revision != live.revision) {
+            if (working ||
+                _busy ||
+                _loadFailed ||
+                _deck?.id != live.id ||
+                _deck?.revision != live.revision) {
               return;
             }
             update(() => working = true);
@@ -365,147 +372,158 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
               }
             }
           }
+
           return AlertDialog(
-        title: Text(row.card.name),
-        content: SizedBox(
-          width: 360,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: (MediaQuery.sizeOf(dialogContext).height * .42)
-                      .clamp(180.0, 360.0)
-                      .toDouble(),
-                  child: Center(
-                    child: _deckArtPreview(
-                      row.displayedArt,
-                      widget.artPreviewBuilder,
-                    ),
-                  ),
-                ),
-                if (row.card.editionName case final edition?) Text(edition),
-                if (row.card.typeLine case final type?) Text(type),
-                if (row.alternateArt != null)
-                  const Text(
-                    'Arte escolhida separadamente da edição da carta.',
-                  ),
-                const SizedBox(height: 8),
-                _roleDetails(row.card, row.functionalRoles),
-                Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
+            title: Text(row.card.name),
+            content: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      tooltip: 'Remover uma cópia de ${row.card.name}',
-                      onPressed: locked
-                          ? null
-                          : () => edit(() => reserve
-                              ? _changeReserve(live, row, -1)
-                              : _change(live, row.card, -1)),
-                      icon: const Icon(Icons.remove_circle_outline),
-                    ),
-                    Text('${row.quantity}'),
-                    IconButton(
-                      tooltip: 'Adicionar uma cópia de ${row.card.name}',
-                      onPressed: locked
-                          ? null
-                          : () => edit(() => reserve
-                              ? _changeReserve(live, row, 1)
-                              : _change(live, row.card, 1)),
-                      icon: const Icon(Icons.add_circle_outline),
-                    ),
-                    if (!reserve)
-                      TextButton(
-                        onPressed: locked
-                            ? null
-                            : () => edit(() => _replace(
-                                live.chooseCommander(
-                                  live.commanderRowId == row.id ? null : row.id,
-                                ),
-                              )),
-                        child: Text(
-                          live.commanderRowId == row.id
-                              ? 'Tirar comandante'
-                              : 'Definir comandante',
+                    SizedBox(
+                      height: (MediaQuery.sizeOf(dialogContext).height * .42)
+                          .clamp(180.0, 360.0)
+                          .toDouble(),
+                      child: Center(
+                        child: _deckArtPreview(
+                          row.displayedArt,
+                          widget.artPreviewBuilder,
                         ),
                       ),
-                    TextButton.icon(
-                      onPressed: locked
-                          ? null
-                          : () => edit(() => _chooseArt(live, row)),
-                      icon: const Icon(Icons.image_outlined),
-                      label: Text(row.alternateArt == null
-                          ? 'Outras artes'
-                          : 'Arte escolhida'),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                const Text('Preços da carta original'),
-                LayoutBuilder(
-                  builder: (_, bounds) {
-                    final width = bounds.maxWidth >= 260
-                        ? (bounds.maxWidth - 8) / 2
-                        : bounds.maxWidth;
-                    return Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+                    if (row.card.editionName case final edition?) Text(edition),
+                    if (row.card.typeLine case final type?) Text(type),
+                    if (row.alternateArt != null)
+                      const Text(
+                        'Arte escolhida separadamente da edição da carta.',
+                      ),
+                    const SizedBox(height: 8),
+                    _roleDetails(row.card, row.functionalRoles),
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        SizedBox(
-                          width: width,
-                          child: OutlinedButton(
-                            onPressed: locked || open == null
-                                ? null
-                                : () => showMypCardsPopup(
-                                    dialogContext,
-                                    card: row.card,
-                                    open: open,
-                                  ),
-                            child: const Text('MYP Cards\nConsultar'),
-                          ),
+                        IconButton(
+                          tooltip: 'Remover uma cópia de ${row.card.name}',
+                          onPressed: locked
+                              ? null
+                              : () => edit(
+                                  () => reserve
+                                      ? _changeReserve(live, row, -1)
+                                      : _change(live, row.card, -1),
+                                ),
+                          icon: const Icon(Icons.remove_circle_outline),
                         ),
-                        SizedBox(
-                          width: width,
-                          child: OutlinedButton(
-                            onPressed: locked || open == null
+                        Text('${row.quantity}'),
+                        IconButton(
+                          tooltip: 'Adicionar uma cópia de ${row.card.name}',
+                          onPressed: locked
+                              ? null
+                              : () => edit(
+                                  () => reserve
+                                      ? _changeReserve(live, row, 1)
+                                      : _change(live, row.card, 1),
+                                ),
+                          icon: const Icon(Icons.add_circle_outline),
+                        ),
+                        if (!reserve)
+                          TextButton(
+                            onPressed: locked
                                 ? null
-                                : () => showDialog<void>(
-                                    context: dialogContext,
-                                    builder: (_) => LigaMagicDialog(
-                                      displayName: row.card.name,
-                                      catalogName: row.card.catalogName,
-                                      printing: row.card.source,
-                                      cheapestEdition: true,
-                                      lookup: widget.authorizePrices == null
-                                          ? null
-                                          : widget.ligaPrice,
-                                      authorize: widget.authorizePrices,
-                                      open: (uri) async {
-                                        await open(uri);
-                                      },
+                                : () => edit(
+                                    () => _replace(
+                                      live.chooseCommander(
+                                        live.commanderRowId == row.id
+                                            ? null
+                                            : row.id,
+                                      ),
                                     ),
                                   ),
-                            child: const Text('LigaMagic\nConsultar'),
+                            child: Text(
+                              live.commanderRowId == row.id
+                                  ? 'Tirar comandante'
+                                  : 'Definir comandante',
+                            ),
+                          ),
+                        TextButton.icon(
+                          onPressed: locked
+                              ? null
+                              : () => edit(() => _chooseArt(live, row)),
+                          icon: const Icon(Icons.image_outlined),
+                          label: Text(
+                            row.alternateArt == null
+                                ? 'Outras artes'
+                                : 'Arte escolhida',
                           ),
                         ),
                       ],
-                    );
-                  },
+                    ),
+                    const SizedBox(height: 8),
+                    const Text('Preços da carta original'),
+                    LayoutBuilder(
+                      builder: (_, bounds) {
+                        final width = bounds.maxWidth >= 260
+                            ? (bounds.maxWidth - 8) / 2
+                            : bounds.maxWidth;
+                        return Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            SizedBox(
+                              width: width,
+                              child: OutlinedButton(
+                                onPressed: locked || open == null
+                                    ? null
+                                    : () => showMypCardsPopup(
+                                        dialogContext,
+                                        card: row.card,
+                                        open: open,
+                                      ),
+                                child: const Text('MYP Cards\nConsultar'),
+                              ),
+                            ),
+                            SizedBox(
+                              width: width,
+                              child: OutlinedButton(
+                                onPressed: locked || open == null
+                                    ? null
+                                    : () => showDialog<void>(
+                                        context: dialogContext,
+                                        builder: (_) => LigaMagicDialog(
+                                          displayName: row.card.name,
+                                          catalogName: row.card.catalogName,
+                                          printing: row.card.source,
+                                          cheapestEdition: true,
+                                          lookup: widget.authorizePrices == null
+                                              ? null
+                                              : widget.ligaPrice,
+                                          authorize: widget.authorizePrices,
+                                          open: (uri) async {
+                                            await open(uri);
+                                          },
+                                        ),
+                                      ),
+                                child: const Text('LigaMagic\nConsultar'),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    const Text(
+                      'Consulte cada fonte quando quiser. Nenhum preço é estimado aqui.',
+                    ),
+                  ],
                 ),
-                const Text(
-                  'Consulte cada fonte quando quiser. Nenhum preço é estimado aqui.',
-                ),
-              ],
+              ),
             ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Fechar'),
-          ),
-        ],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Fechar'),
+              ),
+            ],
           );
         },
       ),
@@ -524,8 +542,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           InkWell(
-            onTap: _busy ? null : () => _cardDetails(deck, row, reserve: reserve),
-            child: Text(row.card.name, style: Theme.of(context).textTheme.titleMedium),
+            onTap: _busy
+                ? null
+                : () => _cardDetails(deck, row, reserve: reserve),
+            child: Text(
+              row.card.name,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
           ),
           if (row.card.editionName case final edition?) Text(edition),
           if (row.card.typeLine case final type?) Text(type),
@@ -540,7 +563,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 ),
               ),
               TextButton.icon(
-                onPressed: _busy ? null : () => _cardDetails(deck, row, reserve: reserve),
+                onPressed: _busy
+                    ? null
+                    : () => _cardDetails(deck, row, reserve: reserve),
                 icon: const Icon(Icons.info_outline),
                 label: const Text('Detalhes e preços'),
               ),
@@ -675,51 +700,51 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       for (final row in deck.cards) row.id: row.functionalRoles,
     };
     final heading = <Widget>[
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _busy ? null : () => setState(() => _selected = null),
-            icon: const Icon(Icons.arrow_back),
-            label: const Text('Meus decks'),
-          ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: _busy ? null : () => setState(() => _selected = null),
+          icon: const Icon(Icons.arrow_back),
+          label: const Text('Meus decks'),
         ),
-        Text(deck.name, style: Theme.of(context).textTheme.headlineSmall),
-        Text(
-          '${deck.count} ${deck.count == 1 ? 'carta' : 'cartas'} · rascunho local',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const Text('A legalidade do deck ainda não é verificada.'),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: _busy ? null : () => _add(deck),
-          icon: const Icon(Icons.search),
-          label: const Text('Adicionar carta'),
-        ),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _import,
-          icon: const Icon(Icons.content_paste),
-          label: const Text('Importar novo deck'),
-        ),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : () => _rename(deck),
-          icon: const Icon(Icons.edit_outlined),
-          label: const Text('Renomear deck'),
-        ),
-        OutlinedButton.icon(
-          key: const Key('deck-analysis-open'),
-          onPressed: _busy ? null : () => _showAnalysis(deck),
-          icon: const Icon(Icons.bar_chart),
-          label: const Text('Análise do deck'),
-        ),
-        OutlinedButton.icon(
-          key: const Key('deck-improvements-open'),
-          onPressed: _busy ? null : () => _improvements(deck),
-          icon: const Icon(Icons.auto_awesome),
-          label: const Text('Melhorias do deck'),
-        ),
-        if (_busy) const LinearProgressIndicator(),
-        _viewSettings(),
-        if (deck.cards.isNotEmpty) _roleSummary(deck),
+      ),
+      Text(deck.name, style: Theme.of(context).textTheme.headlineSmall),
+      Text(
+        '${deck.count} ${deck.count == 1 ? 'carta' : 'cartas'} · rascunho local',
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      const Text('A legalidade do deck ainda não é verificada.'),
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        onPressed: _busy ? null : () => _add(deck),
+        icon: const Icon(Icons.search),
+        label: const Text('Adicionar carta'),
+      ),
+      OutlinedButton.icon(
+        onPressed: _busy ? null : _import,
+        icon: const Icon(Icons.content_paste),
+        label: const Text('Importar novo deck'),
+      ),
+      OutlinedButton.icon(
+        onPressed: _busy ? null : () => _rename(deck),
+        icon: const Icon(Icons.edit_outlined),
+        label: const Text('Renomear deck'),
+      ),
+      OutlinedButton.icon(
+        key: const Key('deck-analysis-open'),
+        onPressed: _busy ? null : () => _showAnalysis(deck),
+        icon: const Icon(Icons.bar_chart),
+        label: const Text('Análise do deck'),
+      ),
+      OutlinedButton.icon(
+        key: const Key('deck-improvements-open'),
+        onPressed: _busy ? null : () => _improvements(deck),
+        icon: const Icon(Icons.auto_awesome),
+        label: const Text('Melhorias do deck'),
+      ),
+      if (_busy) const LinearProgressIndicator(),
+      _viewSettings(),
+      if (deck.cards.isNotEmpty) _roleSummary(deck),
     ];
     if (_grid) return _gridView(deck, heading);
     return ListView(
@@ -740,15 +765,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           ))
             _category(deck, category, rolesByRow),
         if (deck.sideboard.isNotEmpty)
-          _listSection(
-            deck,
-            'reserve',
-            'Reserva (${deck.sideboardCount})',
-            [
-              for (final row in _sortedRows(deck.sideboard))
-                _row(deck, row, row.functionalRoles, reserve: true),
-            ],
-          ),
+          _listSection(deck, 'reserve', 'Reserva (${deck.sideboardCount})', [
+            for (final row in _sortedRows(deck.sideboard))
+              _row(deck, row, row.functionalRoles, reserve: true),
+          ]),
         if (deck.cards.isEmpty)
           const Text('Adicione cartas do catálogo para montar seu deck.'),
       ],
@@ -788,7 +808,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 onChanged: enabled ? (value) => _setDensity(rows: value) : null,
                 items: [
                   for (var value = 2; value <= 6; value++)
-                    DropdownMenuItem(value: value, child: Text('$value linhas')),
+                    DropdownMenuItem(
+                      value: value,
+                      child: Text('$value linhas'),
+                    ),
                 ],
               ),
               DropdownButton<int>(
@@ -799,7 +822,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     : null,
                 items: [
                   for (var value = 1; value <= 5; value++)
-                    DropdownMenuItem(value: value, child: Text('$value colunas')),
+                    DropdownMenuItem(
+                      value: value,
+                      child: Text('$value colunas'),
+                    ),
                 ],
               ),
             ],
@@ -810,7 +836,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
 
   List<DeckCard> _sortedRows(Iterable<DeckCard> rows) => rows.toList()
     ..sort((a, b) {
-      final name = a.card.name.toLowerCase().compareTo(b.card.name.toLowerCase());
+      final name = a.card.name.toLowerCase().compareTo(
+        b.card.name.toLowerCase(),
+      );
       return name == 0 ? a.id.compareTo(b.id) : name;
     });
 
@@ -853,12 +881,17 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             child: commander
                 ? Padding(
                     padding: const EdgeInsets.only(top: 12, bottom: 8),
-                    child: Text(name, style: Theme.of(context).textTheme.titleLarge),
+                    child: Text(
+                      name,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
                   )
                 : ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(name),
-                    trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+                    trailing: Icon(
+                      expanded ? Icons.expand_less : Icons.expand_more,
+                    ),
                     onTap: () => setState(() {
                       if (expanded) {
                         _collapsedSections.add(key);
@@ -886,9 +919,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       }
 
       List<Widget> categoryGroup(FavoriteCardType category) {
-        final entries = deck.cards.where((row) =>
-            row.id != deck.commanderRowId &&
-            FavoriteCardType.of(row.card) == category).toList();
+        final entries = deck.cards
+            .where(
+              (row) =>
+                  row.id != deck.commanderRowId &&
+                  FavoriteCardType.of(row.card) == category,
+            )
+            .toList();
         if (entries.isEmpty) return [];
         final count = entries.fold<int>(0, (sum, row) => sum + row.quantity);
         return group('${category.label} ($count)', category.name, entries);
@@ -917,7 +954,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             sliver: SliverMainAxisGroup(
               slivers: [
                 if (commander != null)
-                  ...group('Comandante', 'commander', [commander], commander: true),
+                  ...group('Comandante', 'commander', [
+                    commander,
+                  ], commander: true),
                 for (final category in FavoriteCardType.values)
                   ...categoryGroup(category),
                 if (deck.sideboard.isNotEmpty)
@@ -929,7 +968,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   ),
                 if (deck.cards.isEmpty)
                   const SliverToBoxAdapter(
-                    child: Text('Adicione cartas do catálogo para montar seu deck.'),
+                    child: Text(
+                      'Adicione cartas do catálogo para montar seu deck.',
+                    ),
                   ),
               ],
             ),
@@ -1000,8 +1041,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   Widget _roleSummary(LocalDeck deck) {
     final summary = analyzeDeck(deck).active;
     final unknown = summary.unknownRoles;
-    final roles = cardDisplayRoleKeys
-        .where((role) => summary.roleCount(role) > 0);
+    final roles = cardDisplayRoleKeys.where(
+      (role) => summary.roleCount(role) > 0,
+    );
     final expanded = _expandedRoleSections.contains(deck.id);
     return _drawer(
       key: ValueKey('deck-functional-roles-${deck.id}'),
@@ -1140,15 +1182,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         )
         .toList();
     final count = rows.fold<int>(0, (total, row) => total + row.quantity);
-    return _listSection(
-      deck,
-      category.name,
-      '${category.label} ($count)',
-      [
-        for (final row in _sortedRows(rows))
-          _row(deck, row, rolesByRow[row.id]),
-      ],
-    );
+    return _listSection(deck, category.name, '${category.label} ($count)', [
+      for (final row in _sortedRows(rows)) _row(deck, row, rolesByRow[row.id]),
+    ]);
   }
 }
 

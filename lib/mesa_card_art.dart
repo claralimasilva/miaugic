@@ -295,28 +295,64 @@ enum MesaImprovementCue {
   draw('Função: Compra', ['draw'], role: 'draw'),
   removal('Função: Remoção', ['destroy', 'exile', 'return'], role: 'removal'),
   counter('Função: Anulação', ['counter target'], role: 'counter'),
-  protect('Função: Proteção', ['protection', 'hexproof', 'indestructible'], role: 'protect'),
+  protect('Função: Proteção', [
+    'protection',
+    'hexproof',
+    'indestructible',
+  ], role: 'protect'),
   recursion('Função: Recursão', ['graveyard'], role: 'recursion'),
   evasion('Função: Evasão', [
-    'flying', 'shadow', 'menace', 'fear', 'intimidate', 'skulk',
-    'horsemanship', 'islandwalk', 'swampwalk', 'mountainwalk',
-    'forestwalk', 'plainswalk', "can't be blocked",
+    'flying',
+    'shadow',
+    'menace',
+    'fear',
+    'intimidate',
+    'skulk',
+    'horsemanship',
+    'islandwalk',
+    'swampwalk',
+    'mountainwalk',
+    'forestwalk',
+    'plainswalk',
+    "can't be blocked",
   ], role: 'evasion'),
   combatControl('Função: Controle de combate', [
-    'tap', 'goad', "can't attack", "can't block", "doesn't untap",
+    'tap',
+    'goad',
+    "can't attack",
+    "can't block",
+    "doesn't untap",
   ], role: 'combat_control'),
   pump('Função: Fortalecimento', [
-    '+1/+1', 'counter', 'gets', 'get', 'exalted', 'prowess', 'megamorph',
+    '+1/+1',
+    'counter',
+    'gets',
+    'get',
+    'exalted',
+    'prowess',
+    'megamorph',
   ], role: 'pump'),
   copy('Função: Cópia e duplicação', [
-    'copy', 'copies', 'additional time', 'triggers twice',
+    'copy',
+    'copies',
+    'additional time',
+    'triggers twice',
   ], role: 'copy'),
   opponentAccess('Função: Acesso a cartas adversárias', [
-    'you may cast', 'you may play', 'you can cast', 'you can play',
-    'cast it', 'play it', 'cast that card', 'play that card',
+    'you may cast',
+    'you may play',
+    'you can cast',
+    'you can play',
+    'cast it',
+    'play it',
+    'cast that card',
+    'play that card',
   ], role: 'opponent_access'),
   selection('Função: Seleção de cartas', [
-    'scry', 'surveil', 'look at the top', 'reveal the top',
+    'scry',
+    'surveil',
+    'look at the top',
+    'reveal the top',
   ], role: 'selection'),
   win('Função: Vitória / finalização', ['you win the game'], role: 'win');
 
@@ -433,7 +469,9 @@ class MesaArtSearch {
         return const [];
       }
     }
-    if (_pending != null || _improvementPending || (_nextRequest?.isAfter(now) ?? false)) {
+    if (_pending != null ||
+        _improvementPending ||
+        (_nextRequest?.isAfter(now) ?? false)) {
       return const [];
     }
     final future = _autocomplete(name, stillCurrent: stillCurrent);
@@ -670,7 +708,8 @@ class MesaArtSearch {
     const symbols = ['W', 'U', 'B', 'R', 'G'];
     if (commanderColors.any((color) => !symbols.contains(color)) ||
         commanderColors.toSet().length != commanderColors.length ||
-        page < 1 || page > 500) {
+        page < 1 ||
+        page > 500) {
       throw const MesaArtSearchProblem('Filtro de melhorias inválido.');
     }
     final colors = symbols.where(commanderColors.contains).join();
@@ -699,19 +738,22 @@ class MesaArtSearch {
     _nextRequest = now.add(const Duration(milliseconds: 150));
     try {
       final response = await _get(uri, const {
-        'User-Agent':
-            'Miaugic/0.1 (Magic life counter; github.com/claralimasilva/miaugic)',
+        'User-Agent': 'Miaugic/0.1 (Magic life counter; github.com/claralimasilva/miaugic)',
         'Accept': 'application/json;q=0.9,*/*;q=0.8',
       }).timeout(const Duration(seconds: 12));
       if (response.statusCode == 429) {
         final wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 60;
         _nextRequest = _now().add(Duration(seconds: math.max(60, wait)));
-        throw const MesaArtSearchProblem('Scryfall pediu uma pausa. Tente mais tarde.');
+        throw const MesaArtSearchProblem(
+          'Scryfall pediu uma pausa. Tente mais tarde.',
+        );
       }
       if (response.statusCode == 404) return MesaImprovementPage([], false);
       if (response.statusCode != 200 ||
           response.bodyBytes.length > 2 * 1024 * 1024) {
-        throw const MesaArtSearchProblem('Não foi possível consultar o Scryfall.');
+        throw const MesaArtSearchProblem(
+          'Não foi possível consultar o Scryfall.',
+        );
       }
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       if (decoded case {
@@ -735,14 +777,18 @@ class MesaArtSearch {
           final stats = CardAnalysisMetadata.fromJson(row);
           final rowColors = stats?.colorIdentity;
           final oracle = _catalogUuid(row['oracle_id']);
-          if (oracle == null || rowColors == null ||
-              !rowColors.every(commanderColors.contains) || seen.contains(oracle)) {
+          if (oracle == null ||
+              rowColors == null ||
+              !rowColors.every(commanderColors.contains) ||
+              seen.contains(oracle)) {
             continue;
           }
           final faces = row['card_faces'];
           final parts = row['image_uris'] is Map
               ? <Object?>[row]
-              : faces is List ? faces : const [];
+              : faces is List
+              ? faces
+              : const [];
           for (final part in parts) {
             if (part is! Map || part['image_uris'] is! Map) continue;
             final images = part['image_uris'] as Map;
@@ -762,10 +808,12 @@ class MesaArtSearch {
             });
             if (card == null) continue;
             final prices = row['prices'];
-            cards.add(MesaImprovementCard(
-              card,
-              parseScryfallUsdCents(prices is Map ? prices['usd'] : null),
-            ));
+            cards.add(
+              MesaImprovementCard(
+                card,
+                parseScryfallUsdCents(prices is Map ? prices['usd'] : null),
+              ),
+            );
             seen.add(oracle);
             break;
           }

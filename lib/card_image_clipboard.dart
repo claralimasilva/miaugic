@@ -19,7 +19,9 @@ class CardImageClipboard {
 
   static Future<void> copyImage(ui.Image image) async {
     if (!supported) {
-      throw const FormatException('Cópia de imagem indisponível nesta plataforma.');
+      throw const FormatException(
+        'Cópia de imagem indisponível nesta plataforma.',
+      );
     }
     if (_copying) throw const FormatException('Aguarde a cópia em andamento.');
     if (image.width > maxSide ||
@@ -80,9 +82,8 @@ class CardCopyFrame extends StatelessWidget {
       }
     }
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(message)),
-      );
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
