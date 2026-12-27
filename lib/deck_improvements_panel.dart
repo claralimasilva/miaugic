@@ -1,0 +1,428 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'card_functional_roles.dart';
+import 'deck_analysis.dart';
+import 'deck_improvements.dart';
+import 'deck_library.dart';
+import 'mesa_card_art.dart';
+
+typedef ImprovementPreview = Widget Function(MesaCardArt card);
+
+String _usd(int? cents) {
+  if (cents == null) return 'Sem preço USD informado';
+  return 'US\$ ${cents ~/ 100},${(cents % 100).toString().padLeft(2, '0')}';
+}
+
+String _roles(MesaCardArt card) {
+  if (card.typeLine != null && isLandCard({'type_line': card.typeLine})) {
+    return 'Terreno';
+  }
+  final roles = estimatedRoles(card);
+  if (roles == null) return 'Função: sem dados';
+  if (roles.isEmpty) return 'Função: nenhuma identificada';
+  return roles.map((role) => deckAnalysisRoleLabels[role] ?? role).join(' · ');
+}
+
+Future<MesaCardArt?> showDeckImprovements(
+  BuildContext context,
+  LocalDeck deck, {
+  required MesaArtSearch catalog,
+  required ImprovementPreview preview,
+}) => showDialog<MesaCardArt>(
+  context: context,
+  builder: (_) => _ImprovementDialog(
+    deck: deck,
+    catalog: catalog,
+    preview: preview,
+  ),
+);
+
+class _ImprovementDialog extends StatefulWidget {
+  const _ImprovementDialog({
+    required this.deck,
+    required this.catalog,
+    required this.preview,
+  });
+  final LocalDeck deck;
+  final MesaArtSearch catalog;
+  final ImprovementPreview preview;
+
+  @override
+  State<_ImprovementDialog> createState() => _ImprovementDialogState();
+}
+
+class _ImprovementDialogState extends State<_ImprovementDialog> {
+  late MesaCardArt? _commander;
+  MesaImprovementCue? _cue;
+  bool _busy = false;
+  bool _searched = false;
+  bool _hasMore = false;
+  int _page = 0;
+  String? _error;
+  final _budget = TextEditingController();
+  final _loaded = <MesaImprovementCard>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _commander = widget.deck.commander?.card;
+    _cue = _commander == null ? null : commanderImprovementCues(_commander!).first;
+  }
+
+  @override
+  void dispose() {
+    _budget.dispose();
+    super.dispose();
+  }
+
+  int? get _maximum => parseScryfallUsdCents(
+    _budget.text.trim().replaceAll(',', '.'),
+  );
+  bool get _invalidPrice => _budget.text.trim().isNotEmpty && _maximum == null;
+  List<String>? get _colors => _commander?.analysisMetadata?.colorIdentity;
+  bool get _identified => hasConfirmedDeckIdentities(widget.deck);
+  bool get _ready => _identified && _colors != null && _cue != null;
+
+  Future<void> _refreshCommander() async {
+    final old = _commander;
+    if (old == null || old.oracleId == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final results = await widget.catalog.search(
+        old.catalogName,
+        catalog: true,
+        includeOracleText: true,
+      );
+      MesaCardArt? confirmed;
+      for (final card in results) {
+        if (card.oracleId == old.oracleId &&
+            card.analysisMetadata?.colorIdentity != null) {
+          confirmed = card;
+          break;
+        }
+      }
+      if (!mounted) return;
+      if (confirmed == null) {
+        setState(() => _error = 'Identidade de cor não confirmada pelo catálogo.');
+      } else {
+        final card = confirmed;
+        setState(() {
+          _commander = card;
+          _cue = commanderImprovementCues(card).first;
+          _resetResults();
+        });
+      }
+    } on MesaArtSearchProblem catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Não foi possível consultar o comandante.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _resetResults() {
+    _loaded.clear();
+    _page = 0;
+    _hasMore = false;
+    _searched = false;
+    _error = null;
+  }
+
+  Future<void> _fetch({required bool restart}) async {
+    if (_busy || !_ready || _invalidPrice || (!restart && !_hasMore)) return;
+    FocusScope.of(context).unfocus();
+    final cue = _cue!;
+    final colors = _colors!;
+    setState(() {
+      if (restart) _resetResults();
+      _busy = true;
+      _error = null;
+    });
+    final next = _page + 1;
+    try {
+      final page = await widget.catalog.improvementPage(
+        commanderColors: colors,
+        cue: cue,
+        page: next,
+      );
+      if (!mounted) return;
+      setState(() {
+        _page = next;
+        _searched = true;
+        _hasMore = page.hasMore;
+        _loaded.addAll(page.cards);
+      });
+    } on MesaArtSearchProblem catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Não foi possível carregar esta página.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _details(MesaImprovementCard item) async {
+    final card = item.card;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(card.name),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(child: SizedBox(height: 270, child: widget.preview(card))),
+            if (card.typeLine != null) Text(card.typeLine!),
+            Text(_roles(card)),
+            Text('${_usd(item.usdCents)} · Scryfall (não foil)'),
+            const Text('Cotação indicativa desta edição, não preço MYP Cards/LigaMagic em reais.'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Voltar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(widget.deck.count >= recommendedCommanderDeckSize
+                ? 'Escolher troca' : 'Adicionar ao deck'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && confirmed == true) Navigator.pop(context, card);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final commander = _commander;
+    final results = !_ready || _invalidPrice
+        ? const <MesaImprovementCard>[]
+        : improvementMatches(
+            deck: widget.deck,
+            cue: _cue!,
+            candidates: _loaded,
+            commanderColors: _colors!,
+            maximumUsdCents: _maximum,
+          );
+    return Dialog.fullscreen(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Melhorias do deck')),
+        body: SafeArea(
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.all(16),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (commander == null)
+                        const Text('Defina um comandante para buscar melhorias.')
+                      else ...[
+                        Text('Comandante: ${commander.name}',
+                            style: Theme.of(context).textTheme.titleLarge),
+                        const Text('Sugestões por texto, função e identidade de cor. '
+                            'A ordem do catálogo é popularidade global, não sinergia '
+                            'com este comandante medida pelo EDHREC.'),
+                        if (!_identified)
+                          const Text('Há cartas sem identidade confirmada. '
+                              'Não é possível garantir sugestões sem duplicatas. '
+                              'Importe a lista em um novo deck com IDs confirmados, '
+                              'sem apagar ou substituir este original.'),
+                        if (_identified && _colors == null)
+                          OutlinedButton(
+                            onPressed: _busy ? null : _refreshCommander,
+                            child: const Text('Consultar dados do comandante'),
+                          ),
+                        if (_colors != null) ...[
+                          Text('Identidade: ${_colors!.isEmpty ? "incolor" : _colors!.join(", ")}'),
+                          const SizedBox(height: 8),
+                          DropdownButtonFormField<MesaImprovementCue>(
+                            initialValue: _cue,
+                            isExpanded: true,
+                            decoration: const InputDecoration(labelText: 'Mecânica ou função'),
+                            items: [
+                              for (final cue in commanderImprovementCues(commander))
+                                DropdownMenuItem(
+                                  value: cue,
+                                  child: Text(cue.label, overflow: TextOverflow.ellipsis),
+                                ),
+                            ],
+                            onChanged: !_ready || _busy ? null : (cue) {
+                              if (cue != null && cue != _cue) {
+                                setState(() {
+                                  _cue = cue;
+                                  _resetResults();
+                                });
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _budget,
+                            maxLength: 14,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: 'Preço máximo (USD, opcional)',
+                              errorText: _invalidPrice ? 'Valor inválido' : null,
+                              helperText: 'Filtro local das cotações Scryfall, por edição.',
+                            ),
+                            onChanged: (_) => setState(() {}),
+                          ),
+                          if (_maximum != null)
+                            const Text('Cartas sem cotação ficam fora do filtro de preço.'),
+                          FilledButton.icon(
+                            onPressed: !_ready || _busy || _invalidPrice
+                                ? null : () => _fetch(restart: true),
+                            icon: const Icon(Icons.search),
+                            label: const Text('Buscar melhorias'),
+                          ),
+                          if (_searched)
+                            Text('${results.length} sugestões das $_page páginas consultadas.'),
+                        ],
+                      ],
+                      if (_busy) const LinearProgressIndicator(),
+                      if (_error != null) Text(_error!),
+                      if (_searched && !_busy && results.isEmpty)
+                        const Text('Nenhuma carta nova atende aos filtros nas páginas consultadas.'),
+                    ],
+                  ),
+                ),
+              ),
+              SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (_, index) {
+                    final item = results[index];
+                    final card = item.card;
+                    return ListTile(
+                      key: ValueKey('deck-improvement-${card.oracleId}'),
+                      leading: SizedBox(width: 48, height: 68, child: widget.preview(card)),
+                      title: Text(card.name),
+                      subtitle: Text('${_roles(card)}\n${_usd(item.usdCents)}'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: _busy ? null : () => _details(item),
+                    );
+                  },
+                  childCount: results.length,
+                ),
+              ),
+              if (_hasMore)
+                SliverPadding(
+                  padding: const EdgeInsets.all(16),
+                  sliver: SliverToBoxAdapter(
+                    child: OutlinedButton(
+                      onPressed: _busy || _invalidPrice ? null : () => _fetch(restart: false),
+                      child: const Text('Carregar mais'),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// First choose the outgoing row, then compare both images before committing.
+Future<String?> confirmDeckReplacement(
+  BuildContext context,
+  LocalDeck deck,
+  MesaCardArt incoming, {
+  required ImprovementPreview preview,
+}) async {
+  final rows = replacementCards(deck, incoming)
+    ..sort((a, b) => a.card.name.toLowerCase().compareTo(b.card.name.toLowerCase()));
+  final outgoing = await showDialog<DeckCard>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Escolher carta para trocar'),
+      content: SizedBox(
+        width: 460,
+        height: 340,
+        child: rows.isEmpty
+            ? const Text('Não há carta principal disponível para substituição.')
+            : ListView.builder(
+                itemCount: rows.length,
+                itemBuilder: (_, index) {
+                  final row = rows[index];
+                  return ListTile(
+                    key: ValueKey('deck-replace-${row.id}'),
+                    leading: SizedBox(width: 44, child: preview(row.displayedArt)),
+                    title: Text(row.card.name),
+                    subtitle: Text('Retirar 1 de ${row.quantity} cópias'),
+                    onTap: () => Navigator.pop(dialogContext, row),
+                  );
+                },
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Cancelar'),
+        ),
+      ],
+    ),
+  );
+  if (!context.mounted || outgoing == null) return null;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Confirmar troca de uma carta'),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _ReplacementPreview(
+                label: 'Sai', card: outgoing.displayedArt, preview: preview,
+              )),
+              const SizedBox(width: 8),
+              Expanded(child: _ReplacementPreview(
+                label: 'Entra', card: incoming, preview: preview,
+              )),
+            ],
+          ),
+          Text('O deck continuará com ${deck.count} cartas.'),
+          const Text('Comandante e reserva não serão alterados.'),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('Confirmar troca'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true ? outgoing.id : null;
+}
+
+class _ReplacementPreview extends StatelessWidget {
+  const _ReplacementPreview({required this.label, required this.card, required this.preview});
+  final String label;
+  final MesaCardArt card;
+  final ImprovementPreview preview;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Text(label, style: Theme.of(context).textTheme.titleMedium),
+      SizedBox(height: 175, child: preview(card)),
+      Text(card.name, textAlign: TextAlign.center),
+    ],
+  );
+}

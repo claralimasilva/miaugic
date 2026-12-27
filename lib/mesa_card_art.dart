@@ -277,6 +277,56 @@ class MesaArtSearchProblem implements Exception {
   final String message;
 }
 
+/// Closed search choices: no raw Scryfall syntax from user input.
+enum MesaImprovementCue {
+  tokens('Fichas', ['token']),
+  counters('Marcadores +1/+1', ['+1/+1 counter']),
+  graveyard('Cemitério', ['graveyard']),
+  artifacts('Artefatos', ['artifact']),
+  enchantments('Encantamentos', ['enchantment']),
+  spells('Instantâneas/feitiços', ['instant', 'sorcery']),
+  sacrifice('Sacrifício', ['sacrifice']),
+  life('Ganho de vida', ['gain life', 'gains life']),
+  mill('Mill', ['mill']),
+  discard('Descarte', ['discard']),
+  creature('Criaturas', ['creature']),
+  landfall('Entrada de terrenos', ['landfall', 'land enters']),
+  ramp('Função: Ramp', ['add', 'land card', 'treasure'], role: 'ramp'),
+  draw('Função: Compra', ['draw'], role: 'draw'),
+  removal('Função: Remoção', ['destroy', 'exile', 'return'], role: 'removal'),
+  counter('Função: Anulação', ['counter target'], role: 'counter'),
+  protect('Função: Proteção', ['protection', 'hexproof', 'indestructible'], role: 'protect'),
+  recursion('Função: Recursão', ['graveyard'], role: 'recursion');
+
+  const MesaImprovementCue(this.label, this.terms, {this.role});
+  final String label;
+  final List<String> terms;
+  final String? role;
+}
+
+class MesaImprovementCard {
+  const MesaImprovementCard(this.card, this.usdCents);
+  final MesaCardArt card;
+  // Scryfall nonfoil price of the returned printing; never a BRL price.
+  final int? usdCents;
+}
+
+class MesaImprovementPage {
+  MesaImprovementPage(List<MesaImprovementCard> cards, this.hasMore)
+    : cards = List.unmodifiable(cards);
+  final List<MesaImprovementCard> cards;
+  final bool hasMore;
+}
+
+/// Do not infer zero from an unavailable price.
+int? parseScryfallUsdCents(Object? value) {
+  if (value is! String || value.length > 16) return null;
+  final match = RegExp(r'^(\d{1,9})(?:\.(\d{1,2}))?$').firstMatch(value);
+  if (match == null || match.end != value.length) return null;
+  final cents = (match.group(2) ?? '').padRight(2, '0');
+  return int.parse(match.group(1)!) * 100 + int.parse(cents);
+}
+
 class MesaArtSearch {
   MesaArtSearch({
     Future<http.Response> Function(Uri, Map<String, String>)? get,
@@ -288,6 +338,9 @@ class MesaArtSearch {
   final DateTime Function() _now;
   final _cache = <String, ({DateTime at, List<MesaCardArt> cards})>{};
   Future<List<MesaCardArt>>? _pending;
+  bool _improvementPending = false;
+  final _improvementCache =
+      <String, ({DateTime at, MesaImprovementPage page})>{};
   String? _pendingKey;
   DateTime? _nextRequest;
   final _suggestionCache = <String, ({DateTime at, List<String> names})>{};
@@ -358,7 +411,7 @@ class MesaArtSearch {
         return const [];
       }
     }
-    if (_pending != null || (_nextRequest?.isAfter(now) ?? false)) {
+    if (_pending != null || _improvementPending || (_nextRequest?.isAfter(now) ?? false)) {
       return const [];
     }
     final future = _autocomplete(name, stillCurrent: stillCurrent);
@@ -419,6 +472,7 @@ class MesaArtSearch {
       await Future<void>.delayed(const Duration(milliseconds: 150));
       if (stillCurrent?.call() == false ||
           _pending != null ||
+          _improvementPending ||
           (_nextRequest?.isAfter(_now()) ?? false)) {
         return english;
       }
@@ -519,6 +573,9 @@ class MesaArtSearch {
       _cache[key] = cached;
       return cached.cards;
     }
+    if (_improvementPending) {
+      throw const MesaArtSearchProblem('Já há uma busca em andamento.');
+    }
     final pending = _pending;
     if (pending != null) {
       if (_pendingKey == key) return pending;
@@ -578,6 +635,129 @@ class MesaArtSearch {
     } finally {
       _pending = null;
       _pendingKey = null;
+    }
+  }
+
+  /// One manual page through the same fixed API host and request gate.
+  /// Never follow next_page URLs received from the catalog.
+  Future<MesaImprovementPage> improvementPage({
+    required List<String> commanderColors,
+    required MesaImprovementCue cue,
+    required int page,
+  }) async {
+    const symbols = ['W', 'U', 'B', 'R', 'G'];
+    if (commanderColors.any((color) => !symbols.contains(color)) ||
+        commanderColors.toSet().length != commanderColors.length ||
+        page < 1 || page > 500) {
+      throw const MesaArtSearchProblem('Filtro de melhorias inválido.');
+    }
+    final colors = symbols.where(commanderColors.contains).join();
+    final identity = colors.isEmpty ? 'c' : colors.toLowerCase();
+    final key = '$identity:${cue.name}:$page';
+    final now = _now();
+    final cached = _improvementCache.remove(key);
+    if (cached != null &&
+        now.difference(cached.at).abs() < const Duration(minutes: 20)) {
+      _improvementCache[key] = cached;
+      return cached.page;
+    }
+    if (_pending != null || _improvementPending || _suggesting.isNotEmpty) {
+      throw const MesaArtSearchProblem('Já há uma busca em andamento.');
+    }
+    if (_nextRequest?.isAfter(now) ?? false) {
+      throw const MesaArtSearchProblem('Aguarde antes de buscar novamente.');
+    }
+    final terms = cue.terms.map((term) => 'fo:"$term"').join(' OR ');
+    final uri = Uri.https('api.scryfall.com', '/cards/search', {
+      'q': 'commander:$identity legal:edh lang:en ($terms) order:edhrec',
+      'unique': 'cards',
+      'page': '$page',
+    });
+    _improvementPending = true;
+    _nextRequest = now.add(const Duration(milliseconds: 150));
+    try {
+      final response = await _get(uri, const {
+        'User-Agent':
+            'Miaugic/0.1 (Magic life counter; github.com/claralimasilva/miaugic)',
+        'Accept': 'application/json;q=0.9,*/*;q=0.8',
+      }).timeout(const Duration(seconds: 12));
+      if (response.statusCode == 429) {
+        final wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 60;
+        _nextRequest = _now().add(Duration(seconds: math.max(60, wait)));
+        throw const MesaArtSearchProblem('Scryfall pediu uma pausa. Tente mais tarde.');
+      }
+      if (response.statusCode == 404) return MesaImprovementPage([], false);
+      if (response.statusCode != 200 ||
+          response.bodyBytes.length > 2 * 1024 * 1024) {
+        throw const MesaArtSearchProblem('Não foi possível consultar o Scryfall.');
+      }
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded case {
+        'object': 'list',
+        'data': final List rows,
+        'has_more': final bool hasMore,
+      }) {
+        if (rows.length > 250) {
+          throw const MesaArtSearchProblem('Página do catálogo inválida.');
+        }
+        final cards = <MesaImprovementCard>[];
+        final seen = <String>{};
+        for (final row in rows) {
+          if (row is! Map ||
+              row['legalities'] is! Map ||
+              (row['legalities'] as Map)['commander'] != 'legal' ||
+              row['games'] is! List ||
+              !(row['games'] as List).contains('paper')) {
+            continue;
+          }
+          final stats = CardAnalysisMetadata.fromJson(row);
+          final rowColors = stats?.colorIdentity;
+          final oracle = _catalogUuid(row['oracle_id']);
+          if (oracle == null || rowColors == null ||
+              !rowColors.every(commanderColors.contains) || seen.contains(oracle)) {
+            continue;
+          }
+          final faces = row['card_faces'];
+          final parts = row['image_uris'] is Map
+              ? <Object?>[row]
+              : faces is List ? faces : const [];
+          for (final part in parts) {
+            if (part is! Map || part['image_uris'] is! Map) continue;
+            final images = part['image_uris'] as Map;
+            final card = MesaCardArt.fromJson({
+              'name': row['name'],
+              'catalogName': row['name'],
+              'artist': part['artist'] ?? row['artist'],
+              'source': row['scryfall_uri'],
+              'image': images['art_crop'],
+              'cardThumbnail': images['small'],
+              'cardPreview': images['normal'],
+              'editionName': row['set_name'],
+              'oracleId': oracle,
+              'typeLine': row['type_line'],
+              'oracleMetadata': row,
+              'analysisMetadata': row,
+            });
+            if (card == null) continue;
+            final prices = row['prices'];
+            cards.add(MesaImprovementCard(
+              card,
+              parseScryfallUsdCents(prices is Map ? prices['usd'] : null),
+            ));
+            seen.add(oracle);
+            break;
+          }
+        }
+        final result = MesaImprovementPage(cards, hasMore && page < 500);
+        _improvementCache[key] = (at: _now(), page: result);
+        if (_improvementCache.length > 12) {
+          _improvementCache.remove(_improvementCache.keys.first);
+        }
+        return result;
+      }
+      throw const MesaArtSearchProblem('Resposta inválida do Scryfall.');
+    } finally {
+      _improvementPending = false;
     }
   }
 

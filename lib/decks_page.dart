@@ -7,6 +7,8 @@ import 'deck_analysis.dart';
 import 'deck_analysis_panel.dart';
 import 'deck_library.dart';
 import 'deck_import.dart';
+import 'deck_improvements.dart';
+import 'deck_improvements_panel.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
 import 'myp_cards_popup.dart';
@@ -223,13 +225,57 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       if (item.id == deck.id) deck else item,
   ]);
 
-  Future<void> _change(LocalDeck deck, MesaCardArt card, int delta) async {
-    if (_busy || _deck?.revision != deck.revision) return;
+  bool _isCurrent(LocalDeck deck) =>
+      mounted &&
+      !_busy &&
+      !_loadFailed &&
+      _deck?.id == deck.id &&
+      _deck?.revision == deck.revision;
+
+  Future<void> _change(
+    LocalDeck deck,
+    MesaCardArt card,
+    int delta, {
+    bool requireMissing = false,
+  }) async {
+    if (!_isCurrent(deck)) return;
     try {
-      await _replace(deck.changeCard(card, delta));
+      if (delta < 0) {
+        await _replace(deck.changeCard(card, delta));
+        return;
+      }
+      String? removeRowId;
+      if (deck.count >= recommendedCommanderDeckSize) {
+        removeRowId = await confirmDeckReplacement(
+          context,
+          deck,
+          card,
+          preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+        );
+        if (removeRowId == null || !_isCurrent(deck)) return;
+      }
+      final next = applyDeckCardAddition(
+        deck,
+        card,
+        removeRowId: removeRowId,
+        requireMissing: requireMissing,
+      );
+      await _replace(next);
     } on FormatException catch (error) {
       _message(error.message);
     }
+  }
+
+  Future<void> _improvements(LocalDeck deck) async {
+    if (!_isCurrent(deck)) return;
+    final card = await showDeckImprovements(
+      context,
+      deck,
+      catalog: _catalog,
+      preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+    );
+    if (card == null || !_isCurrent(deck)) return;
+    await _change(deck, card, 1, requireMissing: true);
   }
 
   Future<void> _add(LocalDeck deck) async {
@@ -345,7 +391,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     'Arte escolhida separadamente da edição da carta.',
                   ),
                 const SizedBox(height: 8),
-                _roleDetails(row.functionalRoles),
+                _roleDetails(row.card, row.functionalRoles),
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
@@ -499,7 +545,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
               ),
             ],
           ),
-          _roleDetails(roles),
+          _roleDetails(row.card, roles),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
@@ -544,7 +590,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     ),
   );
 
-  Widget _roleDetails(List<String>? roles) {
+  Widget _roleDetails(MesaCardArt card, List<String>? roles) {
+    if (card.typeLine != null && isLandCard({'type_line': card.typeLine})) {
+      return const Text('Terreno');
+    }
     if (roles == null) return const Text('Funções: sem dados');
     if (roles.isEmpty) return const Text('Funções: nenhuma identificada');
     return Wrap(
@@ -660,6 +709,12 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           onPressed: _busy ? null : () => _showAnalysis(deck),
           icon: const Icon(Icons.bar_chart),
           label: const Text('Análise do deck'),
+        ),
+        OutlinedButton.icon(
+          key: const Key('deck-improvements-open'),
+          onPressed: _busy ? null : () => _improvements(deck),
+          icon: const Icon(Icons.auto_awesome),
+          label: const Text('Melhorias do deck'),
         ),
         if (_busy) const LinearProgressIndicator(),
         _viewSettings(),
