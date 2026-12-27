@@ -78,6 +78,7 @@ http.Response _page(List<Object?> cards, bool more) => http.Response(
     'next_page': 'https://untrusted.invalid/not-used',
   }),
   200,
+  headers: const {'content-type': 'application/json; charset=utf-8'},
 );
 
 void main() {
@@ -428,22 +429,50 @@ void main() {
       await tester.pumpAndSettle();
       final improvements = find.byKey(const Key('deck-improvements-open'));
       await tester.ensureVisible(improvements);
-      await tester.tap(improvements);
+      await tester.pumpAndSettle();
+      expect(improvements.hitTestable(), findsOneWidget);
+      await tester.tap(improvements.hitTestable());
       await tester.pumpAndSettle();
       expect(calls, 0);
-      await tester.tap(find.text('Buscar melhorias'));
+      final resultsScroll = find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+        ),
+      );
+      expect(resultsScroll, findsOneWidget);
+      final searchButton = find.text('Buscar melhorias');
+      await tester.scrollUntilVisible(searchButton, 160, scrollable: resultsScroll);
+      await tester.pumpAndSettle();
+      expect(searchButton.hitTestable(), findsOneWidget);
+      await tester.tap(searchButton.hitTestable());
       await tester.pumpAndSettle();
       expect(calls, 1);
       final candidate = find.byKey(ValueKey('deck-improvement-${_id(4)}'));
+      await tester.scrollUntilVisible(candidate, 160, scrollable: resultsScroll);
+      await tester.pumpAndSettle();
       expect(candidate, findsOneWidget);
-      await tester.enterText(find.byType(TextField), '0,50');
+      final budget = find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(TextField),
+      );
+      await tester.scrollUntilVisible(budget, -160, scrollable: resultsScroll);
+      await tester.pumpAndSettle();
+      await tester.enterText(budget, '0,50');
       await tester.pumpAndSettle();
       expect(candidate, findsNothing);
+      expect(
+        find.text('Nenhuma carta nova atende aos filtros nas páginas consultadas.'),
+        findsOneWidget,
+      );
       expect(calls, 1);
-      await tester.enterText(find.byType(TextField), '');
+      await tester.enterText(budget, '');
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(candidate, 160, scrollable: resultsScroll);
       await tester.pumpAndSettle();
       expect(candidate, findsOneWidget);
-      await tester.tap(candidate);
+      expect(candidate.hitTestable(), findsOneWidget);
+      await tester.tap(candidate.hitTestable());
       await tester.pumpAndSettle();
       await tester.tap(find.text('Escolher troca'));
       await tester.pumpAndSettle();

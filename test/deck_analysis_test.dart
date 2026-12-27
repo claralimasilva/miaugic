@@ -363,6 +363,7 @@ void main() {
           'not_found': [],
         }),
         200,
+        headers: const {'content-type': 'application/json; charset=utf-8'},
       );
       final search = MesaArtSearch(
         get: (_, _) async {
