@@ -72,7 +72,9 @@ void main() {
         // widget test's fake-async zone will not make progress while runAsync
         // is waiting for the native image encoder and platform channel.
         final copied = Completer<Uint8List>.sync();
-        messenger.setMockMethodCallHandler(CardImageClipboard.channel, (call) async {
+        messenger.setMockMethodCallHandler(CardImageClipboard.channel, (
+          call,
+        ) async {
           calls++;
           expect(call.method, 'copyPng');
           expect(call.arguments, isA<Uint8List>());

@@ -437,19 +437,29 @@ void main() {
       final resultsScroll = find.descendant(
         of: find.byType(CustomScrollView),
         matching: find.byWidgetPredicate(
-          (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
         ),
       );
       expect(resultsScroll, findsOneWidget);
       final searchButton = find.text('Buscar melhorias');
-      await tester.scrollUntilVisible(searchButton, 160, scrollable: resultsScroll);
+      await tester.scrollUntilVisible(
+        searchButton,
+        160,
+        scrollable: resultsScroll,
+      );
       await tester.pumpAndSettle();
       expect(searchButton.hitTestable(), findsOneWidget);
       await tester.tap(searchButton.hitTestable());
       await tester.pumpAndSettle();
       expect(calls, 1);
       final candidate = find.byKey(ValueKey('deck-improvement-${_id(4)}'));
-      await tester.scrollUntilVisible(candidate, 160, scrollable: resultsScroll);
+      await tester.scrollUntilVisible(
+        candidate,
+        160,
+        scrollable: resultsScroll,
+      );
       await tester.pumpAndSettle();
       expect(candidate, findsOneWidget);
       final budget = find.descendant(
@@ -462,13 +472,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(candidate, findsNothing);
       expect(
-        find.text('Nenhuma carta nova atende aos filtros nas páginas consultadas.'),
+        find.text(
+          'Nenhuma carta nova atende aos filtros nas páginas consultadas.',
+        ),
         findsOneWidget,
       );
       expect(calls, 1);
       await tester.enterText(budget, '');
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(candidate, 160, scrollable: resultsScroll);
+      await tester.scrollUntilVisible(
+        candidate,
+        160,
+        scrollable: resultsScroll,
+      );
       await tester.pumpAndSettle();
       expect(candidate, findsOneWidget);
       expect(candidate.hitTestable(), findsOneWidget);

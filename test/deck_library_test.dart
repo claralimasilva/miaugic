@@ -315,7 +315,12 @@ void main() {
     expect(authorizationCalls, 0);
     await tester.tap(find.text('Fechar'));
     await tester.pumpAndSettle();
-    await _tapDeckControl(tester, deck.id, find.text('Outras artes'), delta: -160);
+    await _tapDeckControl(
+      tester,
+      deck.id,
+      find.text('Outras artes'),
+      delta: -160,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Próxima arte'));
     await tester.pumpAndSettle();
@@ -324,7 +329,12 @@ void main() {
     await tester.tap(find.text('Cancelar'));
     await tester.pumpAndSettle();
     expect((await DeckLibrary.load()).single.cards.single.alternateArt, isNull);
-    await _tapDeckControl(tester, deck.id, find.text('Outras artes'), delta: -160);
+    await _tapDeckControl(
+      tester,
+      deck.id,
+      find.text('Outras artes'),
+      delta: -160,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Próxima arte'));
     await tester.pumpAndSettle();
@@ -334,7 +344,12 @@ void main() {
     expect(saved.card.source, original.source);
     expect(saved.alternateArt?.image, alternate.image);
     expect(artCalls, 1);
-    await _tapDeckControl(tester, deck.id, find.text('Arte escolhida'), delta: -160);
+    await _tapDeckControl(
+      tester,
+      deck.id,
+      find.text('Arte escolhida'),
+      delta: -160,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Voltar arte original'));
     await tester.pumpAndSettle();
@@ -469,7 +484,12 @@ void main() {
     providers[fourth.image]!.complete(Colors.blue);
     await tester.pump();
     expect(find.byType(AlertDialog), findsNothing);
-    await _revealDeckControl(tester, deck.id, find.text('Deck sem flash'), delta: -160);
+    await _revealDeckControl(
+      tester,
+      deck.id,
+      find.text('Deck sem flash'),
+      delta: -160,
+    );
     expect(find.text('Deck sem flash'), findsOneWidget);
     expect((await DeckLibrary.load()).single.cards.single.alternateArt, isNull);
     expect(artCalls, 1);
@@ -1402,14 +1422,28 @@ void main() {
     expect(added.quantity, 1);
     expect(added.functionalRoles, ['draw']);
     expect(find.text('Criaturas (1)'), findsOneWidget);
-    await _revealDeckControl(tester, created.id, find.widgetWithText(Chip, 'Compra de cartas'));
+    await _revealDeckControl(
+      tester,
+      created.id,
+      find.widgetWithText(Chip, 'Compra de cartas'),
+    );
     expect(find.widgetWithText(Chip, 'Compra de cartas'), findsOneWidget);
     expect(calls, 1);
     await _tapDeckControl(tester, created.id, find.text('Definir comandante'));
     await tester.pumpAndSettle();
-    await _revealDeckControl(tester, created.id, find.text('Comandante'), delta: -160);
+    await _revealDeckControl(
+      tester,
+      created.id,
+      find.text('Comandante'),
+      delta: -160,
+    );
     expect(find.text('Comandante'), findsOneWidget);
-    await _revealDeckControl(tester, created.id, find.text('1 carta · rascunho local'), delta: -160);
+    await _revealDeckControl(
+      tester,
+      created.id,
+      find.text('1 carta · rascunho local'),
+      delta: -160,
+    );
     expect(find.text('1 carta · rascunho local'), findsOneWidget);
     expect(
       (await DeckLibrary.load()).single.commander?.card.name,
@@ -1430,7 +1464,12 @@ void main() {
     expect(updated.count, 0);
     expect(updated.commander, isNull);
     expect(calls, 1);
-    await _tapDeckControl(tester, created.id, find.text('Meus decks'), delta: -160);
+    await _tapDeckControl(
+      tester,
+      created.id,
+      find.text('Meus decks'),
+      delta: -160,
+    );
     await tester.pumpAndSettle();
     expect(find.text('Deck revisado'), findsOneWidget);
     expect(tester.takeException(), isNull);
