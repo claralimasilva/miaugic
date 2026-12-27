@@ -296,7 +296,29 @@ enum MesaImprovementCue {
   removal('Função: Remoção', ['destroy', 'exile', 'return'], role: 'removal'),
   counter('Função: Anulação', ['counter target'], role: 'counter'),
   protect('Função: Proteção', ['protection', 'hexproof', 'indestructible'], role: 'protect'),
-  recursion('Função: Recursão', ['graveyard'], role: 'recursion');
+  recursion('Função: Recursão', ['graveyard'], role: 'recursion'),
+  evasion('Função: Evasão', [
+    'flying', 'shadow', 'menace', 'fear', 'intimidate', 'skulk',
+    'horsemanship', 'islandwalk', 'swampwalk', 'mountainwalk',
+    'forestwalk', 'plainswalk', "can't be blocked",
+  ], role: 'evasion'),
+  combatControl('Função: Controle de combate', [
+    'tap', 'goad', "can't attack", "can't block", "doesn't untap",
+  ], role: 'combat_control'),
+  pump('Função: Fortalecimento', [
+    '+1/+1', 'counter', 'gets', 'get', 'exalted', 'prowess', 'megamorph',
+  ], role: 'pump'),
+  copy('Função: Cópia e duplicação', [
+    'copy', 'copies', 'additional time', 'triggers twice',
+  ], role: 'copy'),
+  opponentAccess('Função: Acesso a cartas adversárias', [
+    'you may cast', 'you may play', 'you can cast', 'you can play',
+    'cast it', 'play it', 'cast that card', 'play that card',
+  ], role: 'opponent_access'),
+  selection('Função: Seleção de cartas', [
+    'scry', 'surveil', 'look at the top', 'reveal the top',
+  ], role: 'selection'),
+  win('Função: Vitória / finalização', ['you win the game'], role: 'win');
 
   const MesaImprovementCue(this.label, this.terms, {this.role});
   final String label;

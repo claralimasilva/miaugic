@@ -61,7 +61,7 @@ Future<DeckAnalysisEntry?> showDeckAnalysisRoleCards(
   return showDialog<DeckAnalysisEntry>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      title: Text('${deckAnalysisRoleLabels[role]} · função estimada'),
+      title: Text('${deckAnalysisRoleLabel(role)} · função estimada'),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -262,7 +262,7 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
             Text('${summary.unknownRoles} cópias sem dados suficientes.'),
           if (summary.noEstimatedRole > 0)
             Text('${summary.noEstimatedRole} cópias sem função identificada.'),
-          for (final role in cardFunctionalRoleKeys)
+          for (final role in cardDisplayRoleKeys)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: OutlinedButton(
@@ -272,7 +272,7 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
                     : () => _showRoleCards(context, role, summary),
                 child: Row(
                   children: [
-                    Expanded(child: Text(deckAnalysisRoleLabels[role]!)),
+                    Expanded(child: Text(deckAnalysisRoleLabel(role))),
                     const SizedBox(width: 8),
                     Text('${summary.roleCount(role)}'),
                     if (summary.roleCount(role) > 0)

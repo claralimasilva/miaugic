@@ -50,8 +50,16 @@ const deckAnalysisRoleLabels = {
   'wheel': 'Renovação de mão',
   'cost': 'Redução de custo',
   'stax': 'Stax',
-  'win': 'Condição de vitória',
+  'win': 'Vitória / finalização',
+  'evasion': 'Evasão',
+  'combat_control': 'Controle de combate',
+  'pump': 'Fortalecimento',
+  'copy': 'Cópia e duplicação',
+  'opponent_access': 'Acesso a cartas adversárias',
+  'selection': 'Seleção de cartas',
 };
+
+String deckAnalysisRoleLabel(String role) => deckAnalysisRoleLabels[role] ?? role;
 
 const _cardTypes = {
   'Artifact': 'Artefato',
@@ -196,7 +204,7 @@ DeckAnalysisSummary _summarize(Iterable<DeckAnalysisEntry> entries) {
   final colors = <DeckAnalysisColor, int>{};
   final curve = SplayTreeMap<double, Map<DeckAnalysisColor, int>>();
   final roleCards = {
-    for (final role in cardFunctionalRoleKeys) role: <DeckAnalysisEntry>[],
+    for (final role in cardDisplayRoleKeys) role: <DeckAnalysisEntry>[],
   };
   for (final entry in entries) {
     final row = entry.row;

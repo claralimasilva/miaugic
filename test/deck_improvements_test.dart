@@ -152,6 +152,38 @@ void main() {
     expect(parseScryfallUsdCents('0.90'), 90);
   });
 
+  test('new role filters are explicit Oracle-text queries and verify local roles', () async {
+    final deck = _fixture();
+    final roleCues = commanderImprovementCues(deck.commander!.card);
+    expect(roleCues.where((cue) => cue.role != null).map((cue) => cue.role),
+      containsAll(['evasion', 'combat_control', 'pump', 'copy',
+        'opponent_access', 'selection', 'win']));
+    expect(roleCues.any((cue) => cue.role == 'stax'), isFalse);
+    var calls = 0;
+    final catalog = MesaArtSearch(get: (uri, _) async {
+      calls++;
+      expect(uri.queryParameters['q'], contains('fo:"flying"'));
+      return _page([
+        _raw(40, oracle: 'Flying'),
+        _raw(41, oracle: 'Whenever a creature with flying enters, draw a card.'),
+      ], false);
+    });
+    final page = await catalog.improvementPage(
+      commanderColors: ['U'], cue: MesaImprovementCue.evasion, page: 1,
+    );
+    final visible = improvementMatches(
+      deck: deck, cue: MesaImprovementCue.evasion,
+      candidates: page.cards, commanderColors: ['U'],
+    );
+    expect(visible.map((item) => item.card.oracleId), [_id(40)]);
+    expect(estimatedRoles(visible.single.card), ['evasion']);
+    expect(calls, 1);
+    expect(matchesImprovementCue(_card(42, oracle: 'You win the game.'),
+        MesaImprovementCue.win), isTrue);
+    expect(matchesImprovementCue(_card(43, oracle: 'Target player wins the game.'),
+        MesaImprovementCue.win), isFalse);
+  });
+
   test('old unknown identities fail closed; rate limit does not retry', () async {
     final known = _fixture();
     final legacy = MesaCardArt.fromJson({

@@ -850,7 +850,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final known = MesaCardArt.fromJson({
       ...cardJson(),
-      'oracleMetadata': {'oracle_text': 'Draw two cards.'},
+      'oracleMetadata': {'oracle_text': 'Flying\nDraw two cards.'},
     })!;
     final unknown = MesaCardArt.fromJson({
       ...cardJson(set: 'xyz'),
@@ -870,6 +870,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: MiaugicDecksPage(
+            artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
             search: MesaArtSearch(
               get: (_, _) async {
                 calls++;
@@ -907,6 +908,25 @@ void main() {
     expect(matches, findsOneWidget);
     expect(find.descendant(of: matches, matching: find.text('×2')), findsOneWidget);
     expect(find.descendant(of: find.byType(AlertDialog), matching: find.text(unknown.name)), findsNothing);
+    await tester.tap(find.text('Fechar'));
+    await tester.pumpAndSettle();
+    final evasion = find.descendant(
+      of: summary,
+      matching: find.widgetWithText(ListTile, 'Evasão'),
+    );
+    expect(find.descendant(of: evasion, matching: find.text('2')), findsOneWidget);
+    await tester.ensureVisible(evasion);
+    await tester.tap(evasion);
+    await tester.pumpAndSettle();
+    expect(find.text('Evasão · função estimada'), findsOneWidget);
+    final byIdentity = find.byKey(ValueKey('analysis-role-evasion-${deck.commanderRowId}'));
+    expect(byIdentity, findsOneWidget);
+    await tester.tap(byIdentity);
+    await tester.pumpAndSettle();
+    expect(find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(Chip, 'Evasão'),
+    ), findsOneWidget);
     await tester.tap(find.text('Fechar'));
     await tester.pumpAndSettle();
     expect(calls, 0);

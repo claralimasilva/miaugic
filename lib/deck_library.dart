@@ -41,7 +41,7 @@ class DeckCard {
     final metadata = card.oracleMetadata;
     final type = card.typeLine;
     if (metadata == null || type == null) return null;
-    return autoCardRoles({...metadata.toJson(), 'type_line': type});
+    return autoCardRolesV2({...metadata.toJson(), 'type_line': type});
   }
 
   Map<String, Object> toJson() => {

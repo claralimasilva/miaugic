@@ -364,3 +364,243 @@ void _classify(String text, Set<String> roles) {
   );
   add('wheel', handReset && refill);
 }
+
+
+/// Display-only role universe. The legacy list above remains the whitelist
+/// for manual edits, portable schema 1 and all version-1 synchronization.
+/// Never serialize a derived display list as manual functions.
+const List<String> cardDisplayRoleKeys = [
+  ...cardFunctionalRoleKeys,
+  'evasion',
+  'combat_control',
+  'pump',
+  'copy',
+  'opponent_access',
+  'selection',
+];
+
+/// A valid manual v1 override wins (including []). Do not silently discard a
+/// future or corrupt persisted role while calculating a display.
+List<String> assignedCardDisplayRoles(
+  Object? manual,
+  Map<String, dynamic>? card,
+) {
+  if (manual == null) return autoCardRolesV2(card);
+  if (manual is! List) {
+    throw const FormatException('Invalid manual card roles.');
+  }
+  final selected = <String>{};
+  for (final role in manual) {
+    if (role is! String ||
+        !cardFunctionalRoleKeys.contains(role) ||
+        !selected.add(role)) {
+      throw const FormatException('Incompatible manual card role.');
+    }
+  }
+  return cardFunctionalRoleKeys.where(selected.contains).toList();
+}
+
+/// Derived local suggestions, never portable manual roles. Version 1's
+/// autoCardRoles remains unchanged for consumers not migrated to this display.
+List<String> autoCardRolesV2(Map<String, dynamic>? card) {
+  if (card == null || isLandCard(card)) return [];
+  final results = autoCardRoles(card).toSet();
+  final texts = <String>{
+    _string(card['oracle_text']),
+    for (final face in _faces(card)) _string(face['oracle_text']),
+  };
+  for (final raw in texts) {
+    // Treat each Oracle ability separately; a reference in reminder text or
+    // in an unrelated ability must not become another automatic role.
+    for (final line in raw.split(RegExp(r'[\r\n]+'))) {
+      final text = _clean(_withoutReminder(line));
+      if (text.isEmpty) continue;
+      _classifyDisplayRoles(text, results);
+    }
+  }
+  return cardDisplayRoleKeys.where(results.contains).toList();
+}
+
+String _withoutReminder(String line) {
+  final result = StringBuffer();
+  var depth = 0;
+  for (final unit in line.codeUnits) {
+    if (unit == 40) {
+      depth++;
+    } else if (unit == 41 && depth > 0) {
+      depth--;
+    } else if (depth == 0) {
+      result.writeCharCode(unit);
+    }
+  }
+  return result.toString();
+}
+
+const _evasionKeywords =
+    r'(?:flying|shadow|menace|fear|intimidate|skulk|horsemanship|islandwalk|swampwalk|mountainwalk|forestwalk|plainswalk|nonbasic landwalk)';
+const _keywordListPrefix =
+    r'(?:(?:flying|shadow|menace|fear|intimidate|skulk|horsemanship|deathtouch|double strike|first strike|flash|haste|hexproof|indestructible|lifelink|reach|shroud|trample|vigilance|defender|exalted|prowess),\s*)*';
+
+bool _displayKeyword(String text, String keyword) => _has(
+  text,
+  '^$_keywordListPrefix(?:$keyword)(?=\\s*,|\\s*\$)',
+);
+
+String _displayEffectBody(String effect) {
+  // Ability words are labels, not part of the triggered effect.
+  final abilityWord = RegExp(
+    r'^\s*[^,.—–]+[—–]\s*(?=(?:when(?:ever)?|if|at|as)\b)',
+  ).firstMatch(effect);
+  var current = abilityWord == null
+      ? effect
+      : effect.substring(abilityWord.end);
+  // Repeated conditional clauses still do not supply their trigger event.
+  for (var i = 0; i < 3; i++) {
+    if (_has(current, r'^\s*(?:the next time|each time)\b')) {
+      final comma = current.indexOf(',');
+      if (comma >= 0) {
+        current = current.substring(comma + 1).trim();
+        continue;
+      }
+    }
+    final body = _effectBody(current);
+    if (body == current) break;
+    current = body;
+  }
+  return current;
+}
+
+void _classifyDisplayRoles(String text, Set<String> roles) {
+  if (_displayKeyword(text, _evasionKeywords)) roles.add('evasion');
+  if (_displayKeyword(
+    text,
+    r'(?:exalted|prowess|megamorph\s+\{[a-z0-9/]+\}(?:\{[a-z0-9/]+\})*)',
+  )) {
+    roles.add('pump');
+  }
+
+  const ownSubject =
+      r'(?:this creature|this permanent|enchanted creature|equipped creature|target creature|another target creature|(?:attacking )?creatures? you control)';
+  const opponentCreature =
+      r"(?:creatures? (?:an opponent controls|your opponents control|you don't control))";
+  const opponentCard =
+      r"\b(?:cards?|spells?|lands?) (?:an|target|one|each|that) opponent owns\b|\b(?:cards?|spells?|lands?)\b[^.]*\b(?:of|from|in) (?:an|target|one|each|that) opponent's (?:hand|library|graveyard)\b";
+  final effects = text.split(RegExp(r'[.!?]\s*'));
+  for (var i = 0; i < effects.length; i++) {
+    final effect = effects[i];
+    final previous = i == 0 ? '' : effects[i - 1];
+    final next = i + 1 < effects.length ? effects[i + 1] : '';
+    final action = _displayEffectBody(effect);
+    final connected = '$action. $next';
+    final opponentOnly = _has(
+      action,
+      r"\b(?:target|another target) creature (?:an opponent controls|you don't control)\b",
+    );
+
+    if (!opponentOnly &&
+        (_has(
+              action,
+              '\\b$ownSubject (?:gains?|have|has) $_evasionKeywords\\b',
+            ) ||
+            _has(
+              action,
+              "\\b$ownSubject (?:can't|cannot) be blocked\\b",
+            ))) {
+      roles.add('evasion');
+    }
+
+    // Tapping a creature as a cost does not control opposing combat.
+    final tapControl =
+        _has(
+          action,
+          '\\btap(?:s)? (?:up to $_quantity )?(?:target|all|each) [^.]*\\bcreatures?\\b',
+        ) &&
+        !_has(action, r'\btap[^.]*:') &&
+        !_has(action, r'\btap[^.]*\bcreatures? you control\b');
+    final attackBlockControl = _has(
+      action,
+      "\\b(?:target creature|$opponentCreature) [^.]*\\b(?:can't|cannot) (?:attack|block|untap)\\b",
+    );
+    final goad = _has(
+      action,
+      r'\bgoad(?:s)? (?:target|all|each|up to) [^.]*\bcreatures?\b',
+    );
+    final delayedUntap =
+        _has(
+          action,
+          r"\b(?:doesn't|don't|can't|cannot) untap during (?:its|their) controller's (?:next )?untap step\b",
+        ) &&
+        _has(previous, '\\b(?:target creature|$opponentCreature)\\b');
+    if (tapControl || attackBlockControl || goad || delayedUntap) {
+      roles.add('combat_control');
+    }
+
+    final strengthening =
+        _has(
+          action,
+          r'\bgets? \+(?:[0-9]+|x)/\+(?:[0-9]+|x)\b',
+        ) &&
+        !_has(action, r'\bgets? \+0/\+0\b');
+    final growthCounter = _has(
+      action,
+      r'\bput(?:s)? [^.]*\+1/\+1 counters?\b[^.]*\bon\b',
+    );
+    final opponentPump = _has(
+      action,
+      '\\b$opponentCreature [^.]*\\bgets? \\+|\\bput[^.]*\\+1/\\+1 counters?[^.]*\\bon [^.]*\\b$opponentCreature\\b',
+    );
+    if (!opponentOnly && !opponentPump && (strengthening || growthCounter)) {
+      roles.add('pump');
+    }
+
+    final triggerCopies = _has(
+      action,
+      r'\babilit(?:y|ies) [^.]*\btrigger(?:s)? (?:an additional time|twice|two additional times)\b',
+    );
+    final objectCopies = _has(
+      action,
+      r'\bcopy (?:target|that|the|a|an|all|each|up to|any number of) [^.]*\b(?:spells?|abilit(?:y|ies))\b|\bas a copy of [^.]*\b(?:creatures?|artifacts?|enchantments?|permanents?|cards?)\b|\btoken(?:s)? [^.]*\b(?:is|are|a) cop(?:y|ies) of\b',
+    );
+    final linkedCopy =
+        _has(action, r'\bcopy it\b') &&
+        _has('$previous. $effect', r'\b(?:spell|ability)\b');
+    if (triggerCopies || objectCopies || linkedCopy) {
+      roles.add('copy');
+    }
+
+    final canPlay = _has(
+      action,
+      r'(?:^|[:;,—•]\s*|\byou (?:may|can)\s+)(?:cast|play)\b',
+    );
+    final directOpponentAccess = _has(action, opponentCard);
+    final linkedOpponentAccess =
+        _has(action, r'\b(?:cast|play) (?:it|(?:that|those|the|these) cards?)\b') &&
+        _has(previous, opponentCard);
+    if (canPlay && (directOpponentAccess || linkedOpponentAccess)) {
+      roles.add('opponent_access');
+    }
+
+    final cardFiltering =
+        _has(action, '\\b(?:scry|surveil)(?:s)? (?:$_quantity)\\b') &&
+        !_has(action, r'\b(?:scry|surveil)(?:s)? 0\b');
+    final ownTop = _has(
+      action,
+      '\\b(?:look at|reveal) the top (?:$_quantity )?cards? of your library\\b',
+    );
+    final chooseTop = _has(
+      connected,
+      r'\b(?:put|choose|exile|reveal) (?:up to one|one|any number) of (?:them|those cards)\b|\bput (?:the rest|the remaining cards) [^.]*\b(?:bottom|top|library)\b|\bput (?:them|those cards) back in any order\b|\byou may put (?:it|that card) [^.]*\b(?:bottom|top|hand)\b',
+    );
+    if (cardFiltering || (ownTop && chooseTop)) {
+      roles.add('selection');
+    }
+
+    // A direct alternate victory is evidence, not an inferred combo. Do not
+    // classify mentions in a condition, quoted rules or another player's win.
+    if (_has(action, r'\byou win the game\b') &&
+        !_has(action, r"\b(?:words?|text|says?)\b[^.]*\byou win the game\b")) {
+      roles.add('win');
+    }
+    // No automatic stax classification, even in V2.
+  }
+}

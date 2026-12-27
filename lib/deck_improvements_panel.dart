@@ -20,7 +20,7 @@ String _roles(MesaCardArt card) {
   final roles = estimatedRoles(card);
   if (roles == null) return 'Função: sem dados';
   if (roles.isEmpty) return 'Função: nenhuma identificada';
-  return roles.map((role) => deckAnalysisRoleLabels[role] ?? role).join(' · ');
+  return roles.map(deckAnalysisRoleLabel).join(' · ');
 }
 
 Future<MesaCardArt?> showDeckImprovements(

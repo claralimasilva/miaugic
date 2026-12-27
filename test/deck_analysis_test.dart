@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/card_functional_roles.dart';
 import 'package:miaugic/deck_analysis.dart';
 import 'package:miaugic/deck_analysis_panel.dart';
 import 'package:miaugic/deck_import.dart';
@@ -162,7 +163,7 @@ void main() {
         _row(30, 30, type: 'Basic Land — Forest'),
         _row(31, 5, type: 'Land — Desert', oracle: '{T}: Add {C}.'),
         _row(32, 3, type: 'Creature — Cat', oracle: ''),
-        _row(33, 2, type: 'Creature — Cat', oracle: 'Flying.'),
+        _row(33, 2, type: 'Creature — Cat', oracle: 'This creature has no abilities.'),
         DeckCard(_uuid(134), MesaCardArt.fromJson(invalidOracle)!, 4),
         _row(35, 2, type: 'Sorcery'),
         _row(36, 1, oracle: 'Draw a card.'),
@@ -177,6 +178,90 @@ void main() {
     expect(summary.unknownRoles, 7);
     expect(summary.roleCount('draw'), 2);
     expect(summary.roleCount('ramp'), 0);
+  });
+
+  test('v2 display roles have exact contributors and never serialize as manual roles', () {
+    final examples = {
+      'evasion': 'Flying',
+      'combat_control': 'Goad target creature.',
+      'pump': 'This creature gets +1/+1.',
+      'copy': 'Copy target activated ability.',
+      'opponent_access': "Exile the top card of target opponent's library. You may cast that card this turn.",
+      'selection': 'Scry 2.',
+      'win': 'At the beginning of your upkeep, if you control ten Cats, you win the game.',
+    };
+    final entries = examples.entries.toList();
+    final rows = [
+      for (var index = 0; index < entries.length; index++)
+        _row(50 + index, index + 1,
+          type: 'Creature — Cat', oracle: entries[index].value),
+    ];
+    final deck = LocalDeck(
+      id: _uuid(998),
+      name: 'Funções v2',
+      cards: [
+        ...rows,
+        _row(70, 3, type: 'Basic Land — Forest'),
+        _row(71, 2, type: 'Sorcery'),
+      ],
+    );
+    final raw = DeckLibrary.encode([deck]);
+    final summary = analyzeDeck(deck).active;
+    expect(cardFunctionalRoleKeys.length, 17);
+    expect(cardDisplayRoleKeys.length, 23);
+    expect(deckAnalysisRoleLabels.keys.toSet(), cardDisplayRoleKeys.toSet());
+    expect(deckAnalysisRoleLabel('win'), 'Vitória / finalização');
+    expect(deckAnalysisRoleLabel('unexpected'), 'unexpected');
+    for (var index = 0; index < entries.length; index++) {
+      final role = entries[index].key;
+      expect(rows[index].functionalRoles, contains(role));
+      expect(summary.roleCount(role), index + 1);
+      expect(summary.roleCards[role]!.single.row.id, rows[index].id);
+    }
+    expect(summary.lands, 3);
+    expect(summary.unknownRoles, 2);
+    expect(summary.noEstimatedRole, 0);
+    expect(raw, isNot(contains('"functions"')));
+    expect(raw, isNot(contains('"functionalRoles"')));
+    final restored = DeckLibrary.decode(raw).single;
+    expect(analyzeDeck(restored).active.roleCount('evasion'), 1);
+    expect(DeckLibrary.encode([restored]), raw);
+    expect(DeckLibrary.encode([deck]), raw);
+  });
+
+  testWidgets('new display role opens the matching contributor', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final row = _row(77, 2, type: 'Creature — Cat', oracle: 'Flying');
+    final other = _row(78, 1, type: 'Sorcery', oracle: 'Scry 2.');
+    final deck = LocalDeck(
+      id: _uuid(991), name: 'Funções v2', cards: [row, other],
+    );
+    final original = DeckLibrary.encode([deck]);
+    DeckAnalysisEntry? selected;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(
+        child: DeckAnalysisPanel(
+          deck: deck, openCard: (entry) async { selected = entry; },
+        ),
+      )),
+    ));
+    final role = find.byKey(const ValueKey('deck-analysis-role-evasion'));
+    await tester.ensureVisible(role);
+    await tester.tap(role);
+    await tester.pumpAndSettle();
+    expect(find.text('2 cópias nesta seção.'), findsOneWidget);
+    final contributor = find.byKey(ValueKey('analysis-role-evasion-${row.id}'));
+    expect(contributor, findsOneWidget);
+    expect(find.byKey(ValueKey('analysis-role-evasion-${other.id}')), findsNothing);
+    await tester.tap(contributor);
+    await tester.pumpAndSettle();
+    expect(selected?.row.id, row.id);
+    expect(selected?.quantity, 2);
+    expect(DeckLibrary.encode([deck]), original);
+    expect(tester.takeException(), isNull);
   });
 
   test('actual wipe is counted independently; invalid and old metadata stay unknown', () {

@@ -602,7 +602,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       runSpacing: 4,
       children: [
         for (final role in roles)
-          Chip(label: Text(deckAnalysisRoleLabels[role] ?? role)),
+          Chip(label: Text(deckAnalysisRoleLabel(role))),
       ],
     );
   }
@@ -1000,7 +1000,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   Widget _roleSummary(LocalDeck deck) {
     final summary = analyzeDeck(deck).active;
     final unknown = summary.unknownRoles;
-    final roles = cardFunctionalRoleKeys
+    final roles = cardDisplayRoleKeys
         .where((role) => summary.roleCount(role) > 0);
     final expanded = _expandedRoleSections.contains(deck.id);
     return _drawer(
@@ -1023,7 +1023,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         for (final role in roles)
           ListTile(
             dense: true,
-            title: Text(deckAnalysisRoleLabels[role] ?? role),
+            title: Text(deckAnalysisRoleLabel(role)),
             trailing: Text('${summary.roleCount(role)}'),
             onTap: _busy ? null : () => _showRoleCards(deck, role),
           ),
