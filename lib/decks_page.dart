@@ -624,7 +624,8 @@ class _DeckArtDialog extends StatefulWidget {
   State<_DeckArtDialog> createState() => _DeckArtDialogState();
 }
 
-class _DeckArtDialogState extends State<_DeckArtDialog> {
+class _DeckArtDialogState extends State<_DeckArtDialog>
+    with SingleTickerProviderStateMixin {
   late final List<MesaCardArt> _arts = [
     widget.row.card,
     if (widget.row.alternateArt case final art?) art,
@@ -637,12 +638,18 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
   final _frames = <int, _DeckArtFrame>{};
   final _providers = <int, ImageProvider<Object>>{};
   bool _started = false;
+  late final AnimationController _slide;
+  ImageInfo? _outgoing;
+  double _slideDirection = 1;
 
   bool get _customPreview =>
       widget.previewBuilder != null && widget.imageProvider == null;
 
   bool get _canUse =>
-      _customPreview || (_index == _target && _frames[_index]?.info != null);
+      _customPreview ||
+      (_index == _target &&
+          _outgoing == null &&
+          _frames[_index]?.info != null);
 
   @override
   void didChangeDependencies() {
@@ -650,6 +657,8 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
     if (!_started) {
       _started = true;
       _warmWindow();
+    } else if (_outgoing != null && MediaQuery.of(context).disableAnimations) {
+      _slide.value = 1;
     }
   }
 
@@ -698,12 +707,7 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
           return;
         }
         frame.info = info;
-        if (index == _target) {
-          setState(() {
-            _index = index;
-            _imageError = null;
-          });
-        }
+        if (index == _target) _commitReady(index);
       },
       onError: (_, _) {
         if (!mounted || _frames[index] != frame || frame.info != null) return;
@@ -725,15 +729,57 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
     setState(() {
       _target = next;
       _imageError = null;
-      if (_customPreview || _frames[next]?.info != null) {
+      if (_customPreview) {
         _index = next;
       } else if (_frames[next]?.failed == true) {
         _target = _index;
         _imageError = 'Não foi possível carregar esta arte.';
       }
     });
+    if (!_customPreview && _target == next) _commitReady(next);
     _warmWindow();
   }
+
+  void _commitReady(int index) {
+    if (index != _target || _frames[index]?.info == null) return;
+    // A rapid turn can change the destination while a slide is running.
+    // Complete the current pair first; only the latest ready target is next.
+    if (_outgoing != null) return;
+    final previous = _frames[_index]?.info;
+    ImageInfo? outgoing;
+    if (previous != null &&
+        index != _index &&
+        !MediaQuery.of(context).disableAnimations) {
+      // Own a separate reference until the outgoing frame stops painting.
+      outgoing = previous.clone();
+    }
+    setState(() {
+      if (outgoing != null) {
+        _slideDirection = index > _index ? 1 : -1;
+        _outgoing = outgoing;
+      }
+      _index = index;
+      _imageError = null;
+    });
+    if (outgoing != null) _slide.forward(from: 0);
+  }
+
+  void _slideStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed || !mounted) return;
+    final outgoing = _outgoing;
+    if (outgoing == null) return;
+    setState(() => _outgoing = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) => outgoing.dispose());
+    if (_target != _index) _commitReady(_target);
+    _warmWindow();
+  }
+
+  Widget _rawFrame(ImageInfo info, String key) => RawImage(
+    key: Key(key),
+    image: info.image,
+    scale: info.scale,
+    fit: BoxFit.contain,
+  );
 
   Widget _preview(MesaCardArt art) {
     if (_customPreview) {
@@ -749,16 +795,44 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
         ),
       );
     }
-    return RawImage(
-      key: const Key('deck-art-decoded-frame'),
-      image: info.image,
-      scale: info.scale,
-      fit: BoxFit.contain,
+    final current = _rawFrame(info, 'deck-art-decoded-frame');
+    final outgoing = _outgoing;
+    if (outgoing == null) return current;
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          SlideTransition(
+            key: const Key('deck-art-slide-out'),
+            position: _slide.drive(
+              Tween<Offset>(
+                begin: Offset.zero,
+                end: Offset(-_slideDirection, 0),
+              ),
+            ),
+            child: _rawFrame(outgoing, 'deck-art-outgoing-frame'),
+          ),
+          SlideTransition(
+            key: const Key('deck-art-slide-in'),
+            position: _slide.drive(
+              Tween<Offset>(
+                begin: Offset(_slideDirection, 0),
+                end: Offset.zero,
+              ),
+            ),
+            child: current,
+          ),
+        ],
+      ),
     );
   }
 
   @override
   void dispose() {
+    _slide.removeStatusListener(_slideStatus);
+    _slide.dispose();
+    _outgoing?.dispose();
+    _outgoing = null;
     for (final frame in _frames.values) {
       frame.close();
     }
@@ -770,6 +844,10 @@ class _DeckArtDialogState extends State<_DeckArtDialog> {
   @override
   void initState() {
     super.initState();
+    _slide = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    )..addStatusListener(_slideStatus);
     if (widget.row.card.oracleId == null) {
       _status = 'Carta antiga sem identidade confirmada. Não é possível buscar outras artes.';
     } else {
