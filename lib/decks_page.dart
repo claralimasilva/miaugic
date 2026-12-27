@@ -313,6 +313,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         catalog: _catalog,
         previewBuilder: widget.artPreviewBuilder,
         imageProvider: widget.artImageProvider,
+        openLiga: widget.open == null ? null : () => _openLigaCard(row.card),
       ),
     );
     if (!mounted ||
@@ -437,6 +438,122 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
+  Future<void> _editOwned(LocalDeck deck, DeckCard row) async {
+    if (!_isCurrent(deck)) return;
+    final owned = row.owned ?? 0;
+    int? value;
+    if (row.quantity == 1) {
+      value = owned == 1 ? 0 : 1;
+    } else {
+      var input = '$owned';
+      value = await showDialog<int>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, update) {
+            final quantity = int.tryParse(input.trim());
+            final valid =
+                quantity != null && quantity >= 0 && quantity <= row.quantity;
+            return AlertDialog(
+              title: const Text('Quantas cópias você tem?'),
+              content: TextFormField(
+                key: const Key('deck-owned-quantity'),
+                initialValue: input,
+                keyboardType: TextInputType.number,
+                maxLength: 3,
+                decoration: InputDecoration(
+                  labelText: 'De 0 a ${row.quantity}',
+                  errorText: valid ? null : 'Quantidade inválida.',
+                ),
+                onChanged: (text) => update(() => input = text),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: valid
+                      ? () {
+                          final latest = int.tryParse(input.trim());
+                          if (latest == null ||
+                              latest < 0 ||
+                              latest > row.quantity) {
+                            return;
+                          }
+                          Navigator.pop(dialogContext, latest);
+                        }
+                      : null,
+                  child: const Text('Salvar quantidade'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    }
+    if (value == null || !_isCurrent(deck)) return;
+    try {
+      final next = deck.setOwned(row.id, value);
+      if (!identical(next, deck)) await _replace(next);
+    } on FormatException catch (error) {
+      _message(error.message);
+    }
+  }
+
+  Future<void> _editNote(LocalDeck deck, DeckCard row) async {
+    if (!_isCurrent(deck)) return;
+    var input = row.note ?? '';
+    String? error;
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('Comentar carta'),
+          scrollable: true,
+          content: TextFormField(
+            key: const Key('deck-note-text'),
+            initialValue: input,
+            keyboardType: TextInputType.multiline,
+            maxLength: DeckCard.maxNoteLength,
+            minLines: 3,
+            maxLines: 6,
+            decoration: InputDecoration(
+              labelText: 'Comentário',
+              errorText: error,
+            ),
+            onChanged: (text) => update(() {
+              input = text;
+              error = null;
+            }),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () {
+                try {
+                  Navigator.pop(dialogContext, DeckCard.validateNote(input));
+                } on FormatException catch (problem) {
+                  update(() => error = problem.message);
+                }
+              },
+              child: const Text('Salvar comentário'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (value == null || !_isCurrent(deck)) return;
+    try {
+      final next = deck.setNote(row.id, value);
+      if (!identical(next, deck)) await _replace(next);
+    } on FormatException catch (problem) {
+      _message(problem.message);
+    }
+  }
+
   Future<void> _cardDetails(
     LocalDeck deck,
     DeckCard selected, {
@@ -515,6 +632,51 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                       ),
                     const SizedBox(height: 8),
                     _roleDetails(row.card, row.functionalRoles),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if ((row.owned ?? 0) == row.quantity)
+                          FilledButton.icon(
+                            key: const Key('deck-owned-toggle'),
+                            onPressed: locked
+                                ? null
+                                : () => edit(() => _editOwned(live, row)),
+                            icon: const Icon(Icons.check),
+                            label: const Text('Tenho a carta'),
+                          )
+                        else
+                          OutlinedButton.icon(
+                            key: const Key('deck-owned-toggle'),
+                            onPressed: locked
+                                ? null
+                                : () => edit(() => _editOwned(live, row)),
+                            icon: const Icon(Icons.inventory_2_outlined),
+                            label: const Text('Marcar que tenho'),
+                          ),
+                        IconButton.outlined(
+                          key: const Key('deck-note-edit'),
+                          tooltip: 'Comentar carta',
+                          style: IconButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          onPressed: locked
+                              ? null
+                              : () => edit(() => _editNote(live, row)),
+                          icon: const Icon(Icons.chat_bubble_outline),
+                        ),
+                      ],
+                    ),
+                    if (row.quantity > 1)
+                      Text(
+                        '${row.owned ?? 0} de ${row.quantity} cópias em mãos',
+                      ),
+                    if (row.note case final note? when note.isNotEmpty)
+                      Text(note, maxLines: 3, overflow: TextOverflow.ellipsis),
                     Wrap(
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
@@ -607,7 +769,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                           children: [
                             SizedBox(
                               width: width,
-                              child: OutlinedButton(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 8,
+                                  ),
+                                ),
                                 onPressed: locked || open == null
                                     ? null
                                     : () => showMypCardsPopup(
@@ -615,12 +783,19 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                                         card: row.card,
                                         open: open,
                                       ),
-                                child: const Text('MYP Cards\nConsultar'),
+                                icon: const Icon(Icons.storefront_outlined),
+                                label: const Text('MYP Cards\nConsultar'),
                               ),
                             ),
                             SizedBox(
                               width: width,
-                              child: OutlinedButton(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 8,
+                                  ),
+                                ),
                                 onPressed: locked || open == null
                                     ? null
                                     : () => showDialog<void>(
@@ -639,19 +814,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                                           },
                                         ),
                                       ),
-                                child: const Text('LigaMagic\nConsultar'),
+                                icon: const Icon(Icons.sell_outlined),
+                                label: const Text('LigaMagic\nConsultar'),
                               ),
                             ),
                           ],
                         );
                       },
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: locked || open == null
-                          ? null
-                          : () => _openLigaCard(row.card),
-                      icon: const Icon(Icons.open_in_new),
-                      label: const Text('Ver na LigaMagic'),
                     ),
                     const Text(
                       'O link abre a carta original pelo nome; escolha a edição no site. '
@@ -666,6 +835,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 onPressed: () => Navigator.pop(dialogContext),
                 child: const Text('Fechar'),
               ),
+              if (open != null)
+                TextButton.icon(
+                  key: const Key('deck-detail-liga-link'),
+                  onPressed: locked ? null : () => _openLigaCard(row.card),
+                  icon: const Icon(Icons.open_in_new),
+                  label: const Text('Ver na LigaMagic'),
+                ),
             ],
           );
         },
@@ -1459,11 +1635,13 @@ class _DeckArtDialog extends StatefulWidget {
     required this.catalog,
     this.previewBuilder,
     this.imageProvider,
+    this.openLiga,
   });
   final DeckCard row;
   final MesaArtSearch catalog;
   final Widget Function(MesaCardArt)? previewBuilder;
   final ImageProvider<Object> Function(MesaCardArt)? imageProvider;
+  final Future<void> Function()? openLiga;
 
   @override
   State<_DeckArtDialog> createState() => _DeckArtDialogState();
@@ -1566,9 +1744,10 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     stream.addListener(frame.listener);
   }
 
-  void _move(int delta) {
-    final next = _target + delta;
-    if (next < 0 || next >= _arts.length) return;
+  void _move(int delta) => _selectArt(_target + delta);
+
+  void _selectArt(int next) {
+    if (next < 0 || next >= _arts.length || next == _target) return;
     setState(() {
       _target = next;
       _imageError = null;
@@ -1740,6 +1919,163 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     }
   }
 
+  Widget _thumbnail(MesaCardArt art) {
+    // Thumbnails are independent, small, lazy previews. Never retain all
+    // full-size frames or replace the currently decoded carousel image.
+    if (widget.previewBuilder case final preview?) return preview(art);
+    return Image.network(
+      (art.cardPreview ?? art.image).toString(),
+      cacheWidth: 96,
+      fit: BoxFit.contain,
+      gaplessPlayback: true,
+      excludeFromSemantics: true,
+      errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+    );
+  }
+
+  Widget _artGrid() => SizedBox(
+    height: 126,
+    child: GridView.builder(
+      key: const Key('deck-art-thumbnails'),
+      primary: false,
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 100,
+        mainAxisSpacing: 4,
+        crossAxisSpacing: 4,
+        childAspectRatio: .72,
+      ),
+      itemCount: _arts.length,
+      itemBuilder: (context, index) {
+        final art = _arts[index];
+        final selected = index == _target;
+        final colors = Theme.of(context).colorScheme;
+        final label = 'Selecionar arte ${index + 1}';
+        return Semantics(
+          button: true,
+          selected: selected,
+          label: label,
+          child: Tooltip(
+            message: label,
+            child: InkWell(
+              key: ValueKey('deck-art-thumbnail-$index'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _selectArt(index),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(
+                    color: selected ? colors.primary : colors.outlineVariant,
+                    width: selected ? 2 : 1,
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(3),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(5),
+                    child: _thumbnail(art),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+
+  Future<void> _compareArt() async {
+    if (!_canUse) return;
+    final candidate = _arts[_index];
+    final current = widget.row.displayedArt;
+    if (current.image == candidate.image) return;
+    final info = _frames[_index]?.info;
+    final choice = await showDialog<_DeckArtChoice>(
+      context: context,
+      builder: (dialogContext) {
+        Widget column(String label, MesaCardArt art, Widget preview) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label, textAlign: TextAlign.center),
+            SizedBox(height: 156, child: Center(child: preview)),
+            Text(art.editionName ?? art.artist, textAlign: TextAlign.center),
+          ],
+        );
+        final panels = [
+          column(
+            'Arte em uso',
+            current,
+            _deckArtPreview(current, widget.previewBuilder),
+          ),
+          column(
+            'Arte candidata',
+            candidate,
+            info == null
+                ? _deckArtPreview(candidate, widget.previewBuilder)
+                : RawImage(
+                    image: info.image,
+                    scale: info.scale,
+                    fit: BoxFit.contain,
+                  ),
+          ),
+        ];
+        // AlertDialog asks its contents for intrinsic dimensions. Choose
+        // the layout from the viewport, without an intrinsic LayoutBuilder.
+        final stacked = MediaQuery.sizeOf(dialogContext).width < 348;
+        return AlertDialog(
+          title: const Text('Comparar artes'),
+          scrollable: true,
+          content: SizedBox(
+            width: 360,
+            child: stacked
+                ? Column(
+                    key: const Key('deck-art-comparison-pair'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: panels,
+                  )
+                : Row(
+                    key: const Key('deck-art-comparison-pair'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: panels[0]),
+                      const SizedBox(width: 8),
+                      Expanded(child: panels[1]),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Voltar'),
+            ),
+            TextButton(
+              onPressed: widget.row.alternateArt == null
+                  ? null
+                  : () => Navigator.pop(
+                      dialogContext,
+                      const _DeckArtChoice(null),
+                    ),
+              child: const Text('Voltar arte original'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                _DeckArtChoice(_index == 0 ? null : candidate),
+              ),
+              child: const Text('Usar arte'),
+            ),
+            if (widget.openLiga != null)
+              TextButton.icon(
+                onPressed: widget.openLiga,
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Ver na LigaMagic'),
+              ),
+          ],
+        );
+      },
+    );
+    if (mounted && choice != null) Navigator.pop(context, choice);
+  }
+
   @override
   Widget build(BuildContext context) {
     final art = _arts[_index];
@@ -1779,6 +2115,17 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
               if (_imageError case final error?) Text(error),
               if (_loading) const LinearProgressIndicator(),
               if (_status case final status?) Text(status),
+              if (_arts.length > 1) ...[
+                _artGrid(),
+                OutlinedButton.icon(
+                  onPressed:
+                      _canUse && art.image != widget.row.displayedArt.image
+                      ? _compareArt
+                      : null,
+                  icon: const Icon(Icons.compare_outlined),
+                  label: const Text('Comparar com a arte em uso'),
+                ),
+              ],
               const Text('A edição, quantidade e função da carta não mudam.'),
               const Text(mesaArtNotice),
             ],
@@ -1805,6 +2152,12 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
               : null,
           child: const Text('Usar arte'),
         ),
+        if (widget.openLiga != null)
+          TextButton.icon(
+            onPressed: widget.openLiga,
+            icon: const Icon(Icons.open_in_new),
+            label: const Text('Ver na LigaMagic'),
+          ),
       ],
     );
   }

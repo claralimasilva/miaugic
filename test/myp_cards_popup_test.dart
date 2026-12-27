@@ -19,6 +19,12 @@ void main() {
       )?.id,
       '273501',
     );
+    expect(
+      MypCardProduct.parse(
+        'https://mypcards.com/outros/produto/320027/nekusar-o-arrasador-de-mentes',
+      )?.id,
+      '320027',
+    );
     for (final input in [
       '0',
       '99999999999',
@@ -27,6 +33,10 @@ void main() {
       'https://mypcards.com@evil.example/magic/produto/273501/tidus',
       'https://mypcards.com/magic/produto/273501/tidus?next=example',
       'https://mypcards.com/pokemon/produto/273501/tidus',
+      'https://mypcards.com:443/outros/produto/320027/carta',
+      'https://mypcards.com/outros/produto/320027/carta#fragment',
+      'https://mypcards.com/outros/produto/320027/%2e%2e',
+      'https://mypcards.com/outros/produto/320027/carta?next=example',
       '<script>alert(1)</script>',
     ]) {
       expect(MypCardProduct.parse(input), isNull, reason: input);
@@ -81,8 +91,15 @@ void main() {
     await tester.tap(find.text('Mostrar widget'));
     await tester.pumpAndSettle();
     expect(find.text('Widget 273501'), findsOneWidget);
+    expect(
+      find.text('Edição informada por você; confira a carta no MYP Cards.'),
+      findsOneWidget,
+    );
     expect(opened, isEmpty);
-    await tester.tap(find.text('Fonte: MYP Cards'));
+    final attribution = find.text('Fonte: MYP Cards');
+    await Scrollable.ensureVisible(tester.element(attribution), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(attribution.hitTestable());
     await tester.pumpAndSettle();
     expect(opened.single, Uri.parse('https://mypcards.com/'));
     await tester.tap(find.text('Fechar'));
@@ -118,5 +135,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Widget 273501'), findsOneWidget);
     expect(find.byKey(const ValueKey('miaugic-myp-product')), findsNothing);
+    expect(find.textContaining('Edição informada por você'), findsNothing);
   });
 }

@@ -4,6 +4,7 @@ import 'card_functional_roles.dart';
 import 'deck_analysis.dart';
 import 'deck_improvements.dart';
 import 'deck_library.dart';
+import 'deck_recommendation_plan.dart';
 import 'mesa_card_art.dart';
 
 typedef ImprovementPreview = Widget Function(MesaCardArt card);
@@ -50,12 +51,14 @@ class _ImprovementDialog extends StatefulWidget {
 
 class _ImprovementDialogState extends State<_ImprovementDialog> {
   late MesaCardArt? _commander;
-  MesaImprovementCue? _cue;
+  late DeckRecommendationPlan _plan;
+  String _selection = 'recommended';
   bool _busy = false;
   bool _searched = false;
   bool _hasMore = false;
   int _page = 0;
   String? _error;
+  bool _limitPrice = false;
   final _budget = TextEditingController();
   final _loaded = <MesaImprovementCard>[];
 
@@ -63,9 +66,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
   void initState() {
     super.initState();
     _commander = widget.deck.commander?.card;
-    _cue = _commander == null
-        ? null
-        : commanderImprovementCues(_commander!).first;
+    _plan = planDeckRecommendations(widget.deck);
   }
 
   @override
@@ -74,12 +75,23 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     super.dispose();
   }
 
-  int? get _maximum =>
-      parseScryfallUsdCents(_budget.text.trim().replaceAll(',', '.'));
-  bool get _invalidPrice => _budget.text.trim().isNotEmpty && _maximum == null;
+  int? get _maximum => _limitPrice
+      ? parseScryfallUsdCents(_budget.text.trim().replaceAll(',', '.'))
+      : null;
+  bool get _invalidPrice =>
+      _limitPrice && _budget.text.trim().isNotEmpty && _maximum == null;
   List<String>? get _colors => _commander?.analysisMetadata?.colorIdentity;
   bool get _identified => hasConfirmedDeckIdentities(widget.deck);
-  bool get _ready => _identified && _colors != null && _cue != null;
+  DeckRecommendationQuery? get _query {
+    if (_selection == 'recommended') return _plan.recommendedQuery();
+    if (_selection == 'all') return _plan.query();
+    for (final item in _plan.cues) {
+      if (item.cue.name == _selection) return _plan.query(item.cue);
+    }
+    return null;
+  }
+
+  bool get _ready => _plan.canSearch && _query != null;
 
   Future<void> _refreshCommander() async {
     final old = _commander;
@@ -111,7 +123,14 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
         final card = confirmed;
         setState(() {
           _commander = card;
-          _cue = commanderImprovementCues(card).first;
+          _plan = planDeckRecommendations(
+            widget.deck,
+            confirmedCommander: card,
+          );
+          if (_selection != 'all' &&
+              !_plan.cues.any((item) => item.cue.name == _selection)) {
+            _selection = 'recommended';
+          }
           _resetResults();
         });
       }
@@ -137,7 +156,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
   Future<void> _fetch({required bool restart}) async {
     if (_busy || !_ready || _invalidPrice || (!restart && !_hasMore)) return;
     FocusScope.of(context).unfocus();
-    final cue = _cue!;
+    final query = _query!;
     final colors = _colors!;
     setState(() {
       if (restart) _resetResults();
@@ -148,7 +167,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     try {
       final page = await widget.catalog.improvementPage(
         commanderColors: colors,
-        cue: cue,
+        cues: query.cues,
         page: next,
       );
       if (!mounted) return;
@@ -213,11 +232,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     final commander = _commander;
     final results = !_ready || _invalidPrice
         ? const <MesaImprovementCard>[]
-        : improvementMatches(
-            deck: widget.deck,
-            cue: _cue!,
+        : _plan.matches(
+            query: _query!,
             candidates: _loaded,
-            commanderColors: _colors!,
             maximumUsdCents: _maximum,
           );
     return Dialog.fullscreen(
@@ -263,55 +280,102 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                             'Identidade: ${_colors!.isEmpty ? "incolor" : _colors!.join(", ")}',
                           ),
                           const SizedBox(height: 8),
-                          DropdownButtonFormField<MesaImprovementCue>(
-                            initialValue: _cue,
+                          Text(
+                            'Comandante e lacunas',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          DropdownButtonFormField<String>(
+                            key: ValueKey(
+                              'deck-improvement-category-$_selection',
+                            ),
+                            initialValue: _selection,
                             isExpanded: true,
                             decoration: const InputDecoration(
                               labelText: 'Mecânica ou função',
                             ),
                             items: [
-                              for (final cue in commanderImprovementCues(
-                                commander,
-                              ))
+                              const DropdownMenuItem(
+                                value: 'recommended',
+                                child: Text(
+                                  'Recomendadas para este deck',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const DropdownMenuItem(
+                                value: 'all',
+                                child: Text('Todas as categorias'),
+                              ),
+                              for (final item in _plan.cues)
                                 DropdownMenuItem(
-                                  value: cue,
+                                  value: item.cue.name,
                                   child: Text(
-                                    cue.label,
+                                    item.cue.label,
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
                             ],
-                            onChanged: !_ready || _busy
+                            onChanged: !_plan.canSearch || _busy
                                 ? null
-                                : (cue) {
-                                    if (cue != null && cue != _cue) {
+                                : (choice) {
+                                    if (choice != null &&
+                                        choice != _selection) {
                                       setState(() {
-                                        _cue = cue;
+                                        _selection = choice;
                                         _resetResults();
                                       });
                                     }
                                   },
                           ),
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: _budget,
-                            maxLength: 14,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            decoration: InputDecoration(
-                              labelText: 'Preço máximo (USD, opcional)',
-                              errorText: _invalidPrice
-                                  ? 'Valor inválido'
-                                  : null,
-                              helperText: 'Filtro local das cotações Scryfall, por edição.',
-                            ),
-                            onChanged: (_) => setState(() {}),
-                          ),
-                          if (_maximum != null)
+                          if (_selection == 'recommended') ...[
+                            if (_query == null)
+                              const Text(
+                                'Sem evidência suficiente. Escolha Todas as categorias ou uma função.',
+                              )
+                            else
+                              for (final item in _plan.cues.where(
+                                (item) => _query!.cues.contains(item.cue),
+                              ))
+                                Text(
+                                  '${item.cue.label}: ${item.coverage.active.copies} cópias no deck ativo'
+                                  '${item.coverage.active.unknown > 0 ? " · ${item.coverage.active.unknown} sem dados" : ""}',
+                                ),
                             const Text(
-                              'Cartas sem cotação ficam fora do filtro de preço.',
+                              'Categorias sugeridas por funções e dados locais, sem nota de sinergia.',
                             ),
+                          ],
+                          const SizedBox(height: 8),
+                          CheckboxListTile(
+                            key: const Key('deck-improvement-limit-price'),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Limitar preço'),
+                            value: _limitPrice,
+                            onChanged: (checked) => setState(() {
+                              _limitPrice = checked == true;
+                            }),
+                          ),
+                          if (_limitPrice) ...[
+                            TextField(
+                              key: const Key('deck-improvement-price'),
+                              controller: _budget,
+                              maxLength: 14,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: InputDecoration(
+                                labelText: 'Preço máximo (USD, opcional)',
+                                errorText: _invalidPrice
+                                    ? 'Valor inválido'
+                                    : null,
+                                helperText: 'Filtro local das cotações Scryfall, por edição.',
+                              ),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                            if (_maximum != null)
+                              const Text(
+                                'Cartas sem cotação ficam fora do filtro de preço.',
+                              ),
+                          ],
                           FilledButton.icon(
                             onPressed: !_ready || _busy || _invalidPrice
                                 ? null

@@ -303,6 +303,104 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('deck detail saves owned copies and notes without a query', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final row = DeckCard(newDeckId(), sample(), 3);
+    final deck = LocalDeck(
+      id: newDeckId(),
+      name: 'Coleção e comentários',
+      cards: [row],
+    );
+    await DeckLibrary.save([deck], expected: const []);
+    var calls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MiaugicDecksPage(
+            search: MesaArtSearch(
+              get: (_, _) async {
+                calls++;
+                return http.Response('', 500);
+              },
+            ),
+            artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(deck.name));
+    await tester.pumpAndSettle();
+    final details = find.text('Detalhes e preços');
+    await _tapDeckControl(tester, deck.id, details);
+    await tester.pumpAndSettle();
+
+    final owned = find.byKey(const Key('deck-owned-toggle'));
+    final note = find.byKey(const Key('deck-note-edit'));
+    Future<void> tapDetail(Finder control) async {
+      await Scrollable.ensureVisible(tester.element(control), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(control.hitTestable(), findsOneWidget);
+      await tester.tap(control.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Marcar que tenho'), findsOneWidget);
+    await tapDetail(owned);
+    await tester.enterText(find.byKey(const Key('deck-owned-quantity')), '1');
+    await tester.tap(find.text('Salvar quantidade'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.load()).single.cards.single.owned, 1);
+    expect(find.text('1 de 3 cópias em mãos'), findsOneWidget);
+    await tapDetail(owned);
+    final quantity = find.byKey(const Key('deck-owned-quantity'));
+    await tester.enterText(quantity, '4');
+    await tester.tap(find.text('Salvar quantidade'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quantidade inválida.'), findsOneWidget);
+    expect((await DeckLibrary.load()).single.cards.single.owned, 1);
+    await tester.enterText(quantity, '3');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Salvar quantidade'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tenho a carta'), findsOneWidget);
+    expect((await DeckLibrary.load()).single.cards.single.owned, 3);
+
+    await tapDetail(note);
+    final editor = find.byKey(const Key('deck-note-text'));
+    await tester.enterText(editor, 'Trocar quando encontrar a edição.');
+    await tester.tap(find.text('Salvar comentário'));
+    await tester.pumpAndSettle();
+    expect(
+      (await DeckLibrary.load()).single.cards.single.note,
+      'Trocar quando encontrar a edição.',
+    );
+    await tester.tap(find.text('Fechar'));
+    await tester.pumpAndSettle();
+    await _tapDeckControl(tester, deck.id, details);
+    await tester.pumpAndSettle();
+    expect(find.text('Tenho a carta'), findsOneWidget);
+    expect(find.text('Trocar quando encontrar a edição.'), findsOneWidget);
+    await tapDetail(note);
+    await tester.enterText(editor, 'Alteração cancelada.');
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    final saved = (await DeckLibrary.load()).single.cards.single;
+    expect(saved.id, row.id);
+    expect(saved.card.source, row.card.source);
+    expect(saved.quantity, 3);
+    expect(saved.owned, 3);
+    expect(saved.note, 'Trocar quando encontrar a edição.');
+    expect(calls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   test(
     'alternate art is separate, explicit, reversible and persisted',
     () async {
@@ -468,6 +566,8 @@ void main() {
     expect(find.text('MYP Cards\nConsultar'), findsOneWidget);
     expect(find.text('LigaMagic\nConsultar'), findsOneWidget);
     final direct = find.text('Ver na LigaMagic');
+    final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
+    expect(dialog.actions!.last.key, const Key('deck-detail-liga-link'));
     await tester.ensureVisible(direct);
     await tester.pumpAndSettle();
     await tester.tap(direct.hitTestable());
@@ -499,9 +599,42 @@ void main() {
       delta: -160,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Próxima arte'));
+    final thumbnail = find.byKey(const ValueKey('deck-art-thumbnail-1'));
+    await Scrollable.ensureVisible(tester.element(thumbnail), alignment: .5);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Usar arte'));
+    expect(thumbnail.hitTestable(), findsOneWidget);
+    await tester.tap(thumbnail.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Arte 2 de 2'), findsOneWidget);
+    final compare = find.text('Comparar com a arte em uso');
+    await Scrollable.ensureVisible(tester.element(compare), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(compare.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Comparar artes'), findsOneWidget);
+    expect(find.text('Arte em uso'), findsOneWidget);
+    expect(find.text('Arte candidata'), findsOneWidget);
+    final pair = find.byKey(const Key('deck-art-comparison-pair'));
+    expect(tester.widget(pair), isA<Row>());
+    tester.view.physicalSize = const Size(320, 844);
+    await tester.pumpAndSettle();
+    expect(tester.widget(pair), isA<Column>());
+    expect(find.text('Arte em uso'), findsOneWidget);
+    expect(find.text('Arte candidata'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.load()).single.cards.single.alternateArt, isNull);
+    final compareDialog = find.ancestor(
+      of: find.text('Comparar artes'),
+      matching: find.byType(AlertDialog),
+    );
+    final use = find.descendant(
+      of: compareDialog,
+      matching: find.widgetWithText(FilledButton, 'Usar arte'),
+    );
+    expect(use.hitTestable(), findsOneWidget);
+    await tester.tap(use.hitTestable());
     await tester.pumpAndSettle();
     final saved = (await DeckLibrary.load()).single.cards.single;
     expect(saved.card.source, original.source);
