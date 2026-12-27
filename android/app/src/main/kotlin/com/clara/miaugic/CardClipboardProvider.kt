@@ -23,5 +23,6 @@ class CardClipboardProvider : FileProvider() {
             throw FileNotFoundException("Clipboard image expired.")
         }
         return super.openFile(uri, mode)
+            ?: throw FileNotFoundException("Clipboard image unavailable.")
     }
 }
