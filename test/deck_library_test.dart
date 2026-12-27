@@ -438,104 +438,107 @@ void main() {
   });
 
   for (final reducedMotion in [false, true]) {
-    testWidgets('art slide direction and latest target (reduced: $reducedMotion)', (
-      tester,
-    ) async {
-      tester.view
-        ..devicePixelRatio = 1
-        ..physicalSize = const Size(390, 844);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final original = sample();
-      final alternate = anotherArt();
-      final providers = {
-        original.image: _ControlledArtProvider(),
-        alternate.image: _ControlledArtProvider(),
-      };
-      final deck = LocalDeck.create('Deck de slide').changeCard(original, 1);
-      await DeckLibrary.save([deck], expected: const []);
-      final search = MesaArtSearch(
-        get: (_, _) async => http.Response(
-          jsonEncode({
-            'object': 'list',
-            'data': [catalogRow(original), catalogRow(alternate)],
-          }),
-          200,
-          headers: const {'content-type': 'application/json; charset=utf-8'},
-        ),
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              disableAnimations: reducedMotion,
-            ),
-            child: child!,
+    testWidgets(
+      'art slide direction and latest target (reduced: $reducedMotion)',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(390, 844);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final original = sample();
+        final alternate = anotherArt();
+        final providers = {
+          original.image: _ControlledArtProvider(),
+          alternate.image: _ControlledArtProvider(),
+        };
+        final deck = LocalDeck.create('Deck de slide').changeCard(original, 1);
+        await DeckLibrary.save([deck], expected: const []);
+        final search = MesaArtSearch(
+          get: (_, _) async => http.Response(
+            jsonEncode({
+              'object': 'list',
+              'data': [catalogRow(original), catalogRow(alternate)],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
           ),
-          home: Scaffold(
-            body: MiaugicDecksPage(
-              search: search,
-              artPreviewBuilder: (card) => Text(card.artist),
-              artImageProvider: (card) => providers[card.image]!,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(disableAnimations: reducedMotion),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: MiaugicDecksPage(
+                search: search,
+                artPreviewBuilder: (card) => Text(card.artist),
+                artImageProvider: (card) => providers[card.image]!,
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Deck de slide'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Outras artes'));
-      await tester.tap(find.text('Outras artes'));
-      await tester.pumpAndSettle();
-      providers[original.image]!.complete(Colors.red);
-      providers[alternate.image]!.complete(Colors.blue);
-      await tester.pumpAndSettle();
-
-      final incoming = find.byKey(const Key('deck-art-slide-in'));
-      final outgoing = find.byKey(const Key('deck-art-slide-out'));
-      final current = find.byKey(const Key('deck-art-decoded-frame'));
-      final originalFrame = tester.widget<RawImage>(current).image;
-      double incomingX() =>
-          tester.widget<SlideTransition>(incoming).position.value.dx;
-
-      await tester.tap(find.byTooltip('Próxima arte'));
-      await tester.pump();
-      expect(find.text('Arte 2 de 2'), findsOneWidget);
-      if (reducedMotion) {
-        expect(incoming, findsNothing);
-        expect(outgoing, findsNothing);
-        await tester.tap(find.byTooltip('Arte anterior'));
-        await tester.pump();
-        expect(incoming, findsNothing);
-      } else {
-        expect(incomingX(), closeTo(1, 0.01));
-        expect(outgoing, findsOneWidget);
-        await tester.tap(find.byTooltip('Arte anterior'));
-        await tester.pump(const Duration(milliseconds: 90));
-        expect(incomingX(), greaterThan(0));
-        expect(outgoing, findsOneWidget);
-        // The queued reverse begins only after the current pair finishes.
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(incomingX(), lessThan(0));
-        expect(outgoing, findsOneWidget);
+        );
         await tester.pumpAndSettle();
-        expect(incoming, findsNothing);
-        expect(outgoing, findsNothing);
-      }
-      expect(find.text('Arte 1 de 2'), findsOneWidget);
-      expect(tester.widget<RawImage>(current).image, same(originalFrame));
-      expect(providers[original.image]!.loads, 1);
-      expect(providers[alternate.image]!.loads, 1);
-      if (!reducedMotion) {
+        await tester.tap(find.text('Deck de slide'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Outras artes'));
+        await tester.tap(find.text('Outras artes'));
+        await tester.pumpAndSettle();
+        providers[original.image]!.complete(Colors.red);
+        providers[alternate.image]!.complete(Colors.blue);
+        await tester.pumpAndSettle();
+
+        final incoming = find.byKey(const Key('deck-art-slide-in'));
+        final outgoing = find.byKey(const Key('deck-art-slide-out'));
+        final current = find.byKey(const Key('deck-art-decoded-frame'));
+        final originalFrame = tester.widget<RawImage>(current).image;
+        double incomingX() =>
+            tester.widget<SlideTransition>(incoming).position.value.dx;
+
         await tester.tap(find.byTooltip('Próxima arte'));
         await tester.pump();
-        expect(outgoing, findsOneWidget);
-      }
-      await tester.tap(find.text('Cancelar'));
-      await tester.pumpAndSettle();
-      expect((await DeckLibrary.load()).single.cards.single.alternateArt, isNull);
-      expect(tester.takeException(), isNull);
-    });
+        expect(find.text('Arte 2 de 2'), findsOneWidget);
+        if (reducedMotion) {
+          expect(incoming, findsNothing);
+          expect(outgoing, findsNothing);
+          await tester.tap(find.byTooltip('Arte anterior'));
+          await tester.pump();
+          expect(incoming, findsNothing);
+        } else {
+          expect(incomingX(), closeTo(1, 0.01));
+          expect(outgoing, findsOneWidget);
+          await tester.tap(find.byTooltip('Arte anterior'));
+          await tester.pump(const Duration(milliseconds: 90));
+          expect(incomingX(), greaterThan(0));
+          expect(outgoing, findsOneWidget);
+          // The queued reverse begins only after the current pair finishes.
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(incomingX(), lessThan(0));
+          expect(outgoing, findsOneWidget);
+          await tester.pumpAndSettle();
+          expect(incoming, findsNothing);
+          expect(outgoing, findsNothing);
+        }
+        expect(find.text('Arte 1 de 2'), findsOneWidget);
+        expect(tester.widget<RawImage>(current).image, same(originalFrame));
+        expect(providers[original.image]!.loads, 1);
+        expect(providers[alternate.image]!.loads, 1);
+        if (!reducedMotion) {
+          await tester.tap(find.byTooltip('Próxima arte'));
+          await tester.pump();
+          expect(outgoing, findsOneWidget);
+        }
+        await tester.tap(find.text('Cancelar'));
+        await tester.pumpAndSettle();
+        expect(
+          (await DeckLibrary.load()).single.cards.single.alternateArt,
+          isNull,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
   test('invalid schema fails without changing persistent data', () async {

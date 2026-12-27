@@ -647,9 +647,7 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
 
   bool get _canUse =>
       _customPreview ||
-      (_index == _target &&
-          _outgoing == null &&
-          _frames[_index]?.info != null);
+      (_index == _target && _outgoing == null && _frames[_index]?.info != null);
 
   @override
   void didChangeDependencies() {
@@ -904,9 +902,7 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
                     onPressed: _target == 0 ? null : () => _move(-1),
                     icon: const Icon(Icons.chevron_left),
                   ),
-                  Expanded(
-                    child: SizedBox(height: 180, child: _preview(art)),
-                  ),
+                  Expanded(child: SizedBox(height: 180, child: _preview(art))),
                   IconButton(
                     tooltip: 'Próxima arte',
                     onPressed: _target + 1 == _arts.length
