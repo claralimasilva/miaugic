@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/card_image_clipboard.dart';
 import 'package:miaugic/deck_library.dart';
 import 'package:miaugic/decks_page.dart';
 import 'package:miaugic/mesa_card_art.dart';
@@ -372,6 +373,8 @@ void main() {
     await tester.pumpAndSettle();
 
     final imageFinder = find.byKey(const Key('deck-art-decoded-frame'));
+    final copyFinder = find.byKey(const Key('deck-art-copy-frame'));
+    ui.Image? copyable() => tester.widget<CardCopyFrame>(copyFinder).image;
     ui.Image? presented() => tester.widget<RawImage>(imageFinder).image;
     final use = find.widgetWithText(FilledButton, 'Usar arte');
     bool canUse() => tester.widget<FilledButton>(use).onPressed != null;
@@ -386,12 +389,14 @@ void main() {
     final firstFrame = presented();
     expect(firstFrame, isNotNull);
     expect(canUse(), isTrue);
+    expect(copyable(), same(firstFrame));
 
     await tester.tap(find.byTooltip('Próxima arte'));
     await tester.pump();
     expect(presented(), same(firstFrame));
     expect(find.text('Arte 1 de 4'), findsOneWidget);
     expect(canUse(), isFalse);
+    expect(copyFinder, findsNothing);
     expect(providers[third.image]!.loads, 1);
     expect(providers[fourth.image]!.loads, 0);
 
@@ -408,9 +413,11 @@ void main() {
     expect(thirdFrame, isNot(same(firstFrame)));
     expect(find.byKey(const Key('deck-art-outgoing-frame')), findsOneWidget);
     expect(canUse(), isFalse);
+    expect(copyFinder, findsNothing);
     await tester.pumpAndSettle();
     expect(find.text('Arte 3 de 4'), findsOneWidget);
     expect(canUse(), isTrue);
+    expect(copyable(), same(thirdFrame));
     providers[alternate.image]!.ready.completeError(StateError('synthetic'));
     await tester.pumpAndSettle();
     expect(presented(), same(thirdFrame));
@@ -423,11 +430,13 @@ void main() {
     expect(presented(), same(thirdFrame));
     expect(find.text('Não foi possível carregar esta arte.'), findsOneWidget);
     expect(providers[alternate.image]!.loads, 1);
+    expect(copyable(), same(thirdFrame));
 
     await tester.tap(find.byTooltip('Próxima arte'));
     await tester.pump();
     expect(presented(), same(thirdFrame));
     expect(canUse(), isFalse);
+    expect(copyFinder, findsNothing);
     await tester.tap(find.text('Cancelar'));
     await tester.pumpAndSettle();
     providers[fourth.image]!.complete(Colors.blue);

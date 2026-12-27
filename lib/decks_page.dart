@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'card_favorites.dart';
+import 'card_image_clipboard.dart';
 import 'card_functional_roles.dart';
 import 'deck_analysis.dart';
 import 'deck_analysis_panel.dart';
@@ -1161,7 +1162,12 @@ Widget _deckArtPreview(
       fit: BoxFit.contain,
       gaplessPlayback: true,
       cacheWidth: 360,
-      errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
+      excludeFromSemantics: true,
+      frameBuilder: cardClipboardFrameBuilder,
+      errorBuilder: (_, _, _) => const CardCopyFrame(
+        image: null,
+        child: Icon(Icons.broken_image_outlined),
+      ),
     );
 
 class _DeckArtChoice {
@@ -1346,17 +1352,29 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     }
     final info = _frames[_index]?.info;
     if (info == null) {
-      return Center(
-        child: Icon(
-          _frames[_index]?.failed == true
-              ? Icons.broken_image_outlined
-              : Icons.image_outlined,
+      return CardCopyFrame(
+        image: null,
+        child: Center(
+          child: Icon(
+            _frames[_index]?.failed == true
+                ? Icons.broken_image_outlined
+                : Icons.image_outlined,
+          ),
         ),
       );
     }
     final current = _rawFrame(info, 'deck-art-decoded-frame');
     final outgoing = _outgoing;
-    if (outgoing == null) return current;
+    if (outgoing == null) {
+      // The displayed frame is copyable only when the selection is settled.
+      // A pending target or a moving pair cannot be mistaken for it.
+      if (_index != _target) return current;
+      return CardCopyFrame(
+        key: const Key('deck-art-copy-frame'),
+        image: info.image,
+        child: current,
+      );
+    }
     return ClipRect(
       child: Stack(
         fit: StackFit.expand,

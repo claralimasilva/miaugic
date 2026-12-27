@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import 'card_favorites.dart';
+import 'card_image_clipboard.dart';
 import 'cards_inline_guide.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
@@ -460,8 +461,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     uri.toString(),
     fit: enlarged ? BoxFit.contain : BoxFit.cover,
     excludeFromSemantics: true,
-    errorBuilder: (context, error, stackTrace) =>
-        const Center(child: Icon(Icons.image_not_supported_outlined)),
+    frameBuilder: cardClipboardFrameBuilder,
+    errorBuilder: (context, error, stackTrace) => const CardCopyFrame(
+      image: null,
+      child: Center(child: Icon(Icons.image_not_supported_outlined)),
+    ),
   );
 
   void _openCardPreview(MesaCardArt card, Uri uri) {
@@ -505,10 +509,12 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     MesaCardArt card, {
     bool showPrinting = false,
     bool showPreview = false,
+    bool showFavoriteThumbnail = false,
   }) {
     final favorite = _isFavorite(card);
-    final thumbnail = showPreview
-        ? card.cardThumbnail ?? card.cardPreview
+    final fullThumbnail = card.cardThumbnail ?? card.cardPreview;
+    final thumbnail = showPreview || showFavoriteThumbnail
+        ? fullThumbnail ?? (showFavoriteThumbnail ? card.image : null)
         : null;
     return Card(
       child: Padding(
@@ -520,7 +526,9 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
               children: [
                 if (thumbnail != null) ...[
                   Tooltip(
-                    message: 'Ampliar carta: ${card.name}',
+                    message: fullThumbnail == null
+                        ? 'Ampliar arte: ${card.name}'
+                        : 'Ampliar carta: ${card.name}',
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(7),
                       child: InkWell(
@@ -663,7 +671,12 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
           );
         }
         if (index == visible.length + 1) return _notice(context);
-        return _card(context, visible[index - 1], showPrinting: true);
+        return _card(
+          context,
+          visible[index - 1],
+          showPrinting: true,
+          showFavoriteThumbnail: true,
+        );
       },
     );
   }
