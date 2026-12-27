@@ -202,9 +202,8 @@ void main() {
     final first = LocalDeck.create('Deck para excluir').changeCard(sample(), 1);
     final second = LocalDeck.create('Deck mantido').changeCard(sample(), 2);
     await DeckLibrary.save([first, second], expected: const []);
-    Widget page() =>
-        const MaterialApp(home: Scaffold(body: MiaugicDecksPage()));
-    await tester.pumpWidget(page());
+    const page = MaterialApp(home: Scaffold(body: MiaugicDecksPage()));
+    await tester.pumpWidget(page);
     await tester.pumpAndSettle();
     final deleteFirst = find.byKey(ValueKey('delete-deck-${first.id}'));
 
@@ -226,7 +225,7 @@ void main() {
     expect((await DeckLibrary.load()).single.toJson(), second.toJson());
 
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpWidget(page());
+    await tester.pumpWidget(page);
     await tester.pumpAndSettle();
     expect(find.text(first.name), findsNothing);
     await tester.tap(find.text(second.name));
