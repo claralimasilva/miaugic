@@ -42,6 +42,39 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('dragging swaps visual places without changing logical players', (
+    tester,
+  ) async {
+    await _show(tester);
+    await _tap(tester, _minus(1));
+    final first = tester.getCenter(_orientation(1));
+    final third = tester.getCenter(_orientation(3));
+    final turns = tester.widget<RotatedBox>(_orientation(3)).quarterTurns;
+    final grip = find.byKey(const ValueKey('mesa-player-drag-1'));
+    final gesture = await tester.startGesture(tester.getCenter(grip));
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveTo(third);
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(_orientation(1)), third);
+    expect(tester.getCenter(_orientation(3)), first);
+    expect(tester.widget<RotatedBox>(_orientation(1)).quarterTurns, turns);
+    expect(_shownLife(tester, 1), '39');
+    expect(_shownLife(tester, 3), '40');
+    await _tap(tester, find.byTooltip('Desfazer'));
+    expect(_shownLife(tester, 1), '40');
+    expect(tester.getCenter(_orientation(1)), third);
+    final prefs = await SharedPreferences.getInstance();
+    final data = jsonDecode(prefs.getString('miaugic.mesao.v1')!) as Map;
+    expect(data['seatOrder'], [2, 1, 0, 3, 4, 5]);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _show(tester);
+    expect(tester.getCenter(_orientation(1)), third);
+    expect(tester.getCenter(_orientation(3)), first);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('background clears the recent life change without undoing it', (
     tester,
   ) async {

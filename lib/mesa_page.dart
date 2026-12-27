@@ -17,6 +17,7 @@ import 'mesa_history.dart';
 import 'mesa_zero_life.dart';
 import 'mesa_layout.dart';
 import 'mesa_results.dart';
+import 'mesa_recent_uses.dart';
 import 'mesa_results_backup.dart';
 import 'mesa_seat_profiles.dart';
 import 'mesa_session.dart';
@@ -130,6 +131,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _undoEvents = <MesaHistoryEntry?>[];
   final _history = MesaHistory();
   final _results = MesaMatchResults();
+  final _recent = <MesaRecentUse>[];
+  final _activeDecks = <int, MesaDeckChoice>{};
+
+  void _pruneRecent() {
+    final ids = _results.newestFirst.map((result) => result.id).toSet();
+    _recent.removeWhere((use) => !ids.contains(use.matchId));
+  }
+
   final _cloud = _supportsResultsBackup ? configuredVictoryCloud() : null;
 
   ValueListenable<Object>? get ligaMagicAccountScope =>
@@ -154,6 +163,31 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   final _playerNames = List<String?>.filled(6, null);
+  List<int> _seatOrder = List.generate(6, (index) => index);
+
+  int _playerAtSlot(int slot) => _seatOrder
+      .where((player) => player < _table.players.length)
+      .elementAt(slot);
+
+  void _swapPlayers(int first, int second) {
+    if (first == second ||
+        first < 0 ||
+        second < 0 ||
+        first >= _table.players.length ||
+        second >= _table.players.length) {
+      return;
+    }
+    final a = _seatOrder.indexOf(first);
+    final b = _seatOrder.indexOf(second);
+    setState(() {
+      _seatOrder[a] = second;
+      _seatOrder[b] = first;
+      _artToolsSeat = null;
+    });
+    // Only the visual permutation changes. History, damage sources, undo and
+    // session rank continue referring to the original logical player seats.
+    _persist();
+  }
   bool _matchFinished = false;
   bool _sessionManaged = false;
   DateTime? _sessionStartedAt;
@@ -248,6 +282,29 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         final data = jsonDecode(raw) as Map<String, dynamic>;
         table = _Table.fromJson(data['table']);
         _results.restore(data['results']);
+        if (data['recentUses'] case final List rows) {
+          _recent.addAll(
+            rows.take(1200).map(MesaRecentUse.fromJson).nonNulls,
+          );
+          _pruneRecent();
+        }
+        if (data['activeDecks'] case final Map decks) {
+          for (final entry in decks.entries) {
+            final seat = int.tryParse(entry.key.toString());
+            final value = entry.value;
+            if (seat != null &&
+                seat >= 0 &&
+                seat < 6 &&
+                value is Map &&
+                value['id'] is String &&
+                value['label'] is String) {
+              _activeDecks[seat] = (
+                id: value['id'] as String,
+                label: value['label'] as String,
+              );
+            }
+          }
+        }
         _matchFinished =
             data['matchFinished'] == true ||
             _results.newestFirst.any(
@@ -291,6 +348,13 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               int.tryParse(result.id.substring(5)) ?? 0,
             );
           }
+        }
+        final rawOrder = data['seatOrder'];
+        if (rawOrder is List &&
+            rawOrder.length == 6 &&
+            rawOrder.every((item) => item is int && item >= 0 && item < 6) &&
+            rawOrder.toSet().length == 6) {
+          _seatOrder = rawOrder.cast<int>().toList();
         }
         _layoutId = mesaLayoutFor(
           table.players.length,
@@ -365,6 +429,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   void _persist() {
+    _pruneRecent();
     final snapshot = jsonEncode({
       'table': _table.toJson(),
       'matchSequence': _matchSequence,
@@ -375,7 +440,16 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         'sessionStartedAt': _sessionStartedAt!.toUtc().toIso8601String(),
       if (_sessionActive) 'eliminatedSeats': _sessionEliminations,
       'results': _results.toJson(),
+      'recentUses': _recent.map((use) => use.toJson()).toList(),
+      'activeDecks': {
+        for (final entry in _activeDecks.entries)
+          entry.key.toString(): {
+            'id': entry.value.id,
+            'label': entry.value.label,
+          },
+      },
       'layout': _layoutId,
+      'seatOrder': _seatOrder,
       'seatArt': {
         for (final entry in _seatArt.entries)
           entry.key.toString(): entry.value.toJson(),
@@ -548,12 +622,19 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   Future<void> _renameSeat(int seat) async {
     final input = await showDialog<String>(
       context: context,
-      builder: (_) => _SeatNameDialog(seat: seat, name: _playerNames[seat]),
+      builder: (_) => _SeatNameDialog(
+        seat: seat,
+        name: _playerNames[seat],
+        recentNames: mesaRecentNames(_results.newestFirst),
+      ),
     );
     if (!mounted || input == null) return;
     final name = normalizeMesaPlayerName(input);
     if (_playerNames[seat] == name) return;
-    setState(() => _playerNames[seat] = name);
+    setState(() {
+      _playerNames[seat] = name;
+      _activeDecks.remove(seat);
+    });
     _persist();
   }
 
@@ -604,6 +685,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           art: _seatArt,
           partners: _partnerArt,
           partnerSeats: _partnerSeats,
+          results: _results.newestFirst,
+          recent: List.of(_recent),
         ),
       );
     } finally {
@@ -628,6 +711,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       _undo.clear();
       _undoEvents.clear();
       _playerNames.setAll(0, selected.names);
+      _activeDecks
+        ..clear()
+        ..addAll(selected.decks);
       _seatArt
         ..clear()
         ..addAll(selected.art);
@@ -715,6 +801,23 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     );
     if (!_results.record(result)) return;
     setState(() {
+      for (var seat = 0; seat < names.length; seat++) {
+        final name = normalizeMesaPlayerName(names[seat]);
+        if (name == null) continue;
+        _recent.add(
+          MesaRecentUse(
+            matchId: result.id,
+            seat: seat,
+            profile: MesaSeatProfile(
+              name: name,
+              art: _seatArt[seat],
+              partnerArt: _partnerArt[seat],
+              hasPartner: _partnerSeats.contains(seat),
+            ),
+            deck: _activeDecks[seat],
+          ),
+        );
+      }
       _matchFinished = true;
       _sessionStartedAt = null;
       _sessionEliminations.clear();
@@ -987,6 +1090,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       _undo.clear();
       _undoEvents.clear();
       _playerNames.fillRange(0, _playerNames.length, null);
+      _activeDecks.clear();
       _seatArt.clear();
       _partnerArt.clear();
       _partnerSeats.clear();
@@ -1084,6 +1188,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         onPartnerToggle: (seat, active) {
           if (!mounted || seat >= _table.players.length) return;
           setState(() {
+            _activeDecks.remove(seat);
             if (active) {
               _partnerSeats.add(seat);
             } else {
@@ -1098,6 +1203,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           final target = partner ? _partnerArt : _seatArt;
           if (!mounted || seat >= _table.players.length) return;
           setState(() {
+            _activeDecks.remove(seat);
             if (art == null) {
               target.remove(seat);
             } else {
@@ -1140,6 +1246,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     final saved = selected;
     setState(() {
       _playerNames[seat] = saved.name;
+      _activeDecks.remove(seat);
       if (saved.art case final art?) {
         _seatArt[seat] = art;
       } else {
@@ -1318,7 +1425,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       children: [
         for (var index = from; index < to; index++) ...[
           if (index > from) const SizedBox(width: 5),
-          Expanded(child: _seat(index, across ? 2 : 0)),
+          Expanded(child: _seat(_playerAtSlot(index), across ? 2 : 0)),
         ],
       ],
     ),
@@ -1333,7 +1440,72 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     });
   }
 
-  Widget _seat(int index, int automaticTurns) {
+  Widget _seat(int index, int automaticTurns) => DragTarget<int>(
+    key: ValueKey('mesa-player-drop-${index + 1}'),
+    onWillAcceptWithDetails: (details) =>
+        details.data != index &&
+        details.data >= 0 &&
+        details.data < _table.players.length,
+    onAcceptWithDetails: (details) => _swapPlayers(details.data, index),
+    builder: (context, candidate, rejected) => Stack(
+      fit: StackFit.expand,
+      children: [
+        _orientedSeat(index, automaticTurns),
+        if (_commanderMatch != _matchId ||
+            _commanderTarget == null ||
+            _commanderTarget! >= _table.players.length)
+          Align(
+            alignment: switch ((_facing.turns ?? automaticTurns) % 4) {
+              1 => Alignment.bottomRight,
+              2 => Alignment.bottomLeft,
+              3 => Alignment.topLeft,
+              _ => Alignment.topRight,
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: LongPressDraggable<int>(
+                key: ValueKey('mesa-player-drag-${index + 1}'),
+                data: index,
+                feedback: Material(
+                  elevation: 4,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(_displayName(index)),
+                  ),
+                ),
+                child: Tooltip(
+                  message: 'Segure e arraste para mover ${_displayName(index)}',
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surface,
+                    shape: const CircleBorder(),
+                    child: const SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Icon(Icons.drag_indicator, size: 18),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (candidate.isNotEmpty)
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.primary,
+                  width: 3,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _orientedSeat(int index, int automaticTurns) {
     final selected = _commanderTarget;
     final target =
         _commanderMatch == _matchId &&
@@ -1528,7 +1700,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               top: bounds.maxHeight * seats[i].y + gap / 2,
               width: math.max(0, bounds.maxWidth * seats[i].width - gap),
               height: math.max(0, bounds.maxHeight * seats[i].height - gap),
-              child: _seat(i, _automaticTurns(seats[i])),
+              child: _seat(_playerAtSlot(i), _automaticTurns(seats[i])),
             ),
         ],
       ),
@@ -2557,9 +2729,14 @@ class _LayoutPreview extends StatelessWidget {
 }
 
 class _SeatNameDialog extends StatefulWidget {
-  const _SeatNameDialog({required this.seat, this.name});
+  const _SeatNameDialog({
+    required this.seat,
+    this.name,
+    required this.recentNames,
+  });
   final int seat;
   final String? name;
+  final List<String> recentNames;
 
   @override
   State<_SeatNameDialog> createState() => _SeatNameDialogState();
@@ -2578,19 +2755,44 @@ class _SeatNameDialogState extends State<_SeatNameDialog> {
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
     title: Text('Nome do jogador ${widget.seat + 1}'),
-    content: TextField(
-      key: const ValueKey('mesa-player-name'),
-      controller: _name,
-      autofocus: true,
-      maxLength: 40,
-      textCapitalization: TextCapitalization.words,
-      textInputAction: TextInputAction.done,
-      decoration: const InputDecoration(
-        labelText: 'Nome (opcional)',
-        helperText: 'Deixe em branco para usar o número do jogador.',
-        helperMaxLines: 2,
-      ),
-      onSubmitted: (value) => Navigator.pop(context, value),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          key: const ValueKey('mesa-player-name'),
+          controller: _name,
+          autofocus: true,
+          maxLength: 40,
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(
+            labelText: 'Nome (opcional)',
+            helperText: 'Deixe em branco para usar o número do jogador.',
+            helperMaxLines: 2,
+          ),
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (value) => Navigator.pop(context, value),
+        ),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final name in widget.recentNames
+                .where(
+                  (name) =>
+                      mesaNameKey(name) != mesaNameKey(_name.text) &&
+                      (mesaNameKey(_name.text) == null ||
+                          mesaNameKey(name)!.startsWith(
+                            mesaNameKey(_name.text)!,
+                          )),
+                )
+                .take(5))
+              ActionChip(
+                label: Text(name),
+                onPressed: () => setState(() => _name.text = name),
+              ),
+          ],
+        ),
+      ],
     ),
     actions: [
       TextButton(
