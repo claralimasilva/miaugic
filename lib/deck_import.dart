@@ -537,6 +537,7 @@ class DeckImportCatalog {
       'cardThumbnail': image['small'],
       'cardPreview': image['normal'],
       'oracleMetadata': row,
+      'analysisMetadata': row,
     });
     if (card == null ||
         card.oracleId == null ||

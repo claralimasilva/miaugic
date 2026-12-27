@@ -1,0 +1,127 @@
+import 'deck_library.dart';
+import 'mesa_card_art.dart';
+
+const recommendedCommanderDeckSize = 100;
+
+List<String>? estimatedRoles(MesaCardArt card) =>
+    DeckCard('temporary', card, 1).functionalRoles;
+
+String _oracleText(MesaCardArt card) {
+  final metadata = card.oracleMetadata;
+  return metadata == null
+      ? ''
+      : [
+          if (metadata.text != null) metadata.text!,
+          ...metadata.faces,
+        ].join(' ').toLowerCase();
+}
+
+bool matchesImprovementCue(MesaCardArt card, MesaImprovementCue cue) {
+  if (cue.role case final role?) {
+    return estimatedRoles(card)?.contains(role) == true;
+  }
+  final text = _oracleText(card);
+  return cue.terms.any(text.contains);
+}
+
+/// Text matches from confirmed Oracle metadata, followed by generic deck roles.
+/// No claims about observed synergy; these are manual search categories.
+List<MesaImprovementCue> commanderImprovementCues(MesaCardArt commander) {
+  final specific = MesaImprovementCue.values.where(
+    (cue) => cue.role == null && matchesImprovementCue(commander, cue),
+  );
+  final roles = MesaImprovementCue.values.where((cue) => cue.role != null);
+  return List.unmodifiable([...specific, ...roles]);
+}
+
+Set<String> _knownDeckIds(LocalDeck deck) => {
+  for (final row in [...deck.cards, ...deck.sideboard])
+    if (row.card.oracleId case final id?) id,
+};
+
+bool hasConfirmedDeckIdentities(LocalDeck deck) => [
+  ...deck.cards,
+  ...deck.sideboard,
+].every((row) => row.card.oracleId != null);
+
+bool missingFromDeck(LocalDeck deck, MesaCardArt candidate) =>
+    hasConfirmedDeckIdentities(deck) &&
+    candidate.oracleId != null &&
+    !_knownDeckIds(deck).contains(candidate.oracleId);
+
+List<MesaImprovementCard> improvementMatches({
+  required LocalDeck deck,
+  required MesaImprovementCue cue,
+  required List<MesaImprovementCard> candidates,
+  required List<String> commanderColors,
+  int? maximumUsdCents,
+}) {
+  if (!hasConfirmedDeckIdentities(deck)) return const [];
+  final seen = _knownDeckIds(deck);
+  return [
+    for (final item in candidates)
+      if (item.card.oracleId != null &&
+          item.card.analysisMetadata?.colorIdentity != null &&
+          item.card.analysisMetadata!.colorIdentity!.every(
+            commanderColors.contains,
+          ) &&
+          matchesImprovementCue(item.card, cue) &&
+          (maximumUsdCents == null ||
+              (item.usdCents != null && item.usdCents! <= maximumUsdCents)) &&
+          seen.add(item.card.oracleId!))
+        item,
+  ];
+}
+
+/// A replacement is a single local save: no intermediate state is persisted.
+/// Never replace the commander, reserve, or the same card. Existing drafts
+/// above 100 copies are preserved, but an add cannot increase their size.
+LocalDeck applyDeckCardAddition(
+  LocalDeck deck,
+  MesaCardArt incoming, {
+  String? removeRowId,
+  bool requireMissing = false,
+}) {
+  if (requireMissing && !missingFromDeck(deck, incoming)) {
+    throw const FormatException(
+      'Carta já presente ou identidade não confirmada.',
+    );
+  }
+  if (deck.count < recommendedCommanderDeckSize) {
+    if (removeRowId != null) {
+      throw const FormatException('Troca não necessária neste deck.');
+    }
+    return deck.changeCard(incoming, 1);
+  }
+  final eligible = replacementCards(deck, incoming);
+  DeckCard? selected;
+  for (final row in eligible) {
+    if (row.id == removeRowId) {
+      selected = row;
+      break;
+    }
+  }
+  if (selected == null) {
+    throw const FormatException('Escolha uma carta principal para substituir.');
+  }
+  final next = deck.changeCard(selected.card, -1).changeCard(incoming, 1);
+  if (next.count != deck.count || next.commanderRowId != deck.commanderRowId) {
+    throw const FormatException(
+      'Não foi possível preservar o deck durante a troca.',
+    );
+  }
+  return LocalDeck(
+    id: deck.id,
+    name: deck.name,
+    revision: deck.revision + 1,
+    commanderRowId: deck.commanderRowId,
+    cards: next.cards,
+    sideboard: deck.sideboard,
+  );
+}
+
+List<DeckCard> replacementCards(LocalDeck deck, MesaCardArt incoming) => [
+  for (final row in deck.cards)
+    if (row.id != deck.commanderRowId && row.key != deckCatalogKey(incoming))
+      row,
+];

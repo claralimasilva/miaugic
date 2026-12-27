@@ -41,7 +41,7 @@ class DeckCard {
     final metadata = card.oracleMetadata;
     final type = card.typeLine;
     if (metadata == null || type == null) return null;
-    return autoCardRoles({...metadata.toJson(), 'type_line': type});
+    return autoCardRolesV2({...metadata.toJson(), 'type_line': type});
   }
 
   Map<String, Object> toJson() => {
@@ -213,6 +213,29 @@ class LocalDeck {
       commanderRowId: commanderRowId,
       cards: cards,
       sideboard: list,
+    );
+  }
+
+  /// Remove whole, explicitly selected rows in one new revision. The
+  /// commander is protected even if a caller supplies its ID.
+  LocalDeck removeRows(Set<String> rowIds) {
+    if (rowIds.isEmpty) return this;
+    final available = {
+      ...cards.map((row) => row.id),
+      ...sideboard.map((row) => row.id),
+    };
+    if (rowIds.contains(commanderRowId) || !available.containsAll(rowIds)) {
+      throw const FormatException(
+        'Seleção de cartas inválida ou inclui o comandante.',
+      );
+    }
+    return LocalDeck(
+      id: id,
+      name: name,
+      revision: revision + 1,
+      commanderRowId: commanderRowId,
+      cards: cards.where((row) => !rowIds.contains(row.id)).toList(),
+      sideboard: sideboard.where((row) => !rowIds.contains(row.id)).toList(),
     );
   }
 

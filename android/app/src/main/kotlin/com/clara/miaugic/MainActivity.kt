@@ -14,6 +14,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val rulesTranslation = RulesTranslation()
     private val apkUpdate = ApkUpdate(this)
+    private val cardClipboard = CardClipboard(this)
     private var accountChannel: MethodChannel? = null
     private var pendingAccountCallback: String? = null
 
@@ -32,6 +33,7 @@ class MainActivity : FlutterActivity() {
         )
         resultsBackup.attach(flutterEngine)
         apkUpdate.attach(flutterEngine)
+        cardClipboard.attach(flutterEngine)
         rulesTranslation.attach(flutterEngine)
         acceptAccountCallback(intent)
         accountChannel = MethodChannel(
@@ -76,6 +78,7 @@ class MainActivity : FlutterActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         apkUpdate.detach()
+        cardClipboard.detach()
         rulesTranslation.detach()
         resultsBackup.detach()
         accountChannel?.setMethodCallHandler(null)

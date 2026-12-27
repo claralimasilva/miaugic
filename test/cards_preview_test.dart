@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/card_favorites.dart';
 import 'package:miaugic/cards_page.dart';
 import 'package:miaugic/mesa_card_art.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -127,6 +128,93 @@ void main() {
     await tester.pumpAndSettle();
     expect(dialog, findsNothing);
     expect(enlarge, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('favorites reuse the real thumbnail and enlarged preview', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const crop = 'https://cards.scryfall.io/art_crop/front/a/b/$_id.jpg';
+    final saved = MesaCardArt.fromJson({
+      'name': 'Raio',
+      'catalogName': 'Lightning Bolt',
+      'artist': 'Fixture',
+      'typeLine': 'Instant',
+      'source': 'https://scryfall.com/card/m10/146/lightning-bolt',
+      'image': crop,
+      'cardThumbnail': _thumb,
+      'cardPreview': _normal,
+    })!;
+    final legacy = MesaCardArt.fromJson({
+      'name': 'Floresta',
+      'artist': 'Fixture',
+      'typeLine': 'Basic Land — Forest',
+      'source': 'https://scryfall.com/card/m10/248/forest',
+      'image': crop,
+    })!;
+    expect(await CardFavorites.save([saved, legacy]), isTrue);
+    var requests = 0;
+    var quotes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MiaugicCardsPage(
+            search: MesaArtSearch(
+              get: (_, _) async {
+                requests++;
+                return _catalog();
+              },
+            ),
+            open: (_) async => true,
+            ligaPrice: (_) async {
+              quotes++;
+              return null;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Favoritos'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Instantâneas'));
+    await tester.pumpAndSettle();
+    final enlarge = find.byTooltip('Ampliar carta: Raio');
+    final thumbnail = tester.widget<Image>(
+      find.descendant(of: enlarge, matching: find.byType(Image)),
+    );
+    expect((thumbnail.image as NetworkImage).url, _thumb);
+    expect(find.byTooltip('Ampliar arte: Floresta'), findsNothing);
+    expect(find.byTooltip('Remover dos favoritos'), findsOneWidget);
+
+    await tester.tap(enlarge);
+    await tester.pumpAndSettle();
+    final preview = tester.widget<Image>(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(Image)),
+    );
+    expect((preview.image as NetworkImage).url, _normal);
+    await tester.tap(find.byTooltip('Fechar prévia'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Terrenos'));
+    await tester.pumpAndSettle();
+    final oldArt = find.byTooltip('Ampliar arte: Floresta');
+    expect(oldArt, findsOneWidget);
+    final oldImage = tester.widget<Image>(
+      find.descendant(of: oldArt, matching: find.byType(Image)),
+    );
+    expect((oldImage.image as NetworkImage).url, crop);
+    await tester.tap(oldArt);
+    await tester.pumpAndSettle();
+    final oldPreview = tester.widget<Image>(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(Image)),
+    );
+    expect((oldPreview.image as NetworkImage).url, crop);
+    expect(requests, 0);
+    expect(quotes, 0);
+    expect((await CardFavorites.load()).length, 2);
     expect(tester.takeException(), isNull);
   });
 }
