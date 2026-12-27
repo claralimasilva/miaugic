@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' as rendering show ScrollCacheExtent;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -934,7 +935,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       final commander = deck.commander;
       return CustomScrollView(
         key: PageStorageKey<String>('deck-grid-${deck.id}'),
-        cacheExtent: 0,
+        scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(0),
         slivers: [
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),

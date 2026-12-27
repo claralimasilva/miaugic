@@ -118,8 +118,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     } on MesaArtSearchProblem catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'Não foi possível consultar o comandante.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -160,8 +161,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     } on MesaArtSearchProblem catch (error) {
       if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'Não foi possível carregar esta página.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
