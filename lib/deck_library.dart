@@ -35,7 +35,7 @@ class DeckCard {
     this.alternateArt,
     this.owned,
     this.note,
-  );
+  });
   final String id;
   final MesaCardArt card;
   final int quantity;
