@@ -160,7 +160,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       if (mounted) {
         setState(() {
           _decks = List.unmodifiable(next);
-          _selected = select ?? _selected;
+          final selected = select ?? _selected;
+          _selected = next.any((deck) => deck.id == selected) ? selected : null;
         });
       }
     } on DeckSaveUncertain {
@@ -220,6 +221,46 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       return;
     }
     await _replace(deck.rename(name));
+  }
+
+  Future<void> _deleteDeck(LocalDeck deck) async {
+    bool unchanged() =>
+        mounted &&
+        !_busy &&
+        !_loadFailed &&
+        _decks.any((item) => identical(item, deck));
+    if (!unchanged()) return;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Excluir deck?'),
+        content: Text(
+          'Excluir "${deck.name}" e todas as cartas e anotações deste deck? '
+          'Os outros decks serão mantidos.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('Excluir deck'),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !unchanged()) return;
+    await _commit(_decks.where((item) => item.id != deck.id).toList());
+    if (!mounted || _loadFailed || _decks.any((item) => item.id == deck.id)) {
+      return;
+    }
+    _message('Deck excluído.');
   }
 
   Future<void> _replace(LocalDeck deck) => _commit([
@@ -1016,7 +1057,19 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   '${item.count} ${item.count == 1 ? 'carta' : 'cartas'}'
                   '${item.sideboardCount == 0 ? '' : ' · Reserva: ${item.sideboardCount}'}',
                 ),
-                trailing: const Icon(Icons.chevron_right),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      key: ValueKey('delete-deck-${item.id}'),
+                      tooltip: 'Excluir deck ${item.name}',
+                      color: Theme.of(context).colorScheme.error,
+                      onPressed: _busy ? null : () => _deleteDeck(item),
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                    const Icon(Icons.chevron_right),
+                  ],
+                ),
                 onTap: _busy ? null : () => setState(() => _selected = item.id),
               ),
             ),
@@ -1071,6 +1124,15 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         onPressed: _busy ? null : () => _rename(deck),
         icon: const Icon(Icons.edit_outlined),
         label: const Text('Renomear deck'),
+      ),
+      OutlinedButton.icon(
+        key: const Key('deck-delete-open'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Theme.of(context).colorScheme.error,
+        ),
+        onPressed: _busy ? null : () => _deleteDeck(deck),
+        icon: const Icon(Icons.delete_outline),
+        label: const Text('Excluir deck'),
       ),
       OutlinedButton.icon(
         key: const Key('deck-analysis-open'),
