@@ -216,6 +216,25 @@ class LocalDeck {
     );
   }
 
+  /// Remove whole, explicitly selected rows in one new revision. The
+  /// commander is protected even if a caller supplies its ID.
+  LocalDeck removeRows(Set<String> rowIds) {
+    if (rowIds.isEmpty) return this;
+    final available = {...cards.map((row) => row.id), ...sideboard.map((row) => row.id)};
+    if (rowIds.contains(commanderRowId) ||
+        !available.containsAll(rowIds)) {
+      throw const FormatException('Seleção de cartas inválida ou inclui o comandante.');
+    }
+    return LocalDeck(
+      id: id,
+      name: name,
+      revision: revision + 1,
+      commanderRowId: commanderRowId,
+      cards: cards.where((row) => !rowIds.contains(row.id)).toList(),
+      sideboard: sideboard.where((row) => !rowIds.contains(row.id)).toList(),
+    );
+  }
+
   LocalDeck chooseArt(String rowId, MesaCardArt? alternate) {
     final main = cards.any((row) => row.id == rowId);
     final source = main ? cards : sideboard;

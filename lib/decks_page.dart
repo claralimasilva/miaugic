@@ -243,6 +243,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (!_isCurrent(deck)) return;
     try {
       if (delta < 0) {
+        final commander = deck.commander;
+        if (commander != null &&
+            commander.key == deckCatalogKey(card) &&
+            commander.quantity == 1) {
+          _message('Tire a carta da função de comandante antes de removê-la.');
+          return;
+        }
         await _replace(deck.changeCard(card, delta));
         return;
       }
@@ -321,6 +328,109 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       if (!identical(next, deck)) await _replace(next);
     } on FormatException catch (error) {
       _message(error.message);
+    }
+  }
+
+  bool _canRemove(LocalDeck deck, DeckCard row) =>
+      deck.commanderRowId != row.id;
+
+  Future<void> _chooseRowsToRemove(LocalDeck deck) async {
+    if (!_isCurrent(deck)) return;
+    final selection = await showDialog<Set<String>>(
+      context: context,
+      builder: (_) => _DeckRemoveSelection(
+        deck: deck,
+        rows: _sortedRows(deck.cards),
+        reserve: _sortedRows(deck.sideboard),
+      ),
+    );
+    if (selection != null) await _removeRows(deck, selection);
+  }
+
+  Future<void> _removeRows(LocalDeck deck, Set<String> selection) async {
+    if (!_isCurrent(deck) || selection.isEmpty) return;
+    final LocalDeck next;
+    try {
+      next = deck.removeRows(selection);
+    } on FormatException catch (error) {
+      _message(error.message);
+      return;
+    }
+    final removed = [...deck.cards, ...deck.sideboard]
+        .where((row) => selection.contains(row.id))
+        .toList();
+    final copies = removed.fold(0, (sum, row) => sum + row.quantity);
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remover cartas?'),
+        content: Text(
+          'Remover ${removed.length} ${removed.length == 1 ? 'carta' : 'cartas'} '
+          '($copies ${copies == 1 ? 'cópia' : 'cópias'}) do deck e da reserva? '
+          'O comandante será mantido.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('Remover'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !_isCurrent(deck)) return;
+    await _replace(next);
+    // The save must have been confirmed, not just optimistic.
+    if (!mounted || !_isCurrent(next) || !identical(_deck, next)) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('$copies ${copies == 1 ? 'cópia removida' : 'cópias removidas'}.'),
+          action: SnackBarAction(
+            label: 'Desfazer',
+            onPressed: () => _undoRemoval(deck, next),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _undoRemoval(LocalDeck before, LocalDeck after) async {
+    if (!_isCurrent(after) || !identical(_deck, after)) {
+      _message('O deck mudou. A remoção não pode mais ser desfeita.');
+      return;
+    }
+    // Restore only this immediately preceding edit, at a new revision.
+    // DeckLibrary.save still compares the full persisted library.
+    await _replace(
+      LocalDeck(
+        id: after.id,
+        name: before.name,
+        revision: after.revision + 1,
+        commanderRowId: before.commanderRowId,
+        cards: before.cards,
+        sideboard: before.sideboard,
+      ),
+    );
+  }
+
+  Future<void> _openLigaCard(MesaCardArt card) async {
+    final open = widget.open;
+    if (open == null) return;
+    try {
+      if (!await open(ligaMagicCardUrl(card.catalogName))) {
+        _message('Não foi possível abrir a LigaMagic.');
+      }
+    } catch (_) {
+      _message('Não foi possível abrir a LigaMagic.');
     }
   }
 
@@ -407,7 +517,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                       children: [
                         IconButton(
                           tooltip: 'Remover uma cópia de ${row.card.name}',
-                          onPressed: locked
+                          onPressed: locked ||
+                                  (!_canRemove(live, row) && row.quantity == 1)
                               ? null
                               : () => edit(
                                   () => reserve
@@ -460,6 +571,21 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         ),
                       ],
                     ),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(dialogContext).colorScheme.error,
+                      ),
+                      onPressed: locked || !_canRemove(live, row)
+                          ? null
+                          : () async {
+                              Navigator.pop(dialogContext);
+                              await _removeRows(live, {row.id});
+                            },
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Remover todas as cópias'),
+                    ),
+                    if (!_canRemove(live, row))
+                      const Text('Tire a carta da função de comandante antes de removê-la.'),
                     const SizedBox(height: 8),
                     const Text('Preços da carta original'),
                     LayoutBuilder(
@@ -512,7 +638,15 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         );
                       },
                     ),
+                    OutlinedButton.icon(
+                      onPressed: locked || open == null
+                          ? null
+                          : () => _openLigaCard(row.card),
+                      icon: const Icon(Icons.open_in_new),
+                      label: const Text('Ver na LigaMagic'),
+                    ),
                     const Text(
+                      'O link abre a carta original pelo nome; escolha a edição no site. '
                       'Consulte cada fonte quando quiser. Nenhum preço é estimado aqui.',
                     ),
                   ],
@@ -578,7 +712,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             children: [
               IconButton(
                 tooltip: 'Remover uma cópia de ${row.card.name}',
-                onPressed: _busy
+                onPressed: _busy ||
+                        (!_canRemove(deck, row) && row.quantity == 1)
                     ? null
                     : () => reserve
                           ? _changeReserve(deck, row, -1)
@@ -594,6 +729,14 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                           ? _changeReserve(deck, row, 1)
                           : _change(deck, row.card, 1),
                 icon: const Icon(Icons.add_circle_outline),
+              ),
+              IconButton(
+                tooltip: 'Remover todas as cópias de ${row.card.name}',
+                color: Theme.of(context).colorScheme.error,
+                onPressed: _busy || !_canRemove(deck, row)
+                    ? null
+                    : () => _removeRows(deck, {row.id}),
+                icon: const Icon(Icons.delete_outline),
               ),
               if (!reserve)
                 TextButton(
@@ -725,6 +868,19 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         onPressed: _busy ? null : _import,
         icon: const Icon(Icons.content_paste),
         label: const Text('Importar novo deck'),
+      ),
+      OutlinedButton.icon(
+        key: const Key('deck-remove-selection'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Theme.of(context).colorScheme.error,
+        ),
+        onPressed: _busy ||
+                (deck.cards.every((row) => !_canRemove(deck, row)) &&
+                    deck.sideboard.isEmpty)
+            ? null
+            : () => _chooseRowsToRemove(deck),
+        icon: const Icon(Icons.delete_outline),
+        label: const Text('Remover cartas'),
       ),
       OutlinedButton.icon(
         onPressed: _busy ? null : () => _rename(deck),
@@ -1206,6 +1362,76 @@ Widget _deckArtPreview(
         child: Icon(Icons.broken_image_outlined),
       ),
     );
+
+class _DeckRemoveSelection extends StatefulWidget {
+  const _DeckRemoveSelection({
+    required this.deck,
+    required this.rows,
+    required this.reserve,
+  });
+
+  final LocalDeck deck;
+  final List<DeckCard> rows;
+  final List<DeckCard> reserve;
+
+  @override
+  State<_DeckRemoveSelection> createState() => _DeckRemoveSelectionState();
+}
+
+class _DeckRemoveSelectionState extends State<_DeckRemoveSelection> {
+  final _selected = <String>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = [
+      for (final row in widget.rows) (row, false),
+      for (final row in widget.reserve) (row, true),
+    ];
+    return AlertDialog(
+      title: const Text('Selecionar cartas'),
+      content: SizedBox(
+        width: 360,
+        height: (MediaQuery.sizeOf(context).height * .42).clamp(120.0, 360.0).toDouble(),
+        child: ListView.builder(
+          itemCount: entries.length,
+          itemBuilder: (_, index) {
+            final (row, reserve) = entries[index];
+            final commander = row.id == widget.deck.commanderRowId;
+            return CheckboxListTile(
+              key: ValueKey('deck-remove-row-${row.id}'),
+              title: Text(row.card.name),
+              subtitle: Text(
+                '${commander ? 'Comandante protegido' : reserve ? 'Reserva' : 'Deck'} · ×${row.quantity}',
+              ),
+              value: _selected.contains(row.id),
+              onChanged: commander
+                  ? null
+                  : (checked) => setState(() {
+                      if (checked == true) {
+                        _selected.add(row.id);
+                      } else {
+                        _selected.remove(row.id);
+                      }
+                    }),
+            );
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.pop(context, Set<String>.of(_selected)),
+          child: Text('Revisar remoção (${_selected.length})'),
+        ),
+      ],
+    );
+  }
+}
 
 class _DeckArtChoice {
   const _DeckArtChoice(this.art);

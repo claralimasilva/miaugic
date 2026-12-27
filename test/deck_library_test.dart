@@ -151,6 +151,114 @@ void main() {
     },
   );
 
+  test('bulk removes exact row IDs atomically and protects commander', () async {
+    final commander = DeckCard(newDeckId(), sample(), 1);
+    final removable = DeckCard(
+      newDeckId(),
+      anotherArt(oracleId: 'cd000000-0000-0000-0000-000000000001'),
+      3,
+    );
+    final reserve = DeckCard(newDeckId(), sample(), 2, alternateArt: anotherArt());
+    final deck = LocalDeck(
+      id: newDeckId(),
+      name: 'Remoção',
+      commanderRowId: commander.id,
+      cards: [commander, removable],
+      sideboard: [reserve],
+    );
+    await DeckLibrary.save([deck], expected: const []);
+    expect(() => deck.removeRows({commander.id, reserve.id}), throwsFormatException);
+    expect(() => deck.removeRows({newDeckId(), removable.id}), throwsFormatException);
+    expect(identical(deck.removeRows({}), deck), isTrue);
+    expect((await DeckLibrary.load()).single.toJson(), deck.toJson());
+    final next = deck.removeRows({removable.id, reserve.id});
+    expect(next.revision, deck.revision + 1);
+    expect(next.commanderRowId, commander.id);
+    expect(next.cards.single.toJson(), commander.toJson());
+    expect(next.sideboard, isEmpty);
+    expect(deck.count, 4);
+    expect(deck.sideboardCount, 2);
+    await DeckLibrary.save([next], expected: [deck]);
+    expect((await DeckLibrary.load()).single.toJson(), next.toJson());
+  });
+
+  testWidgets('bulk removal confirms, protects commander and undoes all rows', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(340, 820);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final commander = DeckCard(newDeckId(), sample(), 1);
+    final removable = DeckCard(
+      newDeckId(),
+      anotherArt(oracleId: 'cd000000-0000-0000-0000-000000000001'),
+      3,
+    );
+    final reserve = DeckCard(newDeckId(), sample(), 2, alternateArt: anotherArt());
+    final deck = LocalDeck(
+      id: newDeckId(),
+      name: 'Remoção em grupo',
+      commanderRowId: commander.id,
+      cards: [commander, removable],
+      sideboard: [reserve],
+    );
+    await DeckLibrary.save([deck], expected: const []);
+    var calls = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: MiaugicDecksPage(
+        search: MesaArtSearch(get: (_, _) async {
+          calls++;
+          return http.Response('', 500);
+        }),
+        artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(deck.name));
+    await tester.pumpAndSettle();
+    final select = find.byKey(const Key('deck-remove-selection'));
+    Future<void> openSelect() async {
+      await _tapDeckControl(tester, deck.id, select, delta: -160);
+      await tester.pumpAndSettle();
+    }
+    Finder checkbox(DeckCard row) => find.byKey(ValueKey('deck-remove-row-${row.id}'));
+    Future<void> selectRows() async {
+      expect(tester.widget<CheckboxListTile>(checkbox(commander)).onChanged, isNull);
+      await tester.ensureVisible(checkbox(removable));
+      await tester.tap(checkbox(removable).hitTestable());
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(checkbox(reserve));
+      await tester.tap(checkbox(reserve).hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Revisar remoção (2)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remover cartas?'), findsOneWidget);
+      expect(find.textContaining('5 cópias'), findsOneWidget);
+    }
+
+    await openSelect();
+    await selectRows();
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.load()).single.toJson(), deck.toJson());
+
+    await openSelect();
+    await selectRows();
+    await tester.tap(find.text('Remover'));
+    await tester.pumpAndSettle();
+    final removed = (await DeckLibrary.load()).single;
+    expect(removed.revision, deck.revision + 1);
+    expect(removed.cards.single.id, commander.id);
+    expect(removed.sideboard, isEmpty);
+    await tester.tap(find.text('Desfazer'));
+    await tester.pumpAndSettle();
+    final restored = (await DeckLibrary.load()).single;
+    expect(restored.revision, deck.revision + 2);
+    expect(restored.toJson(), {...deck.toJson(), 'revision': deck.revision + 2});
+    expect(calls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   test(
     'alternate art is separate, explicit, reversible and persisted',
     () async {
@@ -271,6 +379,7 @@ void main() {
     var artCalls = 0;
     var priceCalls = 0;
     var authorizationCalls = 0;
+    final opened = <Uri>[];
     final search = MesaArtSearch(
       get: (_, _) async {
         artCalls++;
@@ -290,7 +399,10 @@ void main() {
           body: MiaugicDecksPage(
             search: search,
             artPreviewBuilder: (card) => Text(card.artist),
-            open: (_) async => true,
+            open: (uri) async {
+              opened.add(uri);
+              return true;
+            },
             ligaPrice: (_) async {
               priceCalls++;
               return null;
@@ -311,6 +423,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('MYP Cards\nConsultar'), findsOneWidget);
     expect(find.text('LigaMagic\nConsultar'), findsOneWidget);
+    final direct = find.text('Ver na LigaMagic');
+    await tester.ensureVisible(direct);
+    await tester.pumpAndSettle();
+    await tester.tap(direct.hitTestable());
+    await tester.pumpAndSettle();
+    expect(opened.single.host, 'www.ligamagic.com.br');
+    expect(opened.single.queryParameters['card'], original.catalogName);
     expect(priceCalls, 0);
     expect(authorizationCalls, 0);
     await tester.tap(find.text('Fechar'));
@@ -1458,6 +1577,16 @@ void main() {
     await tester.pumpAndSettle();
     expect((await DeckLibrary.load()).single.name, 'Deck revisado');
     final remove = find.byTooltip('Remover uma cópia de Carta de teste');
+    await _revealDeckControl(tester, created.id, remove);
+    expect(
+      tester.widget<IconButton>(find.byWidgetPredicate(
+        (widget) => widget is IconButton &&
+            widget.tooltip == 'Remover uma cópia de Carta de teste',
+      )).onPressed,
+      isNull,
+    );
+    await _tapDeckControl(tester, created.id, find.text('Tirar comandante'));
+    await tester.pumpAndSettle();
     await _tapDeckControl(tester, created.id, remove);
     await tester.pumpAndSettle();
     final updated = (await DeckLibrary.load()).single;
