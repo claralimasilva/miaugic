@@ -473,7 +473,15 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 ),
                 FilledButton(
                   onPressed: valid
-                      ? () => Navigator.pop(dialogContext, quantity)
+                      ? () {
+                          final latest = int.tryParse(input.trim());
+                          if (latest == null ||
+                              latest < 0 ||
+                              latest > row.quantity) {
+                            return;
+                          }
+                          Navigator.pop(dialogContext, latest);
+                        }
                       : null,
                   child: const Text('Salvar quantidade'),
                 ),
@@ -2010,23 +2018,29 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
                   ),
           ),
         ];
+        // AlertDialog asks its contents for intrinsic dimensions. Choose
+        // the layout from the viewport, without an intrinsic LayoutBuilder.
+        final stacked = MediaQuery.sizeOf(dialogContext).width < 348;
         return AlertDialog(
           title: const Text('Comparar artes'),
           scrollable: true,
           content: SizedBox(
             width: 360,
-            child: LayoutBuilder(
-              builder: (_, bounds) => bounds.maxWidth < 220
-                  ? Column(mainAxisSize: MainAxisSize.min, children: panels)
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: panels[0]),
-                        const SizedBox(width: 8),
-                        Expanded(child: panels[1]),
-                      ],
-                    ),
-            ),
+            child: stacked
+                ? Column(
+                    key: const Key('deck-art-comparison-pair'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: panels,
+                  )
+                : Row(
+                    key: const Key('deck-art-comparison-pair'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: panels[0]),
+                      const SizedBox(width: 8),
+                      Expanded(child: panels[1]),
+                    ],
+                  ),
           ),
           actions: [
             TextButton(

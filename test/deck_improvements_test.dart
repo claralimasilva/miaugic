@@ -562,11 +562,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(candidate, findsOneWidget);
-      final budget = find.descendant(
-        of: find.byType(CustomScrollView),
-        matching: find.byType(TextField),
-      );
-      await tester.scrollUntilVisible(budget, -160, scrollable: resultsScroll);
+      await togglePrice();
+      final budget = price;
+      await Scrollable.ensureVisible(tester.element(budget), alignment: .5);
       await tester.pumpAndSettle();
       await tester.enterText(budget, '0,50');
       await tester.pumpAndSettle();

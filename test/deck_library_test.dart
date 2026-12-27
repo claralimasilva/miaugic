@@ -359,7 +359,14 @@ void main() {
     expect((await DeckLibrary.load()).single.cards.single.owned, 1);
     expect(find.text('1 de 3 cópias em mãos'), findsOneWidget);
     await tapDetail(owned);
-    await tester.enterText(find.byKey(const Key('deck-owned-quantity')), '3');
+    final quantity = find.byKey(const Key('deck-owned-quantity'));
+    await tester.enterText(quantity, '4');
+    await tester.tap(find.text('Salvar quantidade'));
+    await tester.pumpAndSettle();
+    expect(find.text('Quantidade inválida.'), findsOneWidget);
+    expect((await DeckLibrary.load()).single.cards.single.owned, 1);
+    await tester.enterText(quantity, '3');
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Salvar quantidade'));
     await tester.pumpAndSettle();
     expect(find.text('Tenho a carta'), findsOneWidget);
@@ -607,8 +614,27 @@ void main() {
     expect(find.text('Comparar artes'), findsOneWidget);
     expect(find.text('Arte em uso'), findsOneWidget);
     expect(find.text('Arte candidata'), findsOneWidget);
+    final pair = find.byKey(const Key('deck-art-comparison-pair'));
+    expect(tester.widget(pair), isA<Row>());
+    tester.view.physicalSize = const Size(320, 844);
+    await tester.pumpAndSettle();
+    expect(tester.widget(pair), isA<Column>());
+    expect(find.text('Arte em uso'), findsOneWidget);
+    expect(find.text('Arte candidata'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
     expect((await DeckLibrary.load()).single.cards.single.alternateArt, isNull);
-    await tester.tap(find.text('Usar arte').hitTestable());
+    final compareDialog = find.ancestor(
+      of: find.text('Comparar artes'),
+      matching: find.byType(AlertDialog),
+    );
+    final use = find.descendant(
+      of: compareDialog,
+      matching: find.widgetWithText(FilledButton, 'Usar arte'),
+    );
+    expect(use.hitTestable(), findsOneWidget);
+    await tester.tap(use.hitTestable());
     await tester.pumpAndSettle();
     final saved = (await DeckLibrary.load()).single.cards.single;
     expect(saved.card.source, original.source);
