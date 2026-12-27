@@ -1,0 +1,73 @@
+name: Miaugic disposable deck-art format
+
+on:
+  push:
+    branches: [nana/format-deck-art-dd70e4c3]
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    if: github.repository == 'claralimasilva/miaugic' && github.event.repository.id == 1502547691 && github.ref == 'refs/heads/nana/format-deck-art-dd70e4c3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify isolated input
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'dd70e4c3b88ee3880cce0603581ea4870f5c5582'
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)" = '.github/workflows/disposable-deck-art-format.yml'
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: false
+      - name: Resolve the locked package language versions
+        run: flutter pub get --enforce-lockfile
+      - name: Produce a verified formatter-only patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=all)"
+          paths=(lib/deck_library.dart lib/decks_page.dart test/deck_library_test.dart)
+          out="$RUNNER_TEMP/deck-art-format"
+          mkdir -p "$out"
+          {
+            printf 'input_commit=%s\n' "$(git rev-parse HEAD^)"
+            printf 'workflow_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'workflow_tree=%s\n' "$(git rev-parse HEAD^{tree})"
+            printf 'formatter='
+            dart --version 2>&1
+            for p in "${paths[@]}"; do
+              printf 'before %s %s\n' "$(git rev-parse "HEAD^:$p")" "$p"
+            done
+          } > "$out/metadata.txt"
+          flutter --version --machine > "$out/flutter-version.json"
+          dart format "${paths[@]}"
+          # Do not permit any unrelated tracked or nonignored file change.
+          python3 - <<'PY'
+          import subprocess
+          allowed = {b'lib/deck_library.dart', b'lib/decks_page.dart', b'test/deck_library_test.dart'}
+          status = subprocess.check_output(['git', 'status', '--porcelain=v1', '-z', '--untracked-files=all'])
+          for entry in status.split(b'\0'):
+              if entry and (not entry.startswith(b' M ') or entry[3:] not in allowed):
+                  raise SystemExit(f'unexpected change: {entry!r}')
+          PY
+          git diff --check
+          dart format --output=none --set-exit-if-changed "${paths[@]}"
+          for p in "${paths[@]}"; do
+            printf 'after %s %s\n' "$(git hash-object -- "$p")" "$p" >> "$out/metadata.txt"
+          done
+          git diff --no-ext-diff --no-textconv --full-index --binary HEAD -- "${paths[@]}" > "$out/format.patch"
+          (cd "$out" && sha256sum metadata.txt flutter-version.json format.patch > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miaugic-deck-art-format-dd70e4c3
+          path: ${{ runner.temp }}/deck-art-format/
+          if-no-files-found: error
+          retention-days: 3
