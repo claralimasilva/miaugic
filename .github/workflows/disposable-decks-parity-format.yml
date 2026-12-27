@@ -1,0 +1,73 @@
+name: Miaugic disposable decks parity format
+
+on:
+  push:
+    branches: [nana/format-decks-parity-852504a0]
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    if: github.repository == 'claralimasilva/miaugic' && github.event.repository.id == 1502547691 && github.ref == 'refs/heads/nana/format-decks-parity-852504a0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify isolated input
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '852504a0a6c55b28ef99303d0df00ba5ee562431'
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)" = '.github/workflows/disposable-decks-parity-format.yml'
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: false
+      - name: Resolve the locked package language versions
+        run: flutter pub get --enforce-lockfile
+      - name: Produce a verified formatter-only patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=all)"
+          paths=(lib/deck_library.dart lib/deck_recommendation_plan.dart lib/deck_improvements_panel.dart lib/decks_page.dart lib/mesa_card_art.dart lib/myp_cards_popup.dart test/deck_library_test.dart test/deck_improvements_test.dart test/deck_recommendation_plan_test.dart test/deck_row_annotations_test.dart test/myp_cards_popup_test.dart)
+          out="$RUNNER_TEMP/decks-parity-format"
+          mkdir -p "$out"
+          {
+            printf 'input_commit=%s\n' "$(git rev-parse HEAD^)"
+            printf 'workflow_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'workflow_tree=%s\n' "$(git rev-parse HEAD^{tree})"
+            printf 'formatter='
+            dart --version 2>&1
+            for p in "${paths[@]}"; do
+              printf 'before %s %s\n' "$(git rev-parse "HEAD^:$p")" "$p"
+            done
+          } > "$out/metadata.txt"
+          flutter --version --machine > "$out/flutter-version.json"
+          dart format "${paths[@]}"
+          # Do not permit any unrelated tracked or nonignored file change.
+          python3 - <<'PY'
+          import subprocess
+          allowed = {b'lib/deck_library.dart', b'lib/deck_recommendation_plan.dart', b'lib/deck_improvements_panel.dart', b'lib/decks_page.dart', b'lib/mesa_card_art.dart', b'lib/myp_cards_popup.dart', b'test/deck_library_test.dart', b'test/deck_improvements_test.dart', b'test/deck_recommendation_plan_test.dart', b'test/deck_row_annotations_test.dart', b'test/myp_cards_popup_test.dart'}
+          status = subprocess.check_output(['git', 'status', '--porcelain=v1', '-z', '--untracked-files=all'])
+          for entry in status.split(b'\0'):
+              if entry and (not entry.startswith(b' M ') or entry[3:] not in allowed):
+                  raise SystemExit(f'unexpected change: {entry!r}')
+          PY
+          git diff --check
+          dart format --output=none --set-exit-if-changed "${paths[@]}"
+          for p in "${paths[@]}"; do
+            printf 'after %s %s\n' "$(git hash-object -- "$p")" "$p" >> "$out/metadata.txt"
+          done
+          git diff --no-ext-diff --no-textconv --full-index --binary HEAD -- "${paths[@]}" > "$out/format.patch"
+          (cd "$out" && sha256sum metadata.txt flutter-version.json format.patch > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miaugic-decks-parity-format-852504a0
+          path: ${{ runner.temp }}/decks-parity-format/
+          if-no-files-found: error
+          retention-days: 3
