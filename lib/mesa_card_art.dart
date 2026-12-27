@@ -702,11 +702,19 @@ class MesaArtSearch {
   /// Never follow next_page URLs received from the catalog.
   Future<MesaImprovementPage> improvementPage({
     required List<String> commanderColors,
-    required MesaImprovementCue cue,
+    MesaImprovementCue? cue,
+    List<MesaImprovementCue>? cues,
     required int page,
   }) async {
     const symbols = ['W', 'U', 'B', 'R', 'G'];
-    if (commanderColors.any((color) => !symbols.contains(color)) ||
+    if ((cue == null) == (cues == null)) {
+      throw const MesaArtSearchProblem('Filtro de melhorias inválido.');
+    }
+    final selected = cues ?? [cue!];
+    if (selected.isEmpty ||
+        selected.length > MesaImprovementCue.values.length ||
+        selected.toSet().length != selected.length ||
+        commanderColors.any((color) => !symbols.contains(color)) ||
         commanderColors.toSet().length != commanderColors.length ||
         page < 1 ||
         page > 500) {
@@ -714,7 +722,8 @@ class MesaArtSearch {
     }
     final colors = symbols.where(commanderColors.contains).join();
     final identity = colors.isEmpty ? 'c' : colors.toLowerCase();
-    final key = '$identity:${cue.name}:$page';
+    final names = selected.map((item) => item.name).toList()..sort();
+    final key = '$identity:${names.join('+')}:$page';
     final now = _now();
     final cached = _improvementCache.remove(key);
     if (cached != null &&
@@ -728,7 +737,10 @@ class MesaArtSearch {
     if (_nextRequest?.isAfter(now) ?? false) {
       throw const MesaArtSearchProblem('Aguarde antes de buscar novamente.');
     }
-    final terms = cue.terms.map((term) => 'fo:"$term"').join(' OR ');
+    final allowedTerms = {
+      for (final item in selected) ...item.terms,
+    }.toList()..sort();
+    final terms = allowedTerms.map((term) => 'fo:"$term"').join(' OR ');
     final uri = Uri.https('api.scryfall.com', '/cards/search', {
       'q': 'commander:$identity legal:edh lang:en ($terms) order:edhrec',
       'unique': 'cards',

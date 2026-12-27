@@ -7,7 +7,7 @@ const _mypName = 'MYP Cards';
 final _widgetBuilderPage = Uri.https('mypcards.com', '/incorporar');
 final _productId = RegExp(r'^[1-9][0-9]{0,9}$');
 final _officialProduct = RegExp(
-  r'^https://mypcards\.com/magic/produto/([1-9][0-9]{0,9})/'
+  r'^https://mypcards\.com/(?:magic|outros)/produto/([1-9][0-9]{0,9})/'
   r'([a-z0-9]+(?:-[a-z0-9]+)*)/?$',
 );
 
@@ -87,6 +87,7 @@ class _MypCardsPopup extends StatefulWidget {
 class _MypCardsPopupState extends State<_MypCardsPopup> {
   late MypCardProduct? _product = _confirmedProduct(widget.card);
   bool _editing = false;
+  bool _manualProduct = false;
   String? _inputError;
   String? _openError;
   final _input = TextEditingController();
@@ -105,6 +106,7 @@ class _MypCardsPopupState extends State<_MypCardsPopup> {
           : null;
       if (product != null) {
         _editing = false;
+        _manualProduct = true;
         _product = product;
       }
     });
@@ -169,6 +171,10 @@ class _MypCardsPopupState extends State<_MypCardsPopup> {
                 child: const Text('Procurar edição no MYP Cards'),
               ),
             ] else ...[
+              if (_manualProduct)
+                const Text(
+                  'Edição informada por você; confira a carta no MYP Cards.',
+                ),
               ClipRRect(
                 borderRadius: BorderRadius.circular(14),
                 child: ColoredBox(

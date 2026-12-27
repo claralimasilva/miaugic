@@ -63,3 +63,35 @@ A aba Decks mantém a impressão original, a identidade Oracle, quantidade, coma
 Outras artes consultam explicitamente o mesmo endpoint Scryfall de busca, usando `unique=prints`, o cache e limites existentes (até oito resultados da primeira resposta, PT/EN); só aceita candidatos com Oracle ID igual ao da carta. Não pesquisa obras sem identidade confirmada ou toda a biblioteca. A visualização por setas não modifica os dados até confirmação. Sem paginação de todas as artes nesta etapa.
 
 Os detalhes mostram dois controles compactos sob as informações da carta. MYP abre o popup oficial já existente e LigaMagic reutiliza a consulta autorizada de menor edição, ou o link quando indisponível. Não muda o preço de referência ao escolher uma arte; o cadastro da impressão original permanece. A aba Decks não armazena nem inventa preços inline; os valores e limitações permanecem nos respectivos popups, sem consulta automática na lista ou ao abrir detalhes. A autorização e o serviço Liga existentes continuam responsáveis por acesso e cache. Sem sincronização Conta Miau, novos fornecedores ou credenciais.
+
+
+## Coleção e comentário por ficha (schema local 4)
+
+A quantidade possuída (`owned`) e o comentário (`note`) seguem os nomes e
+limites do contrato portátil candidato Miau SDK #14, mas são **somente locais**.
+A ausência nos documentos 1/2/3 permanece indeterminada (`null` no modelo,
+campo omitido no JSON). Zero possuído e comentário vazio são escolhas
+explícitas. Não se deduz propriedade a partir da quantidade no deck.
+O schema 4 é usado quando qualquer ficha possui algum dos dois campos; a
+leitura exige o schema correspondente e rejeita dados inválidos sem truncar.
+A versão anterior rejeita schema 4: seu carregamento sinaliza erro e bloqueia
+edições, e a comparação de gravação recusa documentos que não pode decodificar.
+Não deve converter à força nem regravar vazio. Remover a última ficha com
+metadados pode produzir um documento de schema anterior sem perda de ficha
+remanescente; desfazer restaura o snapshot integral e uma nova revisão.
+
+`owned` é inteiro entre zero e a quantidade da ficha. Diminuir quantidade
+limita propriedade explícita ao número restante; aumentar não marca novas
+cópias como possuídas. `note` aceita texto simples (incluindo quebra de linha,
+emoji e tabulação), até 4000 unidades UTF-16, normaliza CR/CRLF na edição e
+rejeita caracteres de controle e UTF-16 malformado. Nenhum comentário é HTML
+executável, enviado a APIs ou usado para sugestões. A edição usa UUID da ficha
+e distingue principal/comandante/reserva; não muda impressão, arte alternativa,
+identidade ou quantidade. Uma edição idêntica não avança a revisão.
+
+A persistência JSON local inclui os campos e mantém o mesmo mecanismo de
+comparação/readback, não CAS remoto. Importar TXT cria outro deck; listas TXT
+não representam coleção nem comentários, e não substituem fichas existentes.
+Este modelo não lê o data.json do Obsidian, não ativa Conta Miau, não cria
+sincronização, não altera o contrato de transporte e não afirma paridade
+portátil entre clientes.

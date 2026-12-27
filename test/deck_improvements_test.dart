@@ -299,6 +299,59 @@ void main() {
     },
   );
 
+  test('multi-category catalog search is one bounded cached OR query', () async {
+    final requests = <Uri>[];
+    final catalog = MesaArtSearch(
+      now: () => DateTime.utc(2026),
+      get: (uri, _) async {
+        requests.add(uri);
+        return _page([
+          _raw(4, oracle: 'Create a token.'),
+          _raw(5),
+          _raw(6, legality: 'banned'),
+          _raw(7, colors: ['R']),
+        ], false);
+      },
+    );
+    final first = await catalog.improvementPage(
+      commanderColors: ['U'],
+      cues: [MesaImprovementCue.draw, MesaImprovementCue.tokens],
+      page: 1,
+    );
+    expect(requests, hasLength(1));
+    expect(requests.single.host, 'api.scryfall.com');
+    expect(
+      requests.single.queryParameters['q'],
+      contains('commander:u legal:edh'),
+    );
+    expect(
+      requests.single.queryParameters['q'],
+      contains('fo:"draw" OR fo:"token"'),
+    );
+    expect(first.cards.map((item) => item.card.oracleId), [_id(4), _id(5)]);
+    final cached = await catalog.improvementPage(
+      commanderColors: ['U'],
+      cues: [MesaImprovementCue.tokens, MesaImprovementCue.draw],
+      page: 1,
+    );
+    expect(cached, same(first));
+    expect(requests, hasLength(1));
+    for (final invalid in [
+      <MesaImprovementCue>[],
+      [MesaImprovementCue.draw, MesaImprovementCue.draw],
+    ]) {
+      await expectLater(
+        catalog.improvementPage(
+          commanderColors: ['U'],
+          cues: invalid,
+          page: 1,
+        ),
+        throwsA(isA<MesaArtSearchProblem>()),
+      );
+    }
+    expect(requests, hasLength(1));
+  });
+
   test('one explicit replacement preserves commander, reserve and total', () {
     final full = _fixture(mainCopies: 99);
     final candidate = _card(4);
@@ -443,6 +496,37 @@ void main() {
         ),
       );
       expect(resultsScroll, findsOneWidget);
+      final category = find.byKey(
+        const ValueKey('deck-improvement-category-recommended'),
+      );
+      expect(
+        tester.widget<DropdownButtonFormField<String>>(category).initialValue,
+        'recommended',
+      );
+      expect(find.text('Recomendadas para este deck'), findsOneWidget);
+      final toggle = find.byKey(const Key('deck-improvement-limit-price'));
+      final price = find.byKey(const Key('deck-improvement-price'));
+      Future<void> togglePrice() async {
+        await Scrollable.ensureVisible(tester.element(toggle), alignment: .5);
+        await tester.pumpAndSettle();
+        final control = find.descendant(
+          of: toggle,
+          matching: find.byType(Checkbox),
+        );
+        await tester.tap(control.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      expect(price, findsNothing);
+      await togglePrice();
+      expect(price, findsOneWidget);
+      await Scrollable.ensureVisible(tester.element(price), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.enterText(price, '0,50');
+      await tester.pumpAndSettle();
+      await togglePrice();
+      expect(price, findsNothing);
+      expect(calls, 0);
       final searchButton = find.text('Buscar melhorias');
       await tester.scrollUntilVisible(
         searchButton,
@@ -453,6 +537,19 @@ void main() {
       expect(searchButton.hitTestable(), findsOneWidget);
       await tester.tap(searchButton.hitTestable());
       await tester.pumpAndSettle();
+      expect(calls, 1);
+      await togglePrice();
+      expect(tester.widget<TextField>(price).controller!.text, '0,50');
+      expect(
+        find.text('0 sugestões das 1 páginas consultadas.'),
+        findsOneWidget,
+      );
+      await togglePrice();
+      expect(price, findsNothing);
+      expect(
+        find.text('1 sugestões das 1 páginas consultadas.'),
+        findsOneWidget,
+      );
       expect(calls, 1);
       final candidate = find.byKey(ValueKey('deck-improvement-${_id(4)}'));
       await tester.scrollUntilVisible(

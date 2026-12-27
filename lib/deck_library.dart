@@ -28,11 +28,47 @@ String deckCatalogKey(MesaCardArt card) =>
     card.oracleId == null ? deckPrintingKey(card) : 'oracle:${card.oracleId}';
 
 class DeckCard {
-  const DeckCard(this.id, this.card, this.quantity, {this.alternateArt});
+  const DeckCard(
+    this.id,
+    this.card,
+    this.quantity, {
+    this.alternateArt,
+    this.owned,
+    this.note,
+  );
   final String id;
   final MesaCardArt card;
   final int quantity;
   final MesaCardArt? alternateArt;
+  // Null preserves the absence of collection/note data in legacy documents.
+  // Explicit zero and empty text are distinct local choices.
+  final int? owned;
+  final String? note;
+  static const maxNoteLength = 4000;
+
+  static String validateNote(String value) {
+    if (value.length > maxNoteLength) {
+      throw const FormatException('Comentário de até 4000 caracteres.');
+    }
+    final normalized = value.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final units = normalized.codeUnits;
+    for (var i = 0; i < units.length; i++) {
+      final code = units[i];
+      if ((code < 32 && code != 9 && code != 10) ||
+          (code >= 127 && code <= 159)) {
+        throw const FormatException('Comentário contém caracteres inválidos.');
+      }
+      if (code >= 0xd800 && code <= 0xdbff) {
+        if (++i >= units.length || units[i] < 0xdc00 || units[i] > 0xdfff) {
+          throw const FormatException('Comentário contém caracteres inválidos.');
+        }
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        throw const FormatException('Comentário contém caracteres inválidos.');
+      }
+    }
+    return normalized;
+  }
+
   MesaCardArt get displayedArt => alternateArt ?? card;
   String get key => deckCatalogKey(card);
 
@@ -51,6 +87,8 @@ class DeckCard {
     'card': card.toJson(),
     'quantity': quantity,
     if (alternateArt case final art?) 'alternateArt': art.toJson(),
+    if (owned case final value?) 'owned': value,
+    if (note case final value?) 'note': value,
   };
 
   static bool canUseAlternate(MesaCardArt original, MesaCardArt art) =>
@@ -80,7 +118,24 @@ class DeckCard {
             (alternate == null || !canUseAlternate(card, alternate))) {
           throw const FormatException('Arte alternativa inválida.');
         }
-        return DeckCard(id, card, quantity, alternateArt: alternate);
+        final owned = map['owned'];
+        if (map.containsKey('owned') &&
+            (owned is! int || owned < 0 || owned > quantity)) {
+          throw const FormatException('Quantidade possuída inválida.');
+        }
+        final note = map['note'];
+        if (map.containsKey('note') &&
+            (note is! String || validateNote(note) != note)) {
+          throw const FormatException('Comentário inválido.');
+        }
+        return DeckCard(
+          id,
+          card,
+          quantity,
+          alternateArt: alternate,
+          owned: owned as int?,
+          note: note as String?,
+        );
       }
     }
     throw const FormatException('Carta inválida no deck.');
@@ -169,6 +224,8 @@ class LocalDeck {
           enriched,
           quantity,
           alternateArt: row.alternateArt,
+          owned: row.owned == null ? null : min(row.owned!, quantity),
+          note: row.note,
         );
       }
     }
@@ -204,6 +261,8 @@ class LocalDeck {
         current.card,
         quantity,
         alternateArt: current.alternateArt,
+        owned: current.owned == null ? null : min(current.owned!, quantity),
+        note: current.note,
       );
     }
     return LocalDeck(
@@ -255,6 +314,8 @@ class LocalDeck {
       row.card,
       row.quantity,
       alternateArt: alternate,
+      owned: row.owned,
+      note: row.note,
     );
     return LocalDeck(
       id: id,
@@ -265,6 +326,54 @@ class LocalDeck {
       commanderRowId: commanderRowId,
     );
   }
+
+  LocalDeck _editRow(String rowId, DeckCard Function(DeckCard) edit) {
+    final main = cards.any((row) => row.id == rowId);
+    final source = main ? cards : sideboard;
+    final index = source.indexWhere((row) => row.id == rowId);
+    if (index < 0) throw const FormatException('Carta indisponível.');
+    final row = source[index];
+    final updated = edit(row);
+    if (identical(updated, row)) return this;
+    final next = [...source];
+    next[index] = updated;
+    return LocalDeck(
+      id: id,
+      name: name,
+      revision: revision + 1,
+      cards: main ? next : cards,
+      sideboard: main ? sideboard : next,
+      commanderRowId: commanderRowId,
+    );
+  }
+
+  LocalDeck setOwned(String rowId, int value) => _editRow(rowId, (row) {
+    if (value < 0 || value > row.quantity) {
+      throw const FormatException('Quantidade possuída inválida.');
+    }
+    if (row.owned == value) return row;
+    return DeckCard(
+      row.id,
+      row.card,
+      row.quantity,
+      alternateArt: row.alternateArt,
+      owned: value,
+      note: row.note,
+    );
+  });
+
+  LocalDeck setNote(String rowId, String value) => _editRow(rowId, (row) {
+    final note = DeckCard.validateNote(value);
+    if (row.note == note) return row;
+    return DeckCard(
+      row.id,
+      row.card,
+      row.quantity,
+      alternateArt: row.alternateArt,
+      owned: row.owned,
+      note: note,
+    );
+  });
 
   LocalDeck chooseCommander(String? rowId) {
     if (rowId != null && !cards.any((row) => row.id == rowId)) {
@@ -371,6 +480,14 @@ class DeckLibrary {
       (deck) => [
         ...deck.cards,
         ...deck.sideboard,
+      ].any((row) => row.owned != null || row.note != null),
+    )) {
+      return 4;
+    }
+    if (decks.any(
+      (deck) => [
+        ...deck.cards,
+        ...deck.sideboard,
       ].any((row) => row.alternateArt != null),
     )) {
       return 3;
@@ -391,7 +508,7 @@ class DeckLibrary {
     }
     if (jsonDecode(raw)
         case {'schema': final int schema, 'decks': final List rows}
-        when schema == 1 || schema == 2 || schema == 3) {
+        when schema == 1 || schema == 2 || schema == 3 || schema == 4) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();
       if (schema != _schema(decks)) {
