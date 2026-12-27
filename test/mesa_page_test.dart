@@ -51,8 +51,13 @@ void main() {
     final third = tester.getCenter(_orientation(3));
     final turns = tester.widget<RotatedBox>(_orientation(3)).quarterTurns;
     final grip = find.byKey(const ValueKey('mesa-player-drag-1'));
+    expect(grip.hitTestable(), findsOneWidget);
     final gesture = await tester.startGesture(tester.getCenter(grip));
     await tester.pump(const Duration(milliseconds: 600));
+    expect(
+      find.byKey(const ValueKey('mesa-player-drag-feedback-1')),
+      findsOneWidget,
+    );
     await gesture.moveTo(third);
     await tester.pump();
     await gesture.up();

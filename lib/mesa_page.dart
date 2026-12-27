@@ -1465,7 +1465,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               child: LongPressDraggable<int>(
                 key: ValueKey('mesa-player-drag-${index + 1}'),
                 data: index,
+                dragAnchorStrategy: pointerDragAnchorStrategy,
                 feedback: Material(
+                  key: ValueKey('mesa-player-drag-feedback-${index + 1}'),
                   elevation: 4,
                   borderRadius: BorderRadius.circular(12),
                   child: Padding(
@@ -1474,6 +1476,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   ),
                 ),
                 child: Tooltip(
+                  // A long-press tooltip would compete with LongPressDraggable.
+                  triggerMode: TooltipTriggerMode.manual,
                   message: 'Segure e arraste para mover ${_displayName(index)}',
                   child: Material(
                     color: Theme.of(context).colorScheme.surface,

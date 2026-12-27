@@ -200,7 +200,9 @@ void main() {
     tester,
   ) async {
     final first = LocalDeck.create('Deck para excluir').changeCard(sample(), 1);
-    final second = LocalDeck.create('Deck mantido').changeCard(sample(), 2);
+    final second = LocalDeck.create('Deck mantido')
+        .changeCard(sample(), 1)
+        .changeCard(sample(), 1);
     await DeckLibrary.save([first, second], expected: const []);
     const page = MaterialApp(home: Scaffold(body: MiaugicDecksPage()));
     await tester.pumpWidget(page);
@@ -755,8 +757,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Deck sem flash'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Outras artes'));
-    await tester.tap(find.text('Outras artes'));
+    final arts = find.text('Outras artes');
+    await tester.ensureVisible(arts);
+    await tester.pumpAndSettle();
+    expect(arts.hitTestable(), findsOneWidget);
+    await tester.tap(arts.hitTestable());
     await tester.pumpAndSettle();
 
     final imageFinder = find.byKey(const Key('deck-art-decoded-frame'));
@@ -887,8 +892,11 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Deck de slide'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('Outras artes'));
-        await tester.tap(find.text('Outras artes'));
+        final arts = find.text('Outras artes');
+        await tester.ensureVisible(arts);
+        await tester.pumpAndSettle();
+        expect(arts.hitTestable(), findsOneWidget);
+        await tester.tap(arts.hitTestable());
         await tester.pumpAndSettle();
         providers[original.image]!.complete(Colors.red);
         providers[alternate.image]!.complete(Colors.blue);
