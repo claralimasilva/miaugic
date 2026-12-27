@@ -382,7 +382,7 @@ void main() {
     expect(providers[fourth.image]!.loads, 0);
     expect(canUse(), isFalse);
     providers[original.image]!.complete(Colors.red);
-    await tester.pump();
+    await tester.pumpAndSettle();
     final firstFrame = presented();
     expect(firstFrame, isNotNull);
     expect(canUse(), isTrue);
@@ -403,6 +403,7 @@ void main() {
     expect(providers[fourth.image]!.loads, 1);
     providers[third.image]!.complete(Colors.green);
     await tester.pump();
+    await tester.pump();
     final thirdFrame = presented();
     expect(thirdFrame, isNot(same(firstFrame)));
     expect(find.byKey(const Key('deck-art-outgoing-frame')), findsOneWidget);
@@ -411,7 +412,7 @@ void main() {
     expect(find.text('Arte 3 de 4'), findsOneWidget);
     expect(canUse(), isTrue);
     providers[alternate.image]!.ready.completeError(StateError('synthetic'));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(presented(), same(thirdFrame));
     expect(find.text('Arte 3 de 4'), findsOneWidget);
     expect(canUse(), isTrue);
