@@ -20,8 +20,7 @@ MesaCardArt _card(
   if (knownId) 'oracleId': _oracleId(n),
   'typeLine': type,
   if (oracle != null) 'oracleMetadata': {'oracle_text': oracle},
-  if (identity != null)
-    'analysisMetadata': {'color_identity': identity},
+  if (identity != null) 'analysisMetadata': {'color_identity': identity},
 })!;
 
 LocalDeck _fixture({bool missingId = false, bool missingColors = false}) {
@@ -44,9 +43,7 @@ LocalDeck _fixture({bool missingId = false, bool missingColors = false}) {
       DeckCard('unknown', _card(3, knownId: !missingId), 4),
       DeckCard('land', _card(4, type: 'Land'), 5),
     ],
-    sideboard: [
-      DeckCard('reserve', _card(5, oracle: 'Draw two cards.'), 7),
-    ],
+    sideboard: [DeckCard('reserve', _card(5, oracle: 'Draw two cards.'), 7)],
   );
 }
 
@@ -68,7 +65,8 @@ void main() {
     expect(themes.map((item) => item.cue), contains(MesaImprovementCue.tokens));
     expect(plan.cues.first.commanderMentionsTheme, isTrue);
     expect(
-      plan.cues.singleWhere((item) => item.cue == MesaImprovementCue.draw)
+      plan.cues
+          .singleWhere((item) => item.cue == MesaImprovementCue.draw)
           .commanderProvidesEstimatedRole,
       isTrue,
     );
@@ -89,30 +87,30 @@ void main() {
         isTrue,
       );
     }
-    expect(
-      recommended.cues,
-      isNot(contains(MesaImprovementCue.counter)),
-    );
+    expect(recommended.cues, isNot(contains(MesaImprovementCue.counter)));
     expect(
       planDeckRecommendations(_fixture(missingId: true)).recommendedQuery(),
       isNull,
     );
   });
 
-  test('Todas representa uma única disjunção, sem texto cru ou termos repetidos', () {
-    final plan = planDeckRecommendations(_fixture());
-    final all = plan.query()!;
-    expect(all.cues.length, plan.cues.length);
-    expect(all.terms.length, all.terms.toSet().length);
-    expect(all.oracleDisjunction, contains('fo:"draw"'));
-    expect(all.oracleDisjunction, contains('fo:"token"'));
-    expect(all.oracleDisjunction, isNot(contains('1/1 Cat')));
-    final draw = plan.query(MesaImprovementCue.draw)!;
-    expect(draw.terms, ['draw']);
-    expect(draw.oracleDisjunction, 'fo:"draw"');
-    expect(all.cacheKey, isNot(draw.cacheKey));
-    expect(plan.query(MesaImprovementCue.landfall), isNull);
-  });
+  test(
+    'Todas representa uma única disjunção, sem texto cru ou termos repetidos',
+    () {
+      final plan = planDeckRecommendations(_fixture());
+      final all = plan.query()!;
+      expect(all.cues.length, plan.cues.length);
+      expect(all.terms.length, all.terms.toSet().length);
+      expect(all.oracleDisjunction, contains('fo:"draw"'));
+      expect(all.oracleDisjunction, contains('fo:"token"'));
+      expect(all.oracleDisjunction, isNot(contains('1/1 Cat')));
+      final draw = plan.query(MesaImprovementCue.draw)!;
+      expect(draw.terms, ['draw']);
+      expect(draw.oracleDisjunction, 'fo:"draw"');
+      expect(all.cacheKey, isNot(draw.cacheKey));
+      expect(plan.query(MesaImprovementCue.landfall), isNull);
+    },
+  );
 
   test('um só filtro local mantém ordem, identidade, cor e preço; reserva exclui duplicata', () {
     final plan = planDeckRecommendations(_fixture());
@@ -139,13 +137,19 @@ void main() {
       candidate(12, oracle: ''),
     ];
     expect(
-      plan.matches(query: all, candidates: candidates, maximumUsdCents: 100)
+      plan
+          .matches(query: all, candidates: candidates, maximumUsdCents: 100)
           .map((item) => item.card.oracleId),
       [_oracleId(6), _oracleId(7)],
     );
     expect(
-      plan.matches(query: plan.query(MesaImprovementCue.draw)!, candidates: candidates,
-          maximumUsdCents: 100).map((item) => item.card.oracleId),
+      plan
+          .matches(
+            query: plan.query(MesaImprovementCue.draw)!,
+            candidates: candidates,
+            maximumUsdCents: 100,
+          )
+          .map((item) => item.card.oracleId),
       [_oracleId(7), _oracleId(6)],
     );
   });
@@ -154,9 +158,15 @@ void main() {
     expect(planDeckRecommendations(_fixture(missingId: true)).query(), isNull);
     final noColors = _fixture(missingColors: true);
     expect(planDeckRecommendations(noColors).query(), isNull);
-    expect(planDeckRecommendations(noColors, confirmedCommander: _card(99)).query(), isNull);
+    expect(
+      planDeckRecommendations(noColors, confirmedCommander: _card(99)).query(),
+      isNull,
+    );
     final confirmed = _card(1, oracle: 'Draw a card.');
-    expect(planDeckRecommendations(noColors, confirmedCommander: confirmed).query(), isNotNull);
+    expect(
+      planDeckRecommendations(noColors, confirmedCommander: confirmed).query(),
+      isNotNull,
+    );
     expect(noColors.commander!.card.analysisMetadata, isNull);
     final noCommander = LocalDeck(id: 'empty', name: 'Vazio');
     expect(planDeckRecommendations(noCommander).query(), isNull);

@@ -285,7 +285,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           DropdownButtonFormField<String>(
-                            key: ValueKey('deck-improvement-category-$_selection'),
+                            key: ValueKey(
+                              'deck-improvement-category-$_selection',
+                            ),
                             initialValue: _selection,
                             isExpanded: true,
                             decoration: const InputDecoration(
@@ -315,7 +317,8 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                             onChanged: !_plan.canSearch || _busy
                                 ? null
                                 : (choice) {
-                                    if (choice != null && choice != _selection) {
+                                    if (choice != null &&
+                                        choice != _selection) {
                                       setState(() {
                                         _selection = choice;
                                         _resetResults();
@@ -364,8 +367,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                                 errorText: _invalidPrice
                                     ? 'Valor inválido'
                                     : null,
-                                helperText:
-                                    'Filtro local das cotações Scryfall, por edição.',
+                                helperText: 'Filtro local das cotações Scryfall, por edição.',
                               ),
                               onChanged: (_) => setState(() {}),
                             ),

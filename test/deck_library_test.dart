@@ -353,19 +353,13 @@ void main() {
 
     expect(find.text('Marcar que tenho'), findsOneWidget);
     await tapDetail(owned);
-    await tester.enterText(
-      find.byKey(const Key('deck-owned-quantity')),
-      '1',
-    );
+    await tester.enterText(find.byKey(const Key('deck-owned-quantity')), '1');
     await tester.tap(find.text('Salvar quantidade'));
     await tester.pumpAndSettle();
     expect((await DeckLibrary.load()).single.cards.single.owned, 1);
     expect(find.text('1 de 3 cópias em mãos'), findsOneWidget);
     await tapDetail(owned);
-    await tester.enterText(
-      find.byKey(const Key('deck-owned-quantity')),
-      '3',
-    );
+    await tester.enterText(find.byKey(const Key('deck-owned-quantity')), '3');
     await tester.tap(find.text('Salvar quantidade'));
     await tester.pumpAndSettle();
     expect(find.text('Tenho a carta'), findsOneWidget);

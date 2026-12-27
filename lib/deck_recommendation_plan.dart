@@ -6,10 +6,7 @@ import 'mesa_card_art.dart';
 /// Copies observed in one area. Unknown is not zero; there is no target
 /// count, suitability score or measurement of commander synergy here.
 class DeckObservedCount {
-  const DeckObservedCount({
-    required this.copies,
-    required this.unknown,
-  });
+  const DeckObservedCount({required this.copies, required this.unknown});
 
   final int copies;
   final int unknown;
@@ -54,9 +51,9 @@ class DeckRecommendationCue {
 class DeckRecommendationQuery {
   DeckRecommendationQuery._(Iterable<MesaImprovementCue> cues)
     : cues = List.unmodifiable(cues),
-      terms = List.unmodifiable({
-        for (final cue in cues) ...cue.terms,
-      }.toList()..sort());
+      terms = List.unmodifiable(
+        {for (final cue in cues) ...cue.terms}.toList()..sort(),
+      );
 
   final List<MesaImprovementCue> cues;
   final List<String> terms;

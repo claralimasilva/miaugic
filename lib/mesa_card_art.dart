@@ -737,9 +737,8 @@ class MesaArtSearch {
     if (_nextRequest?.isAfter(now) ?? false) {
       throw const MesaArtSearchProblem('Aguarde antes de buscar novamente.');
     }
-    final allowedTerms = {
-      for (final item in selected) ...item.terms,
-    }.toList()..sort();
+    final allowedTerms = {for (final item in selected) ...item.terms}.toList()
+      ..sort();
     final terms = allowedTerms.map((term) => 'fo:"$term"').join(' OR ');
     final uri = Uri.https('api.scryfall.com', '/cards/search', {
       'q': 'commander:$identity legal:edh lang:en ($terms) order:edhrec',

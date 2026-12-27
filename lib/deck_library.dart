@@ -60,7 +60,9 @@ class DeckCard {
       }
       if (code >= 0xd800 && code <= 0xdbff) {
         if (++i >= units.length || units[i] < 0xdc00 || units[i] > 0xdfff) {
-          throw const FormatException('Comentário contém caracteres inválidos.');
+          throw const FormatException(
+            'Comentário contém caracteres inválidos.',
+          );
         }
       } else if (code >= 0xdc00 && code <= 0xdfff) {
         throw const FormatException('Comentário contém caracteres inválidos.');

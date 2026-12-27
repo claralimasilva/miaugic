@@ -451,9 +451,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, update) {
             final quantity = int.tryParse(input.trim());
-            final valid = quantity != null &&
-                quantity >= 0 &&
-                quantity <= row.quantity;
+            final valid =
+                quantity != null && quantity >= 0 && quantity <= row.quantity;
             return AlertDialog(
               title: const Text('Quantas cópias você tem?'),
               content: TextFormField(
@@ -665,13 +664,11 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                       ],
                     ),
                     if (row.quantity > 1)
-                      Text('${row.owned ?? 0} de ${row.quantity} cópias em mãos'),
-                    if (row.note case final note? when note.isNotEmpty)
                       Text(
-                        note,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
+                        '${row.owned ?? 0} de ${row.quantity} cópias em mãos',
                       ),
+                    if (row.note case final note? when note.isNotEmpty)
+                      Text(note, maxLines: 3, overflow: TextOverflow.ellipsis),
                     Wrap(
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
@@ -1992,10 +1989,7 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
           children: [
             Text(label, textAlign: TextAlign.center),
             SizedBox(height: 156, child: Center(child: preview)),
-            Text(
-              art.editionName ?? art.artist,
-              textAlign: TextAlign.center,
-            ),
+            Text(art.editionName ?? art.artist, textAlign: TextAlign.center),
           ],
         );
         final panels = [
@@ -2110,8 +2104,8 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
               if (_arts.length > 1) ...[
                 _artGrid(),
                 OutlinedButton.icon(
-                  onPressed: _canUse &&
-                          art.image != widget.row.displayedArt.image
+                  onPressed:
+                      _canUse && art.image != widget.row.displayedArt.image
                       ? _compareArt
                       : null,
                   icon: const Icon(Icons.compare_outlined),
