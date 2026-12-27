@@ -220,10 +220,14 @@ class LocalDeck {
   /// commander is protected even if a caller supplies its ID.
   LocalDeck removeRows(Set<String> rowIds) {
     if (rowIds.isEmpty) return this;
-    final available = {...cards.map((row) => row.id), ...sideboard.map((row) => row.id)};
-    if (rowIds.contains(commanderRowId) ||
-        !available.containsAll(rowIds)) {
-      throw const FormatException('Seleção de cartas inválida ou inclui o comandante.');
+    final available = {
+      ...cards.map((row) => row.id),
+      ...sideboard.map((row) => row.id),
+    };
+    if (rowIds.contains(commanderRowId) || !available.containsAll(rowIds)) {
+      throw const FormatException(
+        'Seleção de cartas inválida ou inclui o comandante.',
+      );
     }
     return LocalDeck(
       id: id,

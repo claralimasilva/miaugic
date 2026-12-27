@@ -356,9 +356,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       _message(error.message);
       return;
     }
-    final removed = [...deck.cards, ...deck.sideboard]
-        .where((row) => selection.contains(row.id))
-        .toList();
+    final removed = [
+      ...deck.cards,
+      ...deck.sideboard,
+    ].where((row) => selection.contains(row.id)).toList();
     final copies = removed.fold(0, (sum, row) => sum + row.quantity);
     final confirm = await showDialog<bool>(
       context: context,
@@ -394,7 +395,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text('$copies ${copies == 1 ? 'cópia removida' : 'cópias removidas'}.'),
+          content: Text(
+            '$copies ${copies == 1 ? 'cópia removida' : 'cópias removidas'}.',
+          ),
           action: SnackBarAction(
             label: 'Desfazer',
             onPressed: () => _undoRemoval(deck, next),
@@ -517,7 +520,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                       children: [
                         IconButton(
                           tooltip: 'Remover uma cópia de ${row.card.name}',
-                          onPressed: locked ||
+                          onPressed:
+                              locked ||
                                   (!_canRemove(live, row) && row.quantity == 1)
                               ? null
                               : () => edit(
@@ -573,7 +577,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     ),
                     TextButton.icon(
                       style: TextButton.styleFrom(
-                        foregroundColor: Theme.of(dialogContext).colorScheme.error,
+                        foregroundColor: Theme.of(dialogContext)
+                            .colorScheme
+                            .error,
                       ),
                       onPressed: locked || !_canRemove(live, row)
                           ? null
@@ -585,7 +591,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                       label: const Text('Remover todas as cópias'),
                     ),
                     if (!_canRemove(live, row))
-                      const Text('Tire a carta da função de comandante antes de removê-la.'),
+                      const Text(
+                        'Tire a carta da função de comandante antes de removê-la.',
+                      ),
                     const SizedBox(height: 8),
                     const Text('Preços da carta original'),
                     LayoutBuilder(
@@ -712,8 +720,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             children: [
               IconButton(
                 tooltip: 'Remover uma cópia de ${row.card.name}',
-                onPressed: _busy ||
-                        (!_canRemove(deck, row) && row.quantity == 1)
+                onPressed:
+                    _busy || (!_canRemove(deck, row) && row.quantity == 1)
                     ? null
                     : () => reserve
                           ? _changeReserve(deck, row, -1)
@@ -874,7 +882,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         style: OutlinedButton.styleFrom(
           foregroundColor: Theme.of(context).colorScheme.error,
         ),
-        onPressed: _busy ||
+        onPressed:
+            _busy ||
                 (deck.cards.every((row) => !_canRemove(deck, row)) &&
                     deck.sideboard.isEmpty)
             ? null
@@ -1391,7 +1400,9 @@ class _DeckRemoveSelectionState extends State<_DeckRemoveSelection> {
       title: const Text('Selecionar cartas'),
       content: SizedBox(
         width: 360,
-        height: (MediaQuery.sizeOf(context).height * .42).clamp(120.0, 360.0).toDouble(),
+        height: (MediaQuery.sizeOf(context).height * .42)
+            .clamp(120.0, 360.0)
+            .toDouble(),
         child: ListView.builder(
           itemCount: entries.length,
           itemBuilder: (_, index) {
@@ -1401,7 +1412,11 @@ class _DeckRemoveSelectionState extends State<_DeckRemoveSelection> {
               key: ValueKey('deck-remove-row-${row.id}'),
               title: Text(row.card.name),
               subtitle: Text(
-                '${commander ? 'Comandante protegido' : reserve ? 'Reserva' : 'Deck'} · ×${row.quantity}',
+                '${commander
+                    ? 'Comandante protegido'
+                    : reserve
+                    ? 'Reserva'
+                    : 'Deck'} · ×${row.quantity}',
               ),
               value: _selected.contains(row.id),
               onChanged: commander
