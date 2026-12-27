@@ -210,6 +210,157 @@ void main() {
     );
   });
 
+  test('explicit extra land mana, not arbitrary untapping or a trigger', () {
+    for (final text in [
+      'Untap up to two target lands you control.',
+      'Untap target basic land.',
+      "Lands you control untap during each opponent's untap step.",
+      'When this enters, add mana equal to its power.',
+    ]) {
+      expect(autoCardRoles(card(text)), ['ramp'], reason: text);
+    }
+    for (final text in [
+      'Untap target creature.',
+      'Untap target artifact.',
+      'Untap a land an opponent controls.',
+      "Untap all lands you don't control.",
+      'Lands you control untap during your untap step.',
+      'Target opponent adds {G}.',
+    ]) {
+      expect(autoCardRoles(card(text)), isEmpty, reason: text);
+    }
+    expect(
+      autoCardRoles(card('Whenever you untap a land, create a Cat token.')),
+      ['tokens'],
+    );
+  });
+
+  test('graveyard keywords and costs are not graveyard hate', () {
+    for (final text in [
+      'Flashback {1}{R}',
+      'Escape—{2}{B}, Exile three other cards from your graveyard.',
+      'Unearth {2}{B}',
+      'Disturb {3}{U}',
+      'Retrace',
+      'Jump-start',
+      'Aftermath',
+      'Flying, undying',
+      'Persist',
+    ]) {
+      expect(autoCardRoles(card(text)), ['recursion'], reason: text);
+    }
+    expect(autoCardRoles(card('The flashback cost is increased by {1}.')), isEmpty);
+    expect(
+      autoCardRoles(card('Exile two cards from your graveyard: Add {B}.')),
+      ['ramp'],
+    );
+    expect(
+      autoCardRoles(card('Exile target card from a graveyard.')),
+      ['gravehate'],
+    );
+  });
+
+  test('card draw amounts, not draw triggers or opponent-only draw', () {
+    for (final text in [
+      'Draw a number of cards equal to your power.',
+      'Draw cards equal to the number of lands you control.',
+      'Draw an additional card.',
+      'Draw any number of cards.',
+      'Draw up to X cards.',
+      'Whenever you attack, draw that many cards.',
+    ]) {
+      expect(autoCardRoles(card(text)), ['draw'], reason: text);
+    }
+    expect(
+      autoCardRoles(card('Whenever you draw a card, create a Cat token.')),
+      ['tokens'],
+    );
+    expect(autoCardRoles(card('Target opponent draws two cards.')), isEmpty);
+    expect(autoCardRoles(card("You can't draw cards.")), isEmpty);
+    expect(autoCardRoles(card('Scry 2. Surveil 2. Proliferate.')), isEmpty);
+  });
+
+  test('counter spells and abilities, not triggers or +1/+1 counters', () {
+    for (final text in [
+      'Counter target ability.',
+      'Counter target activated or triggered ability.',
+      'Whenever an opponent casts a spell, counter it.',
+      'Counter up to one target spell unless its controller pays {1}.',
+    ]) {
+      expect(autoCardRoles(card(text)), ['counter'], reason: text);
+    }
+    expect(
+      autoCardRoles(card('Whenever you counter a spell, create a Cat token.')),
+      ['tokens'],
+    );
+    expect(autoCardRoles(card("This spell can't be countered.")), isEmpty);
+    expect(autoCardRoles(card('Put a +1/+1 counter on target creature.')), isEmpty);
+  });
+
+  test('explicit fight removal and gain of a written quantity of life', () {
+    expect(
+      autoCardRoles(card("Target creature you control fights target creature you don't control.")),
+      ['removal'],
+    );
+    expect(autoCardRoles(card('You gain three life.')), ['lifegain']);
+    expect(autoCardRoles(card('Target opponent gains two life.')), isEmpty);
+    expect(
+      autoCardRoles(card('Whenever you gain one life, create a Cat token.')),
+      ['tokens'],
+    );
+  });
+
+  test('power based damage, explicit sacrifice and opposing graveyard replacement', () {
+    expect(
+      autoCardRoles(
+        card("Whenever another creature enters, this creature deals damage equal to that creature's power to any target."),
+      ),
+      ['removal', 'burn'],
+    );
+    expect(
+      autoCardRoles(card('Whenever this creature deals damage to a player, draw a card.')),
+      ['draw'],
+    );
+    expect(
+      autoCardRoles(
+        card("When this enters, each player sacrifices a creature or planeswalker. Each player who can't discards a card."),
+      ),
+      ['removal', 'discard'],
+    );
+    expect(
+      autoCardRoles(card('As an additional cost to cast this spell, sacrifice a creature.')),
+      isEmpty,
+    );
+    expect(
+      autoCardRoles(
+        card("If a card would be put into an opponent's graveyard from anywhere, instead exile it with a void counter on it."),
+      ),
+      ['gravehate'],
+    );
+    expect(
+      autoCardRoles(card('If this card would be put into a graveyard from anywhere, exile it instead.')),
+      isEmpty,
+    );
+  });
+
+  test('regeneration is protection, not a trigger mention or prohibition', () {
+    expect(autoCardRoles(card('{B}: Regenerate this creature.')), ['protect']);
+    expect(autoCardRoles(card('{2}{B}: Regenerate Synthetic Creature.')), ['protect']);
+    expect(
+      autoCardRoles(card("Destroy target creature. It can't be regenerated.")),
+      ['removal'],
+    );
+    expect(
+      autoCardRoles(card('Whenever you regenerate a creature, create a Cat token.')),
+      ['tokens'],
+    );
+    // Evasion, pump, or copying triggers have no current category.
+    expect(
+      autoCardRoles(card('Shadow\nWhenever another creature dies, put a +1/+1 counter on this creature.')),
+      isEmpty,
+    );
+  });
+
   test('player-facing effects and alternate victory', () {
     expect(autoCardRoles(card('Target opponent discards a card.')), [
       'discard',

@@ -130,7 +130,7 @@ void main() {
     expect(result.reserve.roleCount('draw'), 3);
     expect(result.commander.roleCount('draw'), 2);
     expect(result.active.unknownRoles, 2);
-    expect(result.active.noEstimatedRole, 4);
+    expect(result.active.noEstimatedRole, 0);
     expect(
       result.active.roleCards['draw']!.map((entry) => entry.area),
       [DeckAnalysisArea.commander, DeckAnalysisArea.main],
@@ -146,6 +146,37 @@ void main() {
     );
     expect(result.active.roleCount('counter'), 0);
     expect(result.active.roleCards['counter'], isEmpty);
+  });
+
+  test('lands, missing Oracle and known unclassified cards stay separate', () {
+    final partialFaces = MesaCardArt.fromJson(
+      _cardJson(38, type: 'Creature — Cat // Sorcery', oracle: 'Draw a card.'),
+    )!;
+    expect(partialFaces.oracleMetadata, isNull);
+    final invalidOracle = _cardJson(34, type: 'Sorcery')
+      ..['oracleMetadata'] = {'oracle_text': false};
+    final deck = LocalDeck(
+      id: _uuid(998),
+      name: 'Cobertura',
+      cards: [
+        _row(30, 30, type: 'Basic Land — Forest'),
+        _row(31, 5, type: 'Land — Desert', oracle: '{T}: Add {C}.'),
+        _row(32, 3, type: 'Creature — Cat', oracle: ''),
+        _row(33, 2, type: 'Creature — Cat', oracle: 'Flying.'),
+        DeckCard(_uuid(134), MesaCardArt.fromJson(invalidOracle)!, 4),
+        _row(35, 2, type: 'Sorcery'),
+        _row(36, 1, oracle: 'Draw a card.'),
+        _row(37, 2, type: 'Sorcery', oracle: 'Draw a card.'),
+      ],
+    );
+    final summary = analyzeDeck(deck).active;
+    expect(summary.total, 49);
+    expect(summary.lands, 35);
+    expect(summary.types['Terreno'], 35);
+    expect(summary.noEstimatedRole, 5);
+    expect(summary.unknownRoles, 7);
+    expect(summary.roleCount('draw'), 2);
+    expect(summary.roleCount('ramp'), 0);
   });
 
   test('actual wipe is counted independently; invalid and old metadata stay unknown', () {

@@ -237,8 +237,11 @@ DeckAnalysisSummary _summarize(Iterable<DeckAnalysisEntry> entries) {
           .update(color, (count) => count + quantity, ifAbsent: () => quantity);
     }
 
+    // Lands are already counted above and intentionally have no automatic
+    // functional roles. Do not report them as unclassified or missing Oracle.
+    if (front.contains('Land')) continue;
     final roles = row.functionalRoles;
-    if (roles == null) {
+    if (front.isEmpty || roles == null) {
       unknownRoles += quantity;
     } else if (roles.isEmpty) {
       noEstimatedRole += quantity;
