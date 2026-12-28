@@ -37,10 +37,9 @@ bool hasCompatibleFetchTarget(MesaCardArt card, List<String> commanderColors) {
   const landType = '(Plains|Island|Swamp|Mountain|Forest)';
   final name = RegExp.escape(card.catalogName);
   final pattern = RegExp(
-    r'^\{T\}, Pay 1 life, Sacrifice (?:this land|' +
-        name +
-        '): Search your library for a $landType or $landType card, ' +
-        r'put it onto the battlefield, then shuffle\.$',
+    r'^\{T\}, Pay 1 life, Sacrifice (?:this land|'
+    '$name): Search your library for a $landType or $landType card, '
+    r'put it onto the battlefield, then shuffle\.$',
     caseSensitive: false,
   );
   final match = pattern.firstMatch(metadata.text!.trim());

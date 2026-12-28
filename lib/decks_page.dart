@@ -1560,8 +1560,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       final choice = await _askBinderWithdrawal(row, increase);
       if (choice == null ||
           !_isCurrent(deck) ||
-          DeckLibrary.encodeState(_library) != expected)
+          DeckLibrary.encodeState(_library) != expected) {
         return;
+      }
       withdrawals = choice;
     }
     try {
