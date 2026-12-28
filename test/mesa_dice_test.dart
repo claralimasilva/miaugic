@@ -82,7 +82,10 @@ void main() {
     await tester.pump();
     final value = math.Random(seed).nextInt(20) + 1;
     expect(find.text('Total: $value'), findsOneWidget);
-    expect(find.byKey(const ValueKey('mesa-die-result-0')), findsOneWidget);
+    final face = find.byKey(const ValueKey('mesa-die-result-0'));
+    expect(face, findsOneWidget);
+    expect(tester.getSize(face).width, 104);
+    expect(tester.getSize(face).height, greaterThan(104));
   });
 
   testWidgets('missing atlas uses immediate exact text fallback', (
@@ -103,5 +106,40 @@ void main() {
     await tester.pumpAndSettle();
     final value = math.Random(seed).nextInt(20) + 1;
     expect(find.text('Total: $value'), findsOneWidget);
+  });
+
+  testWidgets('two percentile dice wrap at phone width without overlap', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: MesaDiceDialog(preload: (_, _) async => true),
+        ),
+      ),
+    );
+    await tester.tap(find.text('d100'));
+    await tester.pump();
+    final plus = find.byWidgetPredicate(
+      (widget) => widget is IconButton &&
+          widget.tooltip == 'Aumentar quantidade de dados',
+    );
+    await tester.tap(plus);
+    await tester.pump();
+    await tester.tap(find.text('Rolar'));
+    await tester.pump();
+    final first = tester.getRect(find.byKey(const ValueKey('mesa-die-result-0')));
+    final second = tester.getRect(find.byKey(const ValueKey('mesa-die-result-1')));
+    expect(first.width, 192);
+    expect(first.overlaps(second), isFalse);
+    expect(tester.takeException(), isNull);
   });
 }

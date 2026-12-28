@@ -186,13 +186,19 @@ class _MesaDiceDialogState extends State<MesaDiceDialog>
     ),
   );
 
-  Widget _resultFace(int value) {
-    final width = _die == 100 ? 96.0 : 48.0;
+  double _faceHeight(BuildContext context, double preferred) {
+    final available = MediaQuery.sizeOf(context).width - 128;
+    final ratio = _die == 100 ? 2.0 : 1.0;
+    return math.min(preferred, available / ratio).clamp(32.0, preferred).toDouble();
+  }
+
+  Widget _resultFace(int value, double height) {
+    final width = _die == 100 ? height * 2 : height;
     if (!_availableAtlases.contains(_die)) {
       return SizedBox(
         width: width,
-        height: 48,
-        child: const Icon(Icons.casino_outlined),
+        height: height,
+        child: const Icon(Icons.casino_outlined, size: 36),
       );
     }
     return _spriteCell(
@@ -201,13 +207,15 @@ class _MesaDiceDialogState extends State<MesaDiceDialog>
       columns: 10,
       rows: (_die + 9) ~/ 10,
       width: width,
-      height: 48,
+      height: height,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final results = _results;
+    final resultHeight = _faceHeight(context, 104);
+    final animationHeight = _faceHeight(context, 160);
     return AlertDialog(
       title: const Text('Rolar dados'),
       scrollable: true,
@@ -270,8 +278,8 @@ class _MesaDiceDialogState extends State<MesaDiceDialog>
                     index: frame,
                     columns: 4,
                     rows: 3,
-                    width: _die == 100 ? 256 : 128,
-                    height: 128,
+                    width: _die == 100 ? animationHeight * 2 : animationHeight,
+                    height: animationHeight,
                   );
                 },
               )
@@ -282,17 +290,19 @@ class _MesaDiceDialogState extends State<MesaDiceDialog>
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
-              runSpacing: 8,
+              runSpacing: 12,
+              alignment: WrapAlignment.center,
               children: [
                 for (final (index, value) in results.indexed)
-                  Chip(
+                  Semantics(
                     key: ValueKey('mesa-die-result-$index'),
-                    label: Row(
+                    label: 'd$_die, resultado $value',
+                    excludeSemantics: true,
+                    child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _resultFace(value),
-                        const SizedBox(width: 6),
-                        Text('$value'),
+                        _resultFace(value, resultHeight),
+                        Text('$value', style: Theme.of(context).textTheme.titleLarge),
                       ],
                     ),
                   ),

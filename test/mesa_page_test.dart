@@ -188,10 +188,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 550));
     expect(_shownLife(tester, 1), '45');
     expect(tester.widget<Text>(badge).data, '+5');
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(_shownLife(tester, 1), '45');
+    await tester.pump(const Duration(milliseconds: 200));
     expect(_shownLife(tester, 1), '50');
     expect(tester.widget<Text>(badge).data, '+10');
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 700));
     expect(_shownLife(tester, 1), '55');
     expect(tester.widget<Text>(badge).data, '+15');
     await plus.up();
@@ -204,7 +206,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 550));
     expect(_shownLife(tester, 1), '49');
     expect(tester.widget<Text>(badge).data, '−5');
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 700));
     expect(_shownLife(tester, 1), '44');
     expect(tester.widget<Text>(badge).data, '−10');
     await minus.cancel();
@@ -220,7 +222,7 @@ void main() {
     final hold = await tester.startGesture(tester.getCenter(_minus(1)));
     await tester.pump(const Duration(milliseconds: 550));
     for (var i = 0; i < 9; i++) {
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 700));
     }
     expect(find.byKey(const ValueKey('player-zero-life-1')), findsOneWidget);
     await hold.up();

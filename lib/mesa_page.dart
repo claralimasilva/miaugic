@@ -224,7 +224,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   final _lifeStreakTimers = <int, Timer>{};
   Timer? _lifeHoldTimer;
   ({int index, int delta, int match})? _lifeHold;
-  static const _lifeHoldInterval = Duration(milliseconds: 400);
+  static const _lifeHoldInterval = Duration(milliseconds: 700);
   static const _lifeStreakDuration = Duration(milliseconds: 1400);
   SharedPreferences? _preferences;
   bool _ready = false;
