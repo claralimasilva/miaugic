@@ -166,7 +166,7 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, find.widgetWithText(ActionChip, 'Ana Maria'));
     expect(tester.widget<TextField>(name).controller!.text, 'Ana Maria');
-    final drawer = find.widgetWithText(ExpansionTile, 'Decks anteriores (1)');
+    final drawer = find.text('Decks anteriores (1)');
     expect(drawer, findsOneWidget);
     expect(find.text('Deck anterior · Comandante anterior'), findsNothing);
     await _tap(tester, drawer);
