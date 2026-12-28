@@ -34,55 +34,118 @@ List<MesaMatchResult> decodeMesaResultsBackup(List<int> bytes) {
   return results;
 }
 
-String _identity(MesaMatchResult result) =>
-    jsonEncode(result.toJson()..remove('id'));
-
 String _immutableIdentity(MesaMatchResult result) => jsonEncode(
   result.toJson()
     ..remove('id')
+    ..remove('backupOriginId')
     ..remove('playerDecks')
     ..remove('playerDeckChoices')
     ..remove('deckCorrected'),
 );
 
-({int added, int duplicates}) mergeMesaResultsBackup(
+String _origin(MesaMatchResult result) => result.backupOriginId ?? result.id;
+
+Set<int> _differentDeckSeats(MesaMatchResult previous, MesaMatchResult next) => {
+  for (var seat = 0; seat < previous.playerNames.length; seat++)
+    if (previous.playerDecks[seat] != next.playerDecks[seat] ||
+        previous.playerDeckChoices[seat] != next.playerDeckChoices[seat])
+      seat,
+};
+
+typedef MesaBackupMerge = ({
+  int added,
+  int duplicates,
+  int corrected,
+  int conflicts,
+});
+
+MesaBackupMerge mergeMesaResultsBackup(
   MesaMatchResults local,
-  List<MesaMatchResult> incoming,
-) {
+  List<MesaMatchResult> incoming, {
+  void Function(String matchId, Set<int> seats)? onCorrected,
+}) {
   final existing = local.newestFirst;
-  final identities = existing.map(_identity).toSet();
-  final corrected = existing
-      .where((result) => result.deckCorrected)
-      .map(_immutableIdentity)
-      .toSet();
-  final immutable = existing.map(_immutableIdentity).toSet();
-  final additions = <MesaMatchResult>[];
-  for (final result in incoming) {
-    final key = _immutableIdentity(result);
-    if (corrected.contains(key) ||
-        (result.deckCorrected && immutable.contains(key)) ||
-        !identities.add(_identity(result))) continue;
-    additions.add(result);
-    immutable.add(key);
-    if (result.deckCorrected) corrected.add(key);
-  }
-  if (existing.length + additions.length > MesaMatchResults.limit) {
-    // Never let the archive's normal trimming rule silently remove a match.
-    throw StateError(
-      'O histórico comporta até ${MesaMatchResults.limit} partidas. '
-      'Exporte uma cópia antes de liberar espaço.',
-    );
-  }
+  final working = [...existing];
   final ids = existing.map((result) => result.id).toSet();
   var sequence = 1;
-  for (final result in additions) {
-    // Imported games never take a live table's sequential mesa-N identifier.
+  var added = 0;
+  var duplicates = 0;
+  var corrected = 0;
+  var conflicts = 0;
+
+  for (final result in incoming) {
+    final fingerprint = _immutableIdentity(result);
+    final sameFacts = working
+        .where((candidate) => _immutableIdentity(candidate) == fingerprint)
+        .toList();
+    final exact = sameFacts
+        .where((candidate) => _origin(candidate) == _origin(result))
+        .toList();
+    MesaMatchResult? previous;
+    if (exact.length == 1) {
+      previous = exact.single;
+    } else if (exact.length > 1) {
+      conflicts++;
+      continue;
+    } else {
+      // Old imports predate the source-ID field. Only a unique local alias
+      // can be reconciled by its immutable fingerprint, never an unrelated
+      // locally recorded match. Multiple candidates require a decision.
+      final aliases = sameFacts.where(
+        (candidate) =>
+            candidate.id.startsWith('importado-') &&
+            candidate.backupOriginId == null,
+      ).toList();
+      if (aliases.isNotEmpty) {
+        if (sameFacts.length != 1 || aliases.length != 1) {
+          conflicts++;
+          continue;
+        }
+        previous = aliases.single;
+      }
+    }
+
+    if (previous != null) {
+      final seats = _differentDeckSeats(previous, result);
+      if (previous.deckCorrected && result.deckCorrected && seats.isNotEmpty) {
+        conflicts++;
+        continue; // Keep the local correction; never choose between edits.
+      }
+      if (result.deckCorrected && !previous.deckCorrected) {
+        final next = previous.correctDecks(
+          {
+            for (var seat = 0; seat < previous.playerNames.length; seat++)
+              if (seats.contains(seat) || seats.isEmpty && seat == 0)
+                seat: (
+                  commander: result.playerDecks[seat],
+                  deck: result.playerDeckChoices[seat],
+                ),
+          },
+          confirmedBackupOriginId: previous.id.startsWith('importado-')
+              ? _origin(result)
+              : null,
+        );
+        working[working.indexOf(previous)] = next;
+        corrected++;
+      } else if (!previous.deckCorrected &&
+          !result.deckCorrected &&
+          seats.isNotEmpty) {
+        // A legacy version with differing deck labels has no explicit
+        // correction provenance. Keep the local result and report conflict.
+        conflicts++;
+      } else {
+        duplicates++;
+      }
+      continue;
+    }
+
     while (!ids.add('importado-$sequence')) {
       sequence++;
     }
-    local.record(
+    working.add(
       MesaMatchResult(
         id: 'importado-${sequence++}',
+        backupOriginId: _origin(result),
         playedAt: result.playedAt,
         playerNames: result.playerNames,
         playerDecks: result.playerDecks,
@@ -92,9 +155,28 @@ String _immutableIdentity(MesaMatchResult result) => jsonEncode(
         session: result.session,
       ),
     );
+    added++;
   }
-  return (
-    added: additions.length,
-    duplicates: incoming.length - additions.length,
-  );
+
+  if (working.length > MesaMatchResults.limit) {
+    // Preflight all additions and corrections before touching local history.
+    throw StateError(
+      'O histórico comporta até ${MesaMatchResults.limit} partidas. '
+      'Exporte uma cópia antes de liberar espaço.',
+    );
+  }
+  final initial = {for (final result in existing) result.id: result};
+  for (final result in working) {
+    final previous = initial[result.id];
+    if (previous == null) {
+      local.record(result);
+    } else if (!identical(previous, result)) {
+      if (!local.replaceCorrected(previous, result)) {
+        throw StateError('O resultado foi alterado durante a restauração.');
+      }
+      final seats = _differentDeckSeats(previous, result);
+      if (seats.isNotEmpty) onCorrected?.call(result.id, seats);
+    }
+  }
+  return (added: added, duplicates: duplicates, corrected: corrected, conflicts: conflicts);
 }

@@ -1034,6 +1034,19 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         : null;
   }
 
+  void _invalidateCorrectedRecents(String matchId, Set<int> seats) {
+    // Backups carry deck labels/IDs, not verified artwork snapshots. Remove
+    // only an outdated mirror for the corrected participants. The corrected
+    // record still provides its deck/commander names to recent suggestions.
+    _recent.removeWhere((use) => use.matchId == matchId && seats.contains(use.seat));
+  }
+
+  String _correctionNotice(MesaBackupMerge merged) => [
+    if (merged.corrected > 0) '${merged.corrected} resultado(s) corrigido(s).',
+    if (merged.conflicts > 0)
+      '${merged.conflicts} conflito(s): mantive os resultados locais sem sobrescrever.',
+  ].join(' ');
+
   Future<String?> _importResults(BuildContext sheetContext) async {
     final file = await openFile(
       acceptedTypeGroups: const [
@@ -1056,9 +1069,11 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     final imported = mergeMesaResultsBackup(
       _results,
       decodeMesaResultsBackup(bytes),
+      onCorrected: _invalidateCorrectedRecents,
     );
-    if (imported.added == 0 && !_storageError) {
-      return 'Nenhuma partida nova encontrada.';
+    final notice = _correctionNotice(imported);
+    if (imported.added == 0 && imported.corrected == 0 && !_storageError) {
+      return notice.isEmpty ? 'Nenhuma partida nova encontrada.' : notice;
     }
     _persist();
     await _writes;
@@ -1066,9 +1081,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       return 'As partidas foram lidas, mas não consegui salvá-las no celular. '
           'Guarde o arquivo e tente de novo.';
     }
-    if (imported.added == 0) return 'Histórico salvo no celular.';
-    return '${imported.added} partida(s) importada(s). '
-        '${imported.duplicates} já estava(m) no histórico.';
+    if (imported.added == 0) {
+      return notice.isEmpty ? 'Histórico salvo no celular.' : notice;
+    }
+    return [
+      '${imported.added} partida(s) importada(s).',
+      '${imported.duplicates} já estava(m) no histórico.',
+      if (notice.isNotEmpty) notice,
+    ].join(' ');
   }
 
   /// The host can open the archive from its top bar without changing tabs.
@@ -1165,13 +1185,20 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                           final merged = mergeMesaResultsBackup(
                             _results,
                             results,
+                            onCorrected: _invalidateCorrectedRecents,
                           );
-                          _persist();
+                          if (merged.added > 0 ||
+                              merged.corrected > 0 ||
+                              _storageError) _persist();
                           await _writes;
                           if (_storageError) {
                             return 'Não consegui salvar no celular. A cópia na nuvem continua disponível.';
                           }
-                          return '${merged.added} partida(s) restaurada(s).';
+                          return [
+                            '${merged.added} partida(s) restaurada(s).',
+                            if (_correctionNotice(merged).isNotEmpty)
+                              _correctionNotice(merged),
+                          ].join(' ');
                         },
                       ),
                     );

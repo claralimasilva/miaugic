@@ -51,6 +51,7 @@ class MesaMatchResult {
     List<String?>? playerDecks,
     List<MesaResultDeckChoice?>? playerDeckChoices,
     this.deckCorrected = false,
+    this.backupOriginId,
     this.session,
   }) : playedAt = playedAt.toUtc(),
        playerNames = List.unmodifiable([
@@ -78,7 +79,8 @@ class MesaMatchResult {
              )
            else null,
        ]) {
-    if (!_validResultId.hasMatch(id)) {
+    if (!_validResultId.hasMatch(id) ||
+        (backupOriginId != null && !_validResultId.hasMatch(backupOriginId!))) {
       throw ArgumentError.value(id, 'id', 'Invalid match ID');
     }
     if (playerNames.length < 2 || playerNames.length > 6) {
@@ -111,6 +113,10 @@ class MesaMatchResult {
   final List<MesaResultDeckChoice?> playerDeckChoices;
   final bool deckCorrected;
 
+  // Imported records keep a unique local ID, but retain the exact source ID
+  // to recognize later backups of the same immutable completed match.
+  final String? backupOriginId;
+
   String? deckDisplay(int seat) {
     final commander = playerDecks[seat];
     final chosen = playerDeckChoices[seat]?.label;
@@ -118,7 +124,10 @@ class MesaMatchResult {
     return commander == null ? chosen : '$chosen · $commander';
   }
 
-  MesaMatchResult correctDecks(Map<int, MesaResultDeckCorrection> changes) {
+  MesaMatchResult correctDecks(
+    Map<int, MesaResultDeckCorrection> changes, {
+    String? confirmedBackupOriginId,
+  }) {
     if (changes.isEmpty) return this;
     final commanders = [...playerDecks];
     final choices = [...playerDeckChoices];
@@ -137,6 +146,7 @@ class MesaMatchResult {
       playerDecks: commanders,
       playerDeckChoices: choices,
       deckCorrected: true,
+      backupOriginId: backupOriginId ?? confirmedBackupOriginId,
       session: session,
     );
   }
@@ -167,6 +177,7 @@ class MesaMatchResult {
           if (choice == null) null else {'id': choice.id, 'label': choice.label},
       ],
     if (deckCorrected) 'deckCorrected': true,
+    if (backupOriginId != null) 'backupOriginId': backupOriginId,
     'winnerSeat': winnerSeat,
     if (session case final report?) 'session': report.toJson(),
   };
@@ -207,6 +218,10 @@ class MesaMatchResult {
             ? choices.take(names.length).map(_readDeckChoice).toList()
             : null,
         deckCorrected: raw['deckCorrected'] == true,
+        backupOriginId: raw['backupOriginId'] is String &&
+                _validResultId.hasMatch(raw['backupOriginId'] as String)
+            ? raw['backupOriginId'] as String
+            : null,
         // Optional malformed deck entries do not discard a valid winner/date.
         playerDecks: decks is List
             ? [
@@ -244,6 +259,10 @@ class MesaMatchResults {
     if (index < 0 ||
         !corrected.deckCorrected ||
         corrected.id != expected.id ||
+        (corrected.backupOriginId != expected.backupOriginId &&
+            !(expected.backupOriginId == null &&
+                expected.id.startsWith('importado-') &&
+                corrected.backupOriginId != null)) ||
         corrected.playedAt != expected.playedAt ||
         corrected.winnerSeat != expected.winnerSeat ||
         !identical(corrected.session, expected.session) ||
