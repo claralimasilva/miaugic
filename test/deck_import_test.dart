@@ -194,7 +194,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls, 1);
       expect(find.text('Mana média: 2,00'), findsOneWidget);
-      expect(find.text('Azul: 1'), findsOneWidget);
+      // The recovered blue card appears in both the color chart and curve.
+      expect(find.text('Azul: 1'), findsNWidgets(2));
       expect(button, findsNothing);
       final saved = (await DeckLibrary.load()).single;
       expect(saved.cards.single.id, legacy.cards.single.id);
