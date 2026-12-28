@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'card_favorites.dart';
 import 'card_image_clipboard.dart';
 import 'card_scanner.dart';
+import 'decks_page.dart' show showStandaloneCardArt;
 import 'cards_inline_guide.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
@@ -540,6 +541,14 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     ),
   );
 
+  Future<void> _standaloneArts(BuildContext previewContext, MesaCardArt card) =>
+      showStandaloneCardArt(
+        previewContext,
+        card: card,
+        catalog: _catalog,
+        openLiga: () => _open(ligaMagicCardUrl(card.catalogName)),
+      );
+
   void _openCardPreview(MesaCardArt card, Uri uri) {
     showDialog<void>(
       context: context,
@@ -569,6 +578,12 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                   ),
                 ),
               ),
+              if (card.oracleId != null)
+                TextButton.icon(
+                  onPressed: () => _standaloneArts(dialogContext, card),
+                  icon: const Icon(Icons.image_outlined),
+                  label: const Text('Outras artes'),
+                ),
               TextButton.icon(
                 onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
                 icon: const Icon(Icons.local_offer_outlined),
@@ -684,6 +699,12 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
             Wrap(
               spacing: 4,
               children: [
+                if (card.oracleId != null)
+                  TextButton.icon(
+                    onPressed: () => _standaloneArts(context, card),
+                    icon: const Icon(Icons.image_outlined),
+                    label: const Text('Outras artes'),
+                  ),
                 if (showPreview)
                   TextButton.icon(
                     onPressed: () => showMypCardsPopup(

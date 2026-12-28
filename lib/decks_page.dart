@@ -10,12 +10,14 @@ import 'card_functional_roles.dart';
 import 'deck_analysis.dart';
 import 'deck_analysis_panel.dart';
 import 'deck_backup.dart';
+import 'deck_external_links.dart';
 import 'deck_library.dart';
 import 'deck_card_stack.dart';
 import 'deck_import.dart';
 import 'deck_improvements.dart';
 import 'deck_improvements_panel.dart';
 import 'deck_tokens.dart';
+import 'deck_undo_snapshot.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
 import 'myp_cards_popup.dart';
@@ -50,6 +52,7 @@ enum _DeckMenuAction {
   exportTxt,
   exportJson,
   importJson,
+  undoCards,
 }
 
 class MiaugicDecksPageState extends State<MiaugicDecksPage> {
@@ -76,6 +79,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   late final _catalog = widget.search ?? MesaArtSearch();
   late final _importCatalog = widget.importCatalog ?? DeckImportCatalog();
   final _recommendationCache = DeckImprovementCache();
+  DeckUndoSnapshot? _lastCardUndo;
   bool _tokenRefresh = false;
 
   LocalDeck? get _deck {
@@ -514,7 +518,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         card,
         requireMissing: requireMissing,
       );
-      await _replace(next);
+      await _saveCardsWithUndo(deck, next);
     } on FormatException catch (error) {
       _message(error.message);
     }
@@ -533,6 +537,18 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       onReplace: (candidate) => replacement = candidate,
       openLiga: widget.open == null ? null : _openLigaCard,
       cache: _recommendationCache,
+      openArt: (previewContext, card) => showStandaloneCardArt(
+        previewContext,
+        card: card,
+        catalog: _catalog,
+        openLiga: widget.open == null ? null : () => _openLigaCard(card),
+        previewBuilder: widget.artPreviewBuilder,
+        imageProvider: widget.artImageProvider,
+      ),
+      copyEdhrec: deck.commanders.isEmpty || edhrecActiveDeckText(deck).isEmpty
+          ? null
+          : () => _copyEdhrec(deck),
+      openEdhrec: widget.open == null ? null : _openEdhrec,
     );
     if (!_isCurrent(deck)) return;
     if (considering != null) {
@@ -550,9 +566,12 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           openLiga: widget.open == null ? null : _openLigaCard,
         );
         if (remove == null || !_isCurrent(deck)) return;
-        await _replace(applyDeckCardAddition(
-          deck, incoming, removeRowId: remove, requireMissing: true,
-        ));
+        await _saveCardsWithUndo(
+          deck,
+          applyDeckCardAddition(
+            deck, incoming, removeRowId: remove, requireMissing: true,
+          ),
+        );
       } on FormatException catch (error) {
         _message(error.message);
       }
@@ -611,7 +630,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         }
         next = applyDeckCardAddition(next, card, removeRowId: removeRowId);
       }
-      if (_stillStored(deck)) await _replace(next);
+      if (_stillStored(deck)) await _saveCardsWithUndo(deck, next);
     } on FormatException catch (error) {
       _message(error.message);
     }
@@ -739,7 +758,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         );
         if (removeRowId == null || !_isCurrent(deck)) return;
       }
-      await _replace(
+      await _saveCardsWithUndo(
+        deck,
         moveConsideringToDeck(deck, row.id, removeRowId: removeRowId),
       );
     } on FormatException catch (error) {
@@ -1076,6 +1096,71 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     );
   }
 
+  /// Undo only a confirmed local addition or exchange. The entire previous
+  /// deck is restored (including row IDs, owned counts, role overrides and
+  /// alternate art), but the revision always advances to invalidate stale UI.
+  Future<void> _saveCardsWithUndo(LocalDeck before, LocalDeck after) async {
+    if (!_stillStored(before) || after.id != before.id ||
+        after.revision <= before.revision) return;
+    await _replace(after);
+    if (!mounted || !_stillStored(after) ||
+        !_decks.any((deck) => identical(deck, after))) return;
+    final snapshot = DeckUndoSnapshot(before, after);
+    setState(() => _lastCardUndo = snapshot);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Alteração do deck salva.'),
+          action: SnackBarAction(
+            label: 'Desfazer',
+            onPressed: () => _undoCardsEdit(snapshot),
+          ),
+        ),
+      );
+  }
+
+  bool _canUndoCards(LocalDeck deck) =>
+      _lastCardUndo?.matches(deck) == true && _stillStored(deck);
+
+  Future<void> _undoCardsEdit(DeckUndoSnapshot snapshot) async {
+    final after = snapshot.after;
+    if (!identical(_lastCardUndo, snapshot) || !_stillStored(after) ||
+        !_decks.any(snapshot.matches)) {
+      _message('O deck mudou. A alteração não pode mais ser desfeita.');
+      return;
+    }
+    final restored = snapshot.restore(after);
+    await _replace(restored);
+    if (mounted && _decks.any((deck) => identical(deck, restored))) {
+      setState(() => _lastCardUndo = null);
+    }
+  }
+
+  Future<void> _copyEdhrec(LocalDeck deck) async {
+    if (!_isCurrent(deck) || deck.commanders.isEmpty) return;
+    final text = edhrecActiveDeckText(deck);
+    if (text.isEmpty) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      _message('Lista principal copiada. Informe o comandante no EDHREC.');
+    } catch (_) {
+      _message('Não foi possível copiar a lista.');
+    }
+  }
+
+  Future<void> _openEdhrec() async {
+    final open = widget.open;
+    if (open == null) return;
+    try {
+      if (!await open(edhrecRecsUrl)) {
+        _message('Não foi possível abrir o EDHREC.');
+      }
+    } catch (_) {
+      _message('Não foi possível abrir o EDHREC.');
+    }
+  }
+
   Future<void> _openLigaCard(MesaCardArt card) async {
     final open = widget.open;
     if (open == null) return;
@@ -1182,7 +1267,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
 
     final future = load();
-    final incoming = await showDialog<MesaCardArt>(
+    await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Parecidas com ${row.card.name}'),
@@ -1219,6 +1304,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
               }
               return ListView(
                 children: [
+                  Text('${results.length} cartas parecidas exibidas'),
                   const Text(
                     'Sugestões aproximadas por tipo, cores e texto do catálogo.',
                   ),
@@ -1230,8 +1316,24 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         child: _deckArtPreview(card, widget.artPreviewBuilder),
                       ),
                       title: Text(card.name),
-                      subtitle: Text(card.typeLine ?? ''),
-                      onTap: () => Navigator.pop(dialogContext, card),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(card.typeLine ?? ''),
+                          Text(_candidateRoleSummary(card)),
+                        ],
+                      ),
+                      onTap: () async {
+                        // Keep the result route and its scroll position when
+                        // the comparison is cancelled; no second catalog query.
+                        await _compareCandidate(deck, row, card, canSwap: canSwap);
+                        if (!_isCurrent(deck) &&
+                            dialogContext.mounted &&
+                            ModalRoute.of(dialogContext)?.isCurrent == true) {
+                          Navigator.pop(dialogContext);
+                        }
+                      },
                     ),
                 ],
               );
@@ -1246,8 +1348,14 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         ],
       ),
     );
-    if (incoming == null || !_isCurrent(deck)) return;
-    await _compareCandidate(deck, row, incoming, canSwap: canSwap);
+  }
+
+  String _candidateRoleSummary(MesaCardArt card) {
+    final roles = estimatedRoles(card);
+    if (roles == null) return 'Funções: sem dados';
+    return roles.isEmpty
+        ? 'Funções: nenhuma identificada'
+        : roles.map(deckAnalysisRoleLabel).join(' · ');
   }
 
   Future<void> _compareCandidate(
@@ -1273,11 +1381,31 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     AspectRatio(
                       aspectRatio: 63 / 88,
                       child: _deckArtPreview(
-                        candidate,
+                        identical(candidate, row.card) ? row.displayedArt : candidate,
                         widget.artPreviewBuilder,
                       ),
                     ),
                     Text(candidate.typeLine ?? ''),
+                    if (identical(candidate, row.card))
+                      _roleDetails(
+                        row.card,
+                        row.functionalRoles,
+                        manual: row.manualRoles != null,
+                      )
+                    else
+                      Text(_candidateRoleSummary(candidate)),
+                    if (candidate.oracleId != null)
+                      TextButton(
+                        onPressed: () => showStandaloneCardArt(
+                          dialogContext,
+                          card: candidate,
+                          catalog: _catalog,
+                          previewBuilder: widget.artPreviewBuilder,
+                          imageProvider: widget.artImageProvider,
+                          openLiga: widget.open == null ? null : () => _openLigaCard(candidate),
+                        ),
+                        child: const Text('Outras artes'),
+                      ),
                     if (widget.open != null)
                       TextButton(
                         onPressed: () => _openLigaCard(candidate),
@@ -1312,7 +1440,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (action == null || !_isCurrent(deck)) return;
     try {
       if (action == 'swap') {
-        await _replace(
+        await _saveCardsWithUndo(
+          deck,
           applyDeckCardAddition(deck, incoming, removeRowId: row.id),
         );
       } else if (action == 'add') {
@@ -2217,6 +2346,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           case _DeckMenuAction.importJson:
             await _restoreDecks();
             return;
+          case _DeckMenuAction.undoCards:
+            if (_canUndoCards(deck)) await _undoCardsEdit(_lastCardUndo!);
+            return;
           case _DeckMenuAction.removeRows:
             await _chooseRowsToRemove(deck);
             return;
@@ -2249,6 +2381,13 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           Icons.restore,
           'Restaurar backup JSON',
         ),
+        if (_canUndoCards(deck))
+          item(
+            _DeckMenuAction.undoCards,
+            Icons.undo,
+            'Desfazer última inclusão/troca',
+            key: const Key('deck-undo-cards'),
+          ),
         item(
           _DeckMenuAction.removeRows,
           Icons.delete_outline,
@@ -2927,6 +3066,27 @@ class _DeckRemoveSelectionState extends State<_DeckRemoveSelection> {
   }
 }
 
+/// Compare printings of a known catalog card without storing an art preference
+/// or changing the original printing, price, ownership or deck.
+Future<void> showStandaloneCardArt(
+  BuildContext context, {
+  required MesaCardArt card,
+  required MesaArtSearch catalog,
+  Widget Function(MesaCardArt)? previewBuilder,
+  ImageProvider<Object> Function(MesaCardArt)? imageProvider,
+  Future<void> Function()? openLiga,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => _DeckArtDialog(
+    row: DeckCard('preview', card, 1),
+    catalog: catalog,
+    previewBuilder: previewBuilder,
+    imageProvider: imageProvider,
+    openLiga: openLiga,
+    previewOnly: true,
+  ),
+);
+
 class _DeckArtChoice {
   const _DeckArtChoice(this.art);
   final MesaCardArt? art;
@@ -2939,12 +3099,14 @@ class _DeckArtDialog extends StatefulWidget {
     this.previewBuilder,
     this.imageProvider,
     this.openLiga,
+    this.previewOnly = false,
   });
   final DeckCard row;
   final MesaArtSearch catalog;
   final Widget Function(MesaCardArt)? previewBuilder;
   final ImageProvider<Object> Function(MesaCardArt)? imageProvider;
   final Future<void> Function()? openLiga;
+  final bool previewOnly;
 
   @override
   State<_DeckArtDialog> createState() => _DeckArtDialogState();
@@ -3305,7 +3467,7 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
         );
         final panels = [
           column(
-            'Arte em uso',
+            widget.previewOnly ? 'Arte original' : 'Arte em uso',
             current,
             _deckArtPreview(current, widget.previewBuilder),
           ),
@@ -3350,22 +3512,24 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
               onPressed: () => Navigator.pop(dialogContext),
               child: const Text('Voltar'),
             ),
-            TextButton(
-              onPressed: widget.row.alternateArt == null
-                  ? null
-                  : () => Navigator.pop(
-                      dialogContext,
-                      const _DeckArtChoice(null),
-                    ),
-              child: const Text('Voltar arte original'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(
-                dialogContext,
-                _DeckArtChoice(_index == 0 ? null : candidate),
+            if (!widget.previewOnly) ...[
+              TextButton(
+                onPressed: widget.row.alternateArt == null
+                    ? null
+                    : () => Navigator.pop(
+                        dialogContext,
+                        const _DeckArtChoice(null),
+                      ),
+                child: const Text('Voltar arte original'),
               ),
-              child: const Text('Usar arte'),
-            ),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  dialogContext,
+                  _DeckArtChoice(_index == 0 ? null : candidate),
+                ),
+                child: const Text('Usar arte'),
+              ),
+            ],
             if (widget.openLiga != null)
               TextButton.icon(
                 onPressed: widget.openLiga,
@@ -3426,10 +3590,10 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
                       ? _compareArt
                       : null,
                   icon: const Icon(Icons.compare_outlined),
-                  label: const Text('Comparar com a arte em uso'),
+                  label: Text(widget.previewOnly ? 'Comparar com a arte original' : 'Comparar com a arte em uso'),
                 ),
               ],
-              const Text('A edição, quantidade e função da carta não mudam.'),
+              Text(widget.previewOnly ? 'Visualização temporária. Nenhuma carta nem preço é alterado.' : 'A edição, quantidade e função da carta não mudam.'),
               const Text(mesaArtNotice),
             ],
           ),
@@ -3438,23 +3602,25 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancelar'),
+          child: Text(widget.previewOnly ? 'Fechar' : 'Cancelar'),
         ),
-        TextButton(
-          onPressed: widget.row.alternateArt == null
-              ? null
-              : () => Navigator.pop(context, const _DeckArtChoice(null)),
-          child: const Text('Voltar arte original'),
-        ),
-        FilledButton(
-          onPressed: _canUse
-              ? () => Navigator.pop(
-                  context,
-                  _DeckArtChoice(_index == 0 ? null : art),
-                )
-              : null,
-          child: const Text('Usar arte'),
-        ),
+        if (!widget.previewOnly) ...[
+          TextButton(
+            onPressed: widget.row.alternateArt == null
+                ? null
+                : () => Navigator.pop(context, const _DeckArtChoice(null)),
+            child: const Text('Voltar arte original'),
+          ),
+          FilledButton(
+            onPressed: _canUse
+                ? () => Navigator.pop(
+                    context,
+                    _DeckArtChoice(_index == 0 ? null : art),
+                  )
+                : null,
+            child: const Text('Usar arte'),
+          ),
+        ],
         if (widget.openLiga != null)
           TextButton.icon(
             onPressed: widget.openLiga,

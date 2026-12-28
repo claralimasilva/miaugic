@@ -107,6 +107,9 @@ Future<MesaCardArt?> showDeckImprovements(
   ValueChanged<MesaCardArt>? onConsidering,
   ValueChanged<MesaCardArt>? onReplace,
   Future<void> Function(MesaCardArt)? openLiga,
+  Future<void> Function(BuildContext, MesaCardArt)? openArt,
+  Future<void> Function()? copyEdhrec,
+  Future<void> Function()? openEdhrec,
   DeckImprovementCache? cache,
 }) => showDialog<MesaCardArt>(
   context: context,
@@ -117,6 +120,9 @@ Future<MesaCardArt?> showDeckImprovements(
     onConsidering: onConsidering,
     onReplace: onReplace,
     openLiga: openLiga,
+    openArt: openArt,
+    copyEdhrec: copyEdhrec,
+    openEdhrec: openEdhrec,
     cache: cache,
   ),
 );
@@ -129,6 +135,9 @@ class _ImprovementDialog extends StatefulWidget {
     this.onConsidering,
     this.onReplace,
     this.openLiga,
+    this.openArt,
+    this.copyEdhrec,
+    this.openEdhrec,
     this.cache,
   });
   final LocalDeck deck;
@@ -137,6 +146,8 @@ class _ImprovementDialog extends StatefulWidget {
   final ValueChanged<MesaCardArt>? onConsidering;
   final ValueChanged<MesaCardArt>? onReplace;
   final Future<void> Function(MesaCardArt)? openLiga;
+  final Future<void> Function(BuildContext, MesaCardArt)? openArt;
+  final Future<void> Function()? copyEdhrec, openEdhrec;
   final DeckImprovementCache? cache;
 
   @override
@@ -408,6 +419,12 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
             const Text(
               'Cotação indicativa desta edição, não preço MYP Cards/LigaMagic em reais.',
             ),
+            if (widget.openArt != null && card.oracleId != null)
+              TextButton.icon(
+                onPressed: () => widget.openArt!(dialogContext, card),
+                icon: const Icon(Icons.image_outlined),
+                label: const Text('Outras artes'),
+              ),
             if (widget.openLiga != null)
               TextButton.icon(
                 onPressed: () => widget.openLiga!(card),
@@ -674,6 +691,27 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                               '${results.length} sugestões das $_page páginas consultadas.',
                             ),
                         ],
+                      ],
+                      if (widget.copyEdhrec != null || widget.openEdhrec != null) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            if (widget.copyEdhrec != null)
+                              OutlinedButton.icon(
+                                onPressed: widget.copyEdhrec,
+                                icon: const Icon(Icons.content_copy),
+                                label: const Text('Copiar lista para EDHREC'),
+                              ),
+                            if (widget.openEdhrec != null)
+                              TextButton.icon(
+                                onPressed: widget.openEdhrec,
+                                icon: const Icon(Icons.open_in_new),
+                                label: const Text('Abrir EDHREC Recs'),
+                              ),
+                          ],
+                        ),
+                        const Text('Informe o comandante e cole a lista principal manualmente. O aplicativo não envia o deck ao EDHREC.'),
                       ],
                       if (_busy) const LinearProgressIndicator(),
                       if (_error != null) Text(_error!),
