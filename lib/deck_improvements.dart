@@ -87,10 +87,7 @@ LocalDeck applyDeckCardAddition(
       'Carta já presente ou identidade não confirmada.',
     );
   }
-  if (deck.count < recommendedCommanderDeckSize) {
-    if (removeRowId != null) {
-      throw const FormatException('Troca não necessária neste deck.');
-    }
+  if (deck.count < recommendedCommanderDeckSize && removeRowId == null) {
     return deck.changeCard(incoming, 1);
   }
   final eligible = replacementCards(deck, incoming);
@@ -145,6 +142,7 @@ LocalDeck moveConsideringToDeck(
       (row.alternateArt != null ||
           row.owned != null ||
           row.note != null ||
+          row.manualRoles != null ||
           existing.card.source != row.card.source)) {
     throw const FormatException(
       'Esta carta já está no deck com uma ficha distinta. Revise as duas fichas.',
@@ -165,6 +163,7 @@ LocalDeck moveConsideringToDeck(
           alternateArt: row.alternateArt,
           owned: row.owned == null ? null : (row.owned! > 0 ? 1 : 0),
           note: row.note,
+          manualRoles: row.manualRoles,
         )
       else
         added,

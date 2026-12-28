@@ -766,6 +766,90 @@ class MesaArtSearch {
     }
   }
 
+  /// A bounded, on-demand suggestion using the same Scryfall search and
+  /// throttle as ordinary card lookup. Similarity is approximate, not legality.
+  Future<List<MesaCardArt>> similarCards(
+    MesaCardArt source, {
+    List<String>? commanderColors,
+  }) async {
+    const types = [
+      'creature', 'planeswalker', 'instant', 'sorcery',
+      'enchantment', 'artifact', 'land', 'battle',
+    ];
+    const symbols = ['W', 'U', 'B', 'R', 'G'];
+    final identity = commanderColors ?? source.analysisMetadata?.colorIdentity;
+    final oracle = source.oracleId;
+    final front = source.typeLine?.split('//').first
+        .split(RegExp(r'\s+[—–-]\s+')).first.toLowerCase()
+        .split(RegExp(r'\s+')) ?? const <String>[];
+    final type = types.where(front.contains).firstOrNull;
+    if (oracle == null || identity == null || type == null ||
+        identity.any((color) => !symbols.contains(color)) ||
+        identity.toSet().length != identity.length) {
+      throw const MesaArtSearchProblem('Dados insuficientes para buscar cartas parecidas.');
+    }
+    final colors = symbols.where(identity.contains).join().toLowerCase();
+    final key = 'similar:$oracle:$type:$colors';
+    final now = _now();
+    final cached = _cache.remove(key);
+    if (cached != null && now.difference(cached.at).abs() < const Duration(minutes: 20)) {
+      _cache[key] = cached;
+      return cached.cards;
+    }
+    if (_pending != null || _improvementPending || _suggesting.isNotEmpty) {
+      throw const MesaArtSearchProblem('Já há uma busca em andamento.');
+    }
+    if (_nextRequest?.isAfter(now) ?? false) {
+      throw const MesaArtSearchProblem('Aguarde antes de buscar novamente.');
+    }
+    final query = 'id<=${colors.isEmpty ? 'c' : colors} t:$type legal:commander game:paper -is:funny lang:en';
+    final uri = Uri.https('api.scryfall.com', '/cards/search', {
+      'q': query, 'unique': 'cards', 'order': 'edhrec',
+    });
+    _nextRequest = now.add(const Duration(milliseconds: 150));
+    Set<String> words(MesaCardArt card) {
+      final meta = card.oracleMetadata;
+      final text = [meta?.text ?? '', ...?meta?.faces].join(' ').toLowerCase();
+      return RegExp(r'\b[a-z]{4,}\b').allMatches(text).map((m) => m.group(0)!).toSet();
+    }
+    final sourceWords = words(source);
+    double score(MesaCardArt card) {
+      final overlap = words(card).intersection(sourceWords).length;
+      final left = source.analysisMetadata?.manaValue;
+      final right = card.analysisMetadata?.manaValue;
+      return overlap.toDouble() + (left == null || right == null ? 0.0 : math.max(0.0, 5 - (left - right).abs()));
+    }
+    final future = () async {
+      final rows = await _search(uri, exactName: source.catalogName, retainOracle: true);
+      final seen = <String>{oracle};
+      final valid = rows.where((row) {
+        final id = row.oracleId;
+        final candidateColors = row.analysisMetadata?.colorIdentity;
+        final types = row.typeLine?.split('//').first.toLowerCase()
+            .split(RegExp(r'\s+')) ?? const <String>[];
+        return id != null && candidateColors != null &&
+            candidateColors.every(identity.contains) &&
+            types.contains(type) && seen.add(id);
+      }).toList()
+        ..sort((a, b) {
+          final compare = score(b).compareTo(score(a));
+          return compare == 0 ? a.catalogName.compareTo(b.catalogName) : compare;
+        });
+      return List<MesaCardArt>.unmodifiable(valid.take(6));
+    }();
+    _pending = future;
+    _pendingKey = key;
+    try {
+      final result = await future;
+      _cache[key] = (at: _now(), cards: result);
+      if (_cache.length > 12) _cache.remove(_cache.keys.first);
+      return result;
+    } finally {
+      _pending = null;
+      _pendingKey = null;
+    }
+  }
+
   /// One manual page through the same fixed API host and request gate.
   /// Never follow next_page URLs received from the catalog.
   Future<MesaImprovementPage> improvementPage({

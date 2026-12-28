@@ -35,6 +35,7 @@ class DeckCard {
     this.alternateArt,
     this.owned,
     this.note,
+    this.manualRoles,
   });
   final String id;
   final MesaCardArt card;
@@ -44,6 +45,20 @@ class DeckCard {
   // Explicit zero and empty text are distinct local choices.
   final int? owned;
   final String? note;
+  /// Null is automatic; an explicit empty list disables all automatic roles.
+  final List<String>? manualRoles;
+
+  static List<String> validateManualRoles(Object? value) {
+    if (value is! List ||
+        value.any((role) => role is! String || !cardDisplayRoleKeys.contains(role)) ||
+        value.toSet().length != value.length) {
+      throw const FormatException('Funções manuais inválidas.');
+    }
+    return List.unmodifiable(cardDisplayRoleKeys.where(value.contains));
+  }
+
+  bool get missingCopies => (owned ?? 0) < quantity;
+
   static const maxNoteLength = 4000;
 
   static String validateNote(String value) {
@@ -76,6 +91,7 @@ class DeckCard {
 
   // null means insufficient data, not a negative classification.
   List<String>? get functionalRoles {
+    if (manualRoles != null) return manualRoles;
     final metadata = card.oracleMetadata;
     final type = card.typeLine;
     if (metadata == null || type == null) return null;
@@ -91,6 +107,7 @@ class DeckCard {
     if (alternateArt case final art?) 'alternateArt': art.toJson(),
     if (owned case final value?) 'owned': value,
     if (note case final value?) 'note': value,
+    if (manualRoles case final roles?) 'manualRoles': validateManualRoles(roles),
   };
 
   static bool canUseAlternate(MesaCardArt original, MesaCardArt art) =>
@@ -137,6 +154,9 @@ class DeckCard {
           alternateArt: alternate,
           owned: owned as int?,
           note: note as String?,
+          manualRoles: map.containsKey('manualRoles')
+              ? validateManualRoles(map['manualRoles'])
+              : null,
         );
       }
     }
@@ -235,6 +255,7 @@ class LocalDeck {
           alternateArt: row.alternateArt,
           owned: row.owned == null ? null : min(row.owned!, quantity),
           note: row.note,
+          manualRoles: row.manualRoles,
         );
       }
     }
@@ -268,6 +289,7 @@ class LocalDeck {
         alternateArt: row.alternateArt,
         owned: row.owned,
         note: row.note,
+        manualRoles: row.manualRoles,
       );
     }
 
@@ -308,6 +330,7 @@ class LocalDeck {
         alternateArt: row.alternateArt,
         owned: row.owned == null ? null : max(0, row.owned! - 1),
         note: row.note,
+        manualRoles: row.manualRoles,
       );
     } else {
       next.removeAt(index);
@@ -347,6 +370,7 @@ class LocalDeck {
         alternateArt: current.alternateArt,
         owned: current.owned == null ? null : min(current.owned!, quantity),
         note: current.note,
+        manualRoles: current.manualRoles,
       );
     }
     return LocalDeck(
@@ -362,7 +386,7 @@ class LocalDeck {
 
   /// Remove whole, explicitly selected rows in one new revision. The
   /// commander is protected even if a caller supplies its ID.
-  LocalDeck removeRows(Set<String> rowIds) {
+  LocalDeck removeRows(Set<String> rowIds, {bool oneCopy = false}) {
     if (rowIds.isEmpty) return this;
     final available = {
       ...cards.map((row) => row.id),
@@ -373,50 +397,56 @@ class LocalDeck {
         'Seleção de cartas inválida ou inclui o comandante.',
       );
     }
+    List<DeckCard> remaining(List<DeckCard> source) => [
+      for (final row in source)
+        if (!rowIds.contains(row.id))
+          row
+        else if (oneCopy && row.quantity > 1)
+          DeckCard(
+            row.id,
+            row.card,
+            row.quantity - 1,
+            alternateArt: row.alternateArt,
+            owned: row.owned == null ? null : min(row.owned!, row.quantity - 1),
+            note: row.note,
+            manualRoles: row.manualRoles,
+          ),
+    ];
     return LocalDeck(
       id: id,
       name: name,
       revision: revision + 1,
       commanderRowId: commanderRowId,
-      cards: cards.where((row) => !rowIds.contains(row.id)).toList(),
-      sideboard: sideboard.where((row) => !rowIds.contains(row.id)).toList(),
+      cards: remaining(cards),
+      sideboard: remaining(sideboard),
       considering: considering,
     );
   }
 
   LocalDeck chooseArt(String rowId, MesaCardArt? alternate) {
-    final main = cards.any((row) => row.id == rowId);
-    final source = main ? cards : sideboard;
-    final index = source.indexWhere((row) => row.id == rowId);
-    if (index < 0) throw const FormatException('Carta indisponível.');
-    final row = source[index];
+    final row = [...cards, ...sideboard, ...considering].firstWhere(
+      (row) => row.id == rowId,
+      orElse: () => throw const FormatException('Carta indisponível.'),
+    );
     if (alternate != null && !DeckCard.canUseAlternate(row.card, alternate)) {
       throw const FormatException('Arte de outra carta ou não confirmada.');
     }
     if (row.alternateArt?.image.path == alternate?.image.path) return this;
-    final next = [...source];
-    next[index] = DeckCard(
+    return _editRow(rowId, (_) => DeckCard(
       row.id,
       row.card,
       row.quantity,
       alternateArt: alternate,
       owned: row.owned,
       note: row.note,
-    );
-    return LocalDeck(
-      id: id,
-      name: name,
-      revision: revision + 1,
-      cards: main ? next : cards,
-      sideboard: main ? sideboard : next,
-      considering: considering,
-      commanderRowId: commanderRowId,
-    );
+      manualRoles: row.manualRoles,
+    ));
   }
 
   LocalDeck _editRow(String rowId, DeckCard Function(DeckCard) edit) {
     final main = cards.any((row) => row.id == rowId);
-    final source = main ? cards : sideboard;
+    final reserve = sideboard.any((row) => row.id == rowId);
+    final source = main ? cards : reserve ? sideboard : considering;
     final index = source.indexWhere((row) => row.id == rowId);
     if (index < 0) throw const FormatException('Carta indisponível.');
     final row = source[index];
@@ -429,8 +459,8 @@ class LocalDeck {
       name: name,
       revision: revision + 1,
       cards: main ? next : cards,
-      sideboard: main ? sideboard : next,
-      considering: considering,
+      sideboard: reserve ? next : sideboard,
+      considering: main || reserve ? considering : next,
       commanderRowId: commanderRowId,
     );
   }
@@ -447,6 +477,7 @@ class LocalDeck {
       alternateArt: row.alternateArt,
       owned: value,
       note: row.note,
+      manualRoles: row.manualRoles,
     );
   });
 
@@ -460,8 +491,25 @@ class LocalDeck {
       alternateArt: row.alternateArt,
       owned: row.owned,
       note: note,
+      manualRoles: row.manualRoles,
     );
   });
+
+  LocalDeck setManualRoles(String rowId, List<String>? roles) =>
+      _editRow(rowId, (row) {
+        final validated = roles == null ? null : DeckCard.validateManualRoles(roles);
+        if (validated == null && row.manualRoles == null) return row;
+        if (validated != null && row.manualRoles != null &&
+            validated.length == row.manualRoles!.length &&
+            validated.every(row.manualRoles!.contains)) return row;
+        return DeckCard(
+          row.id, row.card, row.quantity,
+          alternateArt: row.alternateArt,
+          owned: row.owned,
+          note: row.note,
+          manualRoles: validated,
+        );
+      });
 
   LocalDeck chooseCommander(String? rowId) {
     if (rowId != null && !cards.any((row) => row.id == rowId)) {
@@ -580,6 +628,11 @@ class DeckLibrary {
   static const maxDecks = 200;
 
   static int _schema(List<LocalDeck> decks) {
+    if (decks.any((deck) => [
+      ...deck.cards,
+      ...deck.sideboard,
+      ...deck.considering,
+    ].any((row) => row.manualRoles != null))) return 6;
     if (decks.any((deck) => deck.considering.isNotEmpty)) return 5;
     if (decks.any(
       (deck) => [
@@ -617,7 +670,8 @@ class DeckLibrary {
             schema == 2 ||
             schema == 3 ||
             schema == 4 ||
-            schema == 5) {
+            schema == 5 ||
+            schema == 6) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();
       if (schema != _schema(decks)) {
