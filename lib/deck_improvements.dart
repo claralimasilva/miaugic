@@ -117,6 +117,7 @@ LocalDeck applyDeckCardAddition(
     commanderRowId: deck.commanderRowId,
     cards: next.cards,
     sideboard: deck.sideboard,
+    considering: deck.considering,
   );
 }
 
@@ -125,3 +126,29 @@ List<DeckCard> replacementCards(LocalDeck deck, MesaCardArt incoming) => [
     if (row.id != deck.commanderRowId && row.key != deckCatalogKey(incoming))
       row,
 ];
+
+
+LocalDeck moveConsideringToDeck(
+  LocalDeck deck,
+  String rowId, {
+  String? removeRowId,
+}) {
+  final row = deck.considering.firstWhere(
+    (row) => row.id == rowId,
+    orElse: () => throw const FormatException('Carta indisponível.'),
+  );
+  final next = applyDeckCardAddition(
+    deck.removeConsidering(rowId, oneCopy: true),
+    row.card,
+    removeRowId: removeRowId,
+  );
+  return LocalDeck(
+    id: deck.id,
+    name: deck.name,
+    revision: deck.revision + 1,
+    commanderRowId: next.commanderRowId,
+    cards: next.cards,
+    sideboard: next.sideboard,
+    considering: next.considering,
+  );
+}

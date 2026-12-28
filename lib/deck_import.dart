@@ -15,6 +15,7 @@ class DeckImportLine {
     required this.quantity,
     required this.commander,
     required this.sideboard,
+    this.considering = false,
     required this.lineNumber,
     this.setCode,
     this.collector,
@@ -24,6 +25,7 @@ class DeckImportLine {
   final int quantity;
   final bool commander;
   final bool sideboard;
+  final bool considering;
   final int lineNumber;
   final String? setCode;
   final String? collector;
@@ -39,6 +41,7 @@ class DeckImportLine {
     quantity: value,
     commander: commander,
     sideboard: sideboard,
+    considering: considering,
     lineNumber: lineNumber,
     setCode: setCode,
     collector: collector,
@@ -54,7 +57,7 @@ class DeckImportList {
     if (raw.length > 64000) {
       throw const FormatException('Lista muito grande.');
     }
-    final rows = <(String, String?, String?, bool), DeckImportLine>{};
+    final rows = <(String, String?, String?, String), DeckImportLine>{};
     final identifiers = <String, String>{};
     var section = 'deck';
     var commanderRows = 0;
@@ -84,12 +87,11 @@ class DeckImportList {
         section = 'sideboard';
         continue;
       }
-      if ([
-        'maybeboard',
-        'considering',
-        'companheiro',
-        'companion',
-      ].contains(header)) {
+      if (['maybeboard', 'considering'].contains(header)) {
+        section = 'considering';
+        continue;
+      }
+      if (['companheiro', 'companion'].contains(header)) {
         section = 'unsupported';
         continue;
       }
@@ -128,6 +130,7 @@ class DeckImportList {
       }
       final commander = section == 'commander';
       final sideboard = section == 'sideboard';
+      final considering = section == 'considering';
       if (commander && (qty != 1 || ++commanderRows != 1)) {
         throw error(
           'O gerenciador atual aceita apenas um comandante com quantidade 1.',
@@ -140,11 +143,12 @@ class DeckImportList {
         quantity: qty,
         commander: commander,
         sideboard: sideboard,
+        considering: considering,
         lineNumber: index + 1,
         setCode: setCode,
         collector: collector,
       );
-      final key = (_normalized(name), setCode, collector, sideboard);
+      final key = (_normalized(name), setCode, collector, sideboard ? 'sideboard' : considering ? 'considering' : 'deck');
       final old = rows[key];
       if (old != null) {
         if (old.commander || commander || old.quantity + qty > 999) {
@@ -200,11 +204,12 @@ class DeckImportReview {
     final deck = LocalDeck.create(name);
     final merged = <String, DeckCard>{};
     final reserve = <String, DeckCard>{};
+    final considering = <String, DeckCard>{};
     String? commander;
     for (final row in rows) {
       final card = row.card!;
       final key = deckCatalogKey(card);
-      final section = row.line.sideboard ? reserve : merged;
+      final section = row.line.considering ? considering : row.line.sideboard ? reserve : merged;
       final old = section[key];
       if (old != null) {
         // V1 cannot keep different printings with one Oracle identity.
@@ -237,9 +242,10 @@ class DeckImportReview {
       name: deck.name,
       cards: merged.values.toList(),
       sideboard: reserve.values.toList(),
+      considering: considering.values.toList(),
       commanderRowId: commander,
     );
-    if (imported.count + imported.sideboardCount != count) {
+    if (imported.count + imported.sideboardCount + imported.consideringCount != count) {
       throw const FormatException('Quantidade divergente.');
     }
     return LocalDeck.decode(imported.toJson());
@@ -388,12 +394,13 @@ class DeckImportCatalog {
             ),
         ]);
       // Review within each independent section before confirmation.
-      final byOracle = <(bool, String), List<int>>{};
+      final byOracle = <(bool, bool, String), List<int>>{};
       for (final (index, row) in result.indexed) {
         if (row.card != null) {
           byOracle
               .putIfAbsent((
                 row.line.sideboard,
+                row.line.considering,
                 deckCatalogKey(row.card!),
               ), () => [])
               .add(index);

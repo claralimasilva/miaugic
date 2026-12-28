@@ -152,8 +152,10 @@ class LocalDeck {
     this.commanderRowId,
     List<DeckCard> cards = const [],
     List<DeckCard> sideboard = const [],
+    List<DeckCard> considering = const [],
   }) : cards = List.unmodifiable(cards),
-       sideboard = List.unmodifiable(sideboard);
+       sideboard = List.unmodifiable(sideboard),
+       considering = List.unmodifiable(considering);
 
   factory LocalDeck.create(String name) =>
       LocalDeck(id: newDeckId(), name: _validName(name));
@@ -164,6 +166,8 @@ class LocalDeck {
   final String? commanderRowId;
   final List<DeckCard> cards;
   final List<DeckCard> sideboard;
+  final List<DeckCard> considering;
+  int get consideringCount => considering.fold(0, (sum, row) => sum + row.quantity);
   int get sideboardCount =>
       sideboard.fold(0, (total, row) => total + row.quantity);
   int get count => cards.fold(0, (total, row) => total + row.quantity);
@@ -189,6 +193,7 @@ class LocalDeck {
     commanderRowId: commanderRowId,
     cards: cards,
     sideboard: sideboard,
+    considering: considering,
   );
 
   LocalDeck changeCard(MesaCardArt card, int delta) {
@@ -198,7 +203,7 @@ class LocalDeck {
     final index = list.indexWhere((row) => row.key == key);
     if (index < 0) {
       if (delta < 0) return this;
-      if (list.length + sideboard.length >= 1000) {
+      if (list.length + sideboard.length + considering.length >= 1000) {
         throw const FormatException('Limite local de cartas distintas.');
       }
       list.add(DeckCard(newDeckId(), card, 1));
@@ -237,11 +242,52 @@ class LocalDeck {
       revision: revision + 1,
       cards: list,
       sideboard: sideboard,
+    considering: considering,
       commanderRowId: list.any((row) => row.id == commanderRowId)
           ? commanderRowId
           : null,
     );
   }
+
+  /// Candidate cards are independent of main and reserve counts.
+  LocalDeck addConsidering(MesaCardArt card) {
+    final key = deckCatalogKey(card);
+    if (considering.any((row) => row.key == key)) return this;
+    if (cards.length + sideboard.length + considering.length >= 1000) {
+      throw const FormatException('Limite local de cartas distintas.');
+    }
+    return _withConsidering([...considering, DeckCard(newDeckId(), card, 1)]);
+  }
+
+  LocalDeck removeConsidering(String rowId, {bool oneCopy = false}) {
+    final index = considering.indexWhere((row) => row.id == rowId);
+    if (index < 0) throw const FormatException('Carta indisponível.');
+    final next = [...considering];
+    final row = next[index];
+    if (oneCopy && row.quantity > 1) {
+      next[index] = DeckCard(
+        row.id,
+        row.card,
+        row.quantity - 1,
+        alternateArt: row.alternateArt,
+        owned: row.owned == null ? null : min(row.owned!, row.quantity - 1),
+        note: row.note,
+      );
+    } else {
+      next.removeAt(index);
+    }
+    return _withConsidering(next);
+  }
+
+  LocalDeck _withConsidering(List<DeckCard> rows) => LocalDeck(
+    id: id,
+    name: name,
+    revision: revision + 1,
+    commanderRowId: commanderRowId,
+    cards: cards,
+    sideboard: sideboard,
+    considering: rows,
+  );
 
   LocalDeck changeReserve(DeckCard row, int delta) {
     if (delta != 1 && delta != -1) throw ArgumentError.value(delta);
@@ -274,6 +320,7 @@ class LocalDeck {
       commanderRowId: commanderRowId,
       cards: cards,
       sideboard: list,
+      considering: considering,
     );
   }
 
@@ -297,6 +344,7 @@ class LocalDeck {
       commanderRowId: commanderRowId,
       cards: cards.where((row) => !rowIds.contains(row.id)).toList(),
       sideboard: sideboard.where((row) => !rowIds.contains(row.id)).toList(),
+      considering: considering,
     );
   }
 
@@ -325,6 +373,7 @@ class LocalDeck {
       revision: revision + 1,
       cards: main ? next : cards,
       sideboard: main ? sideboard : next,
+      considering: considering,
       commanderRowId: commanderRowId,
     );
   }
@@ -345,6 +394,7 @@ class LocalDeck {
       revision: revision + 1,
       cards: main ? next : cards,
       sideboard: main ? sideboard : next,
+      considering: considering,
       commanderRowId: commanderRowId,
     );
   }
@@ -389,6 +439,7 @@ class LocalDeck {
       commanderRowId: rowId,
       cards: cards,
       sideboard: sideboard,
+    considering: considering,
     );
   }
 
@@ -400,6 +451,8 @@ class LocalDeck {
     'cards': cards.map((row) => row.toJson()).toList(),
     if (sideboard.isNotEmpty)
       'sideboard': sideboard.map((row) => row.toJson()).toList(),
+    if (considering.isNotEmpty)
+      'considering': considering.map((row) => row.toJson()).toList(),
   };
 
   static LocalDeck decode(Object? value) {
@@ -412,25 +465,33 @@ class LocalDeck {
       final map = value as Map;
       final commander = map['commanderRowId'];
       final reserve = map['sideboard'];
+      final candidates = map['considering'];
+      if (map.containsKey('considering') && candidates is! List) {
+        throw const FormatException('Considering inválido.');
+      }
+      final candidateRows = candidates as List? ?? const [];
       if (reserve != null && reserve is! List) {
         throw const FormatException('Reserva inválida.');
       }
       final reserveRows = reserve as List? ?? const [];
       if (!_uuid.hasMatch(id) ||
           revision < 1 ||
-          rows.length + reserveRows.length > 1000 ||
+          rows.length + reserveRows.length + candidateRows.length > 1000 ||
           (commander != null && commander is! String)) {
         throw const FormatException('Deck inválido.');
       }
       final cards = rows.map(DeckCard.decode).toList();
       final sideboard = reserveRows.map(DeckCard.decode).toList();
+      final considering = candidateRows.map(DeckCard.decode).toList();
+      final candidateKeys = considering.map((row) => row.key).toSet();
       final reserveKeys = sideboard.map((row) => row.key).toSet();
       final keys = cards.map((row) => row.key).toSet();
       final ids = cards.map((row) => row.id).toSet();
       if (keys.length != cards.length ||
           reserveKeys.length != sideboard.length ||
-          {...ids, ...sideboard.map((row) => row.id)}.length !=
-              cards.length + sideboard.length ||
+          candidateKeys.length != considering.length ||
+          {...ids, ...sideboard.map((row) => row.id), ...considering.map((row) => row.id)}.length !=
+              cards.length + sideboard.length + considering.length ||
           ids.length != cards.length ||
           (commander != null && !ids.contains(commander))) {
         throw const FormatException('Identidades de carta inválidas.');
@@ -442,6 +503,7 @@ class LocalDeck {
         commanderRowId: commander as String?,
         cards: cards,
         sideboard: sideboard,
+    considering: considering,
       );
     }
     throw const FormatException('Deck inválido.');
@@ -478,6 +540,7 @@ class DeckLibrary {
   static const maxDecks = 200;
 
   static int _schema(List<LocalDeck> decks) {
+    if (decks.any((deck) => deck.considering.isNotEmpty)) return 5;
     if (decks.any(
       (deck) => [
         ...deck.cards,
@@ -510,7 +573,7 @@ class DeckLibrary {
     }
     if (jsonDecode(raw)
         case {'schema': final int schema, 'decks': final List rows}
-        when schema == 1 || schema == 2 || schema == 3 || schema == 4) {
+        when schema == 1 || schema == 2 || schema == 3 || schema == 4 || schema == 5) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();
       if (schema != _schema(decks)) {
