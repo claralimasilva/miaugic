@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'card_favorites.dart';
 import 'card_image_clipboard.dart';
+import 'card_scanner.dart';
 import 'cards_inline_guide.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
@@ -15,6 +16,8 @@ class MiaugicCardsPage extends StatefulWidget {
   const MiaugicCardsPage({
     super.key,
     this.search,
+    this.active = true,
+    this.captureCard,
     this.ligaPrice,
     this.authorizePrices,
     this.priceScope,
@@ -24,6 +27,8 @@ class MiaugicCardsPage extends StatefulWidget {
   });
 
   final MesaArtSearch? search;
+  final bool active;
+  final Future<List<String>?> Function()? captureCard;
   final LigaPriceLookup? ligaPrice;
   final Future<bool> Function()? authorizePrices;
   final ValueListenable<Object>? Function()? priceScope;
@@ -39,6 +44,8 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   final _query = TextEditingController();
   late final _catalog = widget.search ?? MesaArtSearch();
   bool _busy = false;
+  bool _scanBusy = false;
+  int _scanEpoch = 0;
   String? _error;
   List<MesaCardArt>? _cards;
   int _generation = 0;
@@ -227,6 +234,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   void _changeSegment(bool favorites) {
     if (favorites == _showFavorites) return;
     _suggestDebounce?.cancel();
+    _scanEpoch++;
     FocusScope.of(context).unfocus();
     setState(() {
       _showFavorites = favorites;
@@ -236,7 +244,14 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   }
 
   @override
+  void didUpdateWidget(covariant MiaugicCardsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) _scanEpoch++;
+  }
+
+  @override
   void dispose() {
+    _scanEpoch++;
     _clearHistory();
     _scope?.removeListener(_scopeChanged);
     _suggestDebounce?.cancel();
@@ -272,6 +287,43 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         });
       }
     });
+  }
+
+  Future<void> _scanCard() async {
+    if (_scanBusy || _busy || _showFavorites || !widget.active) return;
+    final epoch = ++_scanEpoch;
+    final generation = _generation;
+    bool current() =>
+        mounted &&
+        widget.active &&
+        !_showFavorites &&
+        epoch == _scanEpoch &&
+        generation == _generation;
+    FocusScope.of(context).unfocus();
+    _suggestDebounce?.cancel();
+    setState(() => _scanBusy = true);
+    try {
+      List<String>? captured;
+      String? error;
+      try {
+        captured = await (widget.captureCard ?? captureCardNames)();
+      } catch (_) {
+        error = 'Não foi possível reconhecer a foto. Digite o nome da carta.';
+      }
+      if (!mounted || !current() || (captured == null && error == null)) return;
+      final candidates = cardNameCandidates(captured ?? const []);
+      final query = await showDialog<String>(
+        context: context,
+        builder: (_) => _CardScanReview(candidates: candidates, error: error),
+      );
+      if (!current() || query == null || !validScanName(query)) return;
+      _query.text = query;
+      // Do not use selected: the normal results preserve ambiguous printings.
+      // No request is made until the user confirms the editable query.
+      await _search();
+    } finally {
+      if (mounted) setState(() => _scanBusy = false);
+    }
   }
 
   Future<void> _selectSuggestion(String name) async {
@@ -497,6 +549,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                   ),
                 ),
               ),
+              TextButton.icon(
+                onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
+                icon: const Icon(Icons.local_offer_outlined),
+                label: const Text('Ver na LigaMagic'),
+              ),
             ],
           ),
         ),
@@ -587,11 +644,6 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
               ),
             ],
             _localHistory(card),
-            TextButton.icon(
-              onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
-              icon: const Icon(Icons.local_offer_outlined),
-              label: const Text('Ver na LigaMagic'),
-            ),
             if (showPreview)
               TextButton.icon(
                 onPressed: () =>
@@ -599,6 +651,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                 icon: const Icon(Icons.receipt_long_outlined),
                 label: const Text('Preços no MYP Cards'),
               ),
+            TextButton.icon(
+              onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
+              icon: const Icon(Icons.local_offer_outlined),
+              label: const Text('Ver na LigaMagic'),
+            ),
           ],
         ),
       ),
@@ -764,7 +821,20 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text('Buscar cartas', style: theme.textTheme.titleLarge),
+        Row(
+          children: [
+            Expanded(
+              child: Text('Buscar cartas', style: theme.textTheme.titleLarge),
+            ),
+            if (widget.captureCard != null || cardScannerSupported)
+              IconButton(
+                key: const ValueKey('miaugic-card-scan'),
+                tooltip: 'Fotografar carta',
+                onPressed: _busy || _scanBusy ? null : _scanCard,
+                icon: const Icon(Icons.photo_camera_outlined),
+              ),
+          ],
+        ),
         const SizedBox(height: 8),
         const Text('Busque em português ou inglês no Scryfall.'),
         const SizedBox(height: 12),
@@ -822,4 +892,72 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       ],
     );
   }
+}
+
+class _CardScanReview extends StatefulWidget {
+  const _CardScanReview({required this.candidates, this.error});
+
+  final List<String> candidates;
+  final String? error;
+
+  @override
+  State<_CardScanReview> createState() => _CardScanReviewState();
+}
+
+class _CardScanReviewState extends State<_CardScanReview> {
+  late final _name = TextEditingController(
+    text: widget.candidates.firstOrNull ?? '',
+  );
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Conferir carta fotografada'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.error ?? 'Confira o nome antes de buscar. A foto não é enviada; a edição deve ser escolhida nos resultados.',
+        ),
+        if (widget.candidates.length > 1)
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final candidate in widget.candidates)
+                ActionChip(
+                  label: Text(candidate),
+                  onPressed: () => setState(() => _name.text = candidate),
+                ),
+            ],
+          ),
+        TextField(
+          key: const ValueKey('miaugic-card-scan-name'),
+          controller: _name,
+          maxLength: 80,
+          decoration: const InputDecoration(labelText: 'Nome da carta'),
+          onChanged: (_) => setState(() {}),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        key: const ValueKey('miaugic-card-scan-confirm'),
+        onPressed: validScanName(_name.text.trim())
+            ? () => Navigator.pop(context, _name.text.trim())
+            : null,
+        child: const Text('Buscar no Scryfall'),
+      ),
+    ],
+  );
 }

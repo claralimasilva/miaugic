@@ -37,6 +37,8 @@ class MiaugicDecksPage extends StatefulWidget {
   State<MiaugicDecksPage> createState() => _MiaugicDecksPageState();
 }
 
+enum _DeckMenuAction { importDeck, removeRows, renameDeck, deleteDeck }
+
 class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   List<LocalDeck> _decks = const [];
   String? _selected;
@@ -52,6 +54,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   static const _densityKey = 'miaugic.deck_view.v1';
   late final _catalog = widget.search ?? MesaArtSearch();
   late final _importCatalog = widget.importCatalog ?? DeckImportCatalog();
+  final _recommendationCache = DeckImprovementCache();
 
   LocalDeck? get _deck {
     for (final deck in _decks) {
@@ -301,6 +304,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           deck,
           card,
           preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+          openLiga: widget.open == null ? null : _openLigaCard,
         );
         if (removeRowId == null || !_isCurrent(deck)) return;
       }
@@ -325,6 +329,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       catalog: _catalog,
       preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
       onConsidering: (candidate) => considering = candidate,
+      openLiga: widget.open == null ? null : _openLigaCard,
+      cache: _recommendationCache,
     );
     if (!_isCurrent(deck)) return;
     if (considering != null) {
@@ -338,7 +344,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   Future<void> _add(LocalDeck deck) async {
     final card = await showDialog<MesaCardArt>(
       context: context,
-      builder: (_) => _DeckCardSearch(catalog: _catalog),
+      builder: (_) => _DeckCardSearch(
+        catalog: _catalog,
+        openLiga: widget.open == null ? null : _openLigaCard,
+      ),
     );
     if (!mounted || card == null || _deck?.id != deck.id) return;
     await _change(deck, card, 1);
@@ -349,13 +358,16 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         candidate ??
         await showDialog<MesaCardArt>(
           context: context,
-          builder: (_) => _DeckCardSearch(catalog: _catalog),
+          builder: (_) => _DeckCardSearch(
+            catalog: _catalog,
+            openLiga: widget.open == null ? null : _openLigaCard,
+          ),
         );
     if (card == null || !_isCurrent(deck)) return;
     try {
       final next = deck.addConsidering(card);
       if (identical(next, deck)) {
-        _message('Carta já está no Considering.');
+        _message('Carta já está em avaliação.');
         return;
       }
       await _replace(next);
@@ -374,6 +386,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           deck,
           row.card,
           preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+          openLiga: widget.open == null ? null : _openLigaCard,
         );
         if (removeRowId == null || !_isCurrent(deck)) return;
       }
@@ -397,13 +410,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   Widget _consideringSection(LocalDeck deck) => _listSection(
     deck,
     'considering',
-    'Considering (${deck.consideringCount})',
+    'Em avaliação (${deck.consideringCount})',
     [
       const Text('Cartas em avaliação, fora do deck ativo.'),
       OutlinedButton.icon(
         onPressed: _busy ? null : () => _addConsidering(deck),
         icon: const Icon(Icons.search),
-        label: const Text('Adicionar ao Considering'),
+        label: const Text('Guardar para avaliar'),
       ),
       for (final row in _sortedRows(deck.considering))
         Column(
@@ -428,8 +441,14 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   ),
                   onPressed: _busy ? null : () => _removeConsidering(deck, row),
                   icon: const Icon(Icons.delete_outline),
-                  label: const Text('Remover do Considering'),
+                  label: const Text('Remover da avaliação'),
                 ),
+                if (widget.open != null)
+                  TextButton.icon(
+                    onPressed: () => _openLigaCard(row.card),
+                    icon: const Icon(Icons.local_offer_outlined),
+                    label: const Text('Ver na LigaMagic'),
+                  ),
               ],
             ),
           ],
@@ -1182,13 +1201,22 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       for (final row in deck.cards) row.id: row.functionalRoles,
     };
     final heading = <Widget>[
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: _busy ? null : () => setState(() => _selected = null),
-          icon: const Icon(Icons.arrow_back),
-          label: const Text('Meus decks'),
-        ),
+      Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => _selected = null),
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('Meus decks'),
+              ),
+            ),
+          ),
+          _deckMenu(deck),
+        ],
       ),
       Text(deck.name, style: Theme.of(context).textTheme.headlineSmall),
       Text(
@@ -1196,57 +1224,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         style: Theme.of(context).textTheme.bodyMedium,
       ),
       const Text('A legalidade do deck ainda não é verificada.'),
-      const SizedBox(height: 12),
+      const SizedBox(height: 8),
       FilledButton.icon(
         onPressed: _busy ? null : () => _add(deck),
         icon: const Icon(Icons.search),
         label: const Text('Adicionar carta'),
       ),
-      OutlinedButton.icon(
-        onPressed: _busy ? null : _import,
-        icon: const Icon(Icons.content_paste),
-        label: const Text('Importar novo deck'),
-      ),
-      OutlinedButton.icon(
-        key: const Key('deck-remove-selection'),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: Theme.of(context).colorScheme.error,
-        ),
-        onPressed:
-            _busy ||
-                (deck.cards.every((row) => !_canRemove(deck, row)) &&
-                    deck.sideboard.isEmpty)
-            ? null
-            : () => _chooseRowsToRemove(deck),
-        icon: const Icon(Icons.delete_outline),
-        label: const Text('Remover cartas'),
-      ),
-      OutlinedButton.icon(
-        onPressed: _busy ? null : () => _rename(deck),
-        icon: const Icon(Icons.edit_outlined),
-        label: const Text('Renomear deck'),
-      ),
-      OutlinedButton.icon(
-        key: const Key('deck-delete-open'),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: Theme.of(context).colorScheme.error,
-        ),
-        onPressed: _busy ? null : () => _deleteDeck(deck),
-        icon: const Icon(Icons.delete_outline),
-        label: const Text('Excluir deck'),
-      ),
-      OutlinedButton.icon(
-        key: const Key('deck-analysis-open'),
-        onPressed: _busy ? null : () => _showAnalysis(deck),
-        icon: const Icon(Icons.bar_chart),
-        label: const Text('Análise do deck'),
-      ),
-      OutlinedButton.icon(
-        key: const Key('deck-improvements-open'),
-        onPressed: _busy ? null : () => _improvements(deck),
-        icon: const Icon(Icons.auto_awesome),
-        label: const Text('Melhorias do deck'),
-      ),
+      _deckQuickActions(deck),
       if (_busy) const LinearProgressIndicator(),
       _viewSettings(),
       if (deck.cards.isNotEmpty) _roleSummary(deck),
@@ -1281,62 +1265,186 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     );
   }
 
-  Widget _viewSettings() {
-    final enabled = _densityLoaded && !_savingDensity;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Visualização'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
+  Widget _deckMenu(LocalDeck deck) {
+    final hasRemovable =
+        deck.cards.any((row) => _canRemove(deck, row)) ||
+        deck.sideboard.isNotEmpty;
+    PopupMenuItem<_DeckMenuAction> item(
+      _DeckMenuAction value,
+      IconData icon,
+      String label, {
+      Key? key,
+      bool enabled = true,
+      bool destructive = false,
+    }) {
+      final color = destructive && enabled
+          ? Theme.of(context).colorScheme.error
+          : null;
+      return PopupMenuItem<_DeckMenuAction>(
+        key: key,
+        value: value,
+        enabled: enabled,
+        child: Row(
           children: [
-            ChoiceChip(
-              label: const Text('Lista por nome'),
-              selected: !_grid,
-              onSelected: enabled ? (_) => _setDensity(grid: false) : null,
-            ),
-            ChoiceChip(
-              label: const Text('Grade de cartas'),
-              selected: _grid,
-              onSelected: enabled ? (_) => _setDensity(grid: true) : null,
+            Icon(icon, color: color),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(label, style: TextStyle(color: color)),
             ),
           ],
         ),
-        if (_grid)
+      );
+    }
+
+    return PopupMenuButton<_DeckMenuAction>(
+      key: const Key('deck-actions-menu'),
+      tooltip: 'Mais opções do deck',
+      enabled: !_busy && !_loadFailed,
+      icon: const Icon(Icons.more_vert),
+      onSelected: (action) async {
+        if (!_isCurrent(deck)) return;
+        switch (action) {
+          case _DeckMenuAction.importDeck:
+            await _import();
+            return;
+          case _DeckMenuAction.removeRows:
+            await _chooseRowsToRemove(deck);
+            return;
+          case _DeckMenuAction.renameDeck:
+            await _rename(deck);
+            return;
+          case _DeckMenuAction.deleteDeck:
+            await _deleteDeck(deck);
+            return;
+        }
+      },
+      itemBuilder: (_) => [
+        item(
+          _DeckMenuAction.importDeck,
+          Icons.content_paste,
+          'Importar novo deck',
+        ),
+        item(
+          _DeckMenuAction.removeRows,
+          Icons.delete_outline,
+          'Remover cartas',
+          key: const Key('deck-remove-selection'),
+          enabled: hasRemovable,
+          destructive: true,
+        ),
+        item(_DeckMenuAction.renameDeck, Icons.edit_outlined, 'Renomear deck'),
+        item(
+          _DeckMenuAction.deleteDeck,
+          Icons.delete_outline,
+          'Excluir deck',
+          key: const Key('deck-delete-open'),
+          destructive: true,
+        ),
+      ],
+    );
+  }
+
+  Widget _deckQuickActions(LocalDeck deck) => LayoutBuilder(
+    builder: (context, constraints) {
+      const gap = 8.0;
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      final sideBySide = constraints.maxWidth >= 264 * scale + gap;
+      final width = sideBySide
+          ? (constraints.maxWidth - gap) / 2
+          : constraints.maxWidth;
+      return Wrap(
+        spacing: gap,
+        children: [
+          SizedBox(
+            width: width,
+            child: Tooltip(
+              message: 'Análise do deck',
+              child: OutlinedButton.icon(
+                key: const Key('deck-analysis-open'),
+                onPressed: _busy ? null : () => _showAnalysis(deck),
+                icon: const Icon(Icons.bar_chart),
+                label: const Text('Análise'),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: width,
+            child: Tooltip(
+              message: 'Melhorias do deck',
+              child: OutlinedButton.icon(
+                key: const Key('deck-improvements-open'),
+                onPressed: _busy ? null : () => _improvements(deck),
+                icon: const Icon(Icons.auto_awesome),
+                label: const Text('Melhorias'),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _viewSettings() {
+    final enabled = _densityLoaded && !_savingDensity;
+    return Semantics(
+      container: true,
+      label: 'Visualização do deck',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           Wrap(
-            spacing: 16,
+            spacing: 8,
             runSpacing: 4,
             children: [
-              DropdownButton<int>(
-                key: const Key('deck-grid-rows'),
-                value: _rows,
-                onChanged: enabled ? (value) => _setDensity(rows: value) : null,
-                items: [
-                  for (var value = 2; value <= 6; value++)
-                    DropdownMenuItem(
-                      value: value,
-                      child: Text('$value linhas'),
-                    ),
-                ],
+              ChoiceChip(
+                label: const Text('Lista por nome'),
+                selected: !_grid,
+                onSelected: enabled ? (_) => _setDensity(grid: false) : null,
               ),
-              DropdownButton<int>(
-                key: const Key('deck-grid-columns'),
-                value: _columns,
-                onChanged: enabled
-                    ? (value) => _setDensity(columns: value)
-                    : null,
-                items: [
-                  for (var value = 1; value <= 5; value++)
-                    DropdownMenuItem(
-                      value: value,
-                      child: Text('$value colunas'),
-                    ),
-                ],
+              ChoiceChip(
+                label: const Text('Grade de cartas'),
+                selected: _grid,
+                onSelected: enabled ? (_) => _setDensity(grid: true) : null,
               ),
             ],
           ),
-      ],
+          if (_grid)
+            Wrap(
+              spacing: 16,
+              runSpacing: 4,
+              children: [
+                DropdownButton<int>(
+                  key: const Key('deck-grid-rows'),
+                  value: _rows,
+                  onChanged: enabled
+                      ? (value) => _setDensity(rows: value)
+                      : null,
+                  items: [
+                    for (var value = 2; value <= 6; value++)
+                      DropdownMenuItem(
+                        value: value,
+                        child: Text('$value linhas'),
+                      ),
+                  ],
+                ),
+                DropdownButton<int>(
+                  key: const Key('deck-grid-columns'),
+                  value: _columns,
+                  onChanged: enabled
+                      ? (value) => _setDensity(columns: value)
+                      : null,
+                  items: [
+                    for (var value = 1; value <= 5; value++)
+                      DropdownMenuItem(
+                        value: value,
+                        child: Text('$value colunas'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+        ],
+      ),
     );
   }
 
@@ -1357,14 +1465,37 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           .floor()
           .clamp(1, _columns)
           .toInt();
-      final minHeight = 96 + 28 * scale;
+      // Keep the requested density, but never make a tile taller than
+      // the selected column width needs for an uncropped portrait card.
+      // The remaining space is available to more rows rather than a dark
+      // background above and below the art.
+      final tileWidth = (width - gap * (columns - 1)) / columns;
+      final caption = TextPainter(
+        text: TextSpan(
+          text: 'Ág ×1',
+          style: Theme.of(context).textTheme.labelSmall,
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final captionHeight = 2 * caption.height + 12;
+      caption.dispose();
+      final minHeight = 56 + captionHeight;
       final rows = ((viewport.maxHeight + gap) / (minHeight + gap))
           .floor()
           .clamp(1, _rows)
           .toInt();
-      final extent = ((viewport.maxHeight - gap * (rows - 1)) / rows)
+      final preferredExtent = ((viewport.maxHeight - gap * (rows - 1)) / rows)
           .clamp(minHeight, double.infinity)
           .toDouble();
+      final naturalExtent = (tileWidth - 8) * 88 / 63 + captionHeight;
+      final extent = preferredExtent < naturalExtent
+          ? preferredExtent
+          : naturalExtent;
+      final visibleRows = ((viewport.maxHeight + gap) / (extent + gap))
+          .floor()
+          .clamp(1, 999);
       final delegate = SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
         mainAxisExtent: extent,
@@ -1449,8 +1580,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   ...heading,
-                  if (rows != _rows || columns != _columns)
-                    Text('Nesta tela: $rows linhas × $columns colunas'),
+                  if (visibleRows != _rows || columns != _columns)
+                    Text('Nesta tela: $visibleRows linhas × $columns colunas'),
                 ],
               ),
             ),
@@ -1520,11 +1651,17 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   child: Center(
                     child: AspectRatio(
                       aspectRatio: 63 / 88,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: _deckArtPreview(
-                          row.displayedArt,
-                          widget.artPreviewBuilder,
+                      child: LayoutBuilder(
+                        builder: (context, bounds) => ClipRRect(
+                          // Match the card's rounded corners at its actual
+                          // size; do not crop its printed border or artwork.
+                          borderRadius: BorderRadius.circular(
+                            bounds.maxWidth * .045,
+                          ),
+                          child: _deckArtPreview(
+                            row.displayedArt,
+                            widget.artPreviewBuilder,
+                          ),
                         ),
                       ),
                     ),
@@ -1590,10 +1727,33 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     await _openAnalysisCard(deck, entry);
   }
 
+  Future<LocalDeck?> _completeAnalysis(LocalDeck deck) async {
+    if (!_isCurrent(deck)) return null;
+    try {
+      final confirmed = await _importCatalog.completeAnalysis(
+        deck,
+        stillCurrent: () => _isCurrent(deck),
+      );
+      if (!_isCurrent(deck)) return null;
+      final next = deck.withAnalysisMetadata(confirmed);
+      if (identical(next, deck)) return null;
+      await _replace(next);
+      return _isCurrent(next) ? _deck : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _showAnalysis(LocalDeck deck) => showDeckAnalysis(
     context,
     deck,
-    openCard: (entry) => _openAnalysisCard(deck, entry),
+    complete: _completeAnalysis,
+    openCard: (entry) async {
+      final live = _deck;
+      if (live != null && live.id == deck.id) {
+        await _openAnalysisCard(live, entry);
+      }
+    },
   );
 
   Future<void> _openAnalysisCard(
@@ -2385,8 +2545,9 @@ class _DeckNameDialogState extends State<_DeckNameDialog> {
 }
 
 class _DeckCardSearch extends StatefulWidget {
-  const _DeckCardSearch({required this.catalog});
+  const _DeckCardSearch({required this.catalog, this.openLiga});
   final MesaArtSearch catalog;
+  final Future<void> Function(MesaCardArt)? openLiga;
   @override
   State<_DeckCardSearch> createState() => _DeckCardSearchState();
 }
@@ -2468,6 +2629,13 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
                         if (card.typeLine != null) card.typeLine!,
                       ].join(' · '),
                     ),
+                    trailing: widget.openLiga == null
+                        ? null
+                        : IconButton(
+                            tooltip: 'Ver na LigaMagic: ${card.name}',
+                            icon: const Icon(Icons.local_offer_outlined),
+                            onPressed: () => widget.openLiga!(card),
+                          ),
                     onTap: _busy ? null : () => Navigator.pop(context, card),
                   ),
               ],
@@ -2629,7 +2797,7 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
                             : row.line.sideboard
                             ? ' • Reserva'
                             : row.line.considering
-                            ? ' • Considering'
+                            ? ' • Em avaliação'
                             : ''}',
                       ),
                       if (row.card case final card?)

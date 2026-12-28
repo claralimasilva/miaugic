@@ -96,6 +96,50 @@ LocalDeck _fixture() {
 }
 
 void main() {
+  test(
+    'transform cards use explicit front colors only and preserve known values',
+    () {
+      final original = MesaCardArt.fromJson(
+        _cardJson(
+          1,
+          type: 'Creature — Cat',
+          stats: {
+            'cmc': 2,
+            'layout': 'transform',
+            'card_faces': [
+              {
+                'colors': ['U'],
+              },
+              {
+                'colors': ['R'],
+              },
+            ],
+            'color_identity': ['U', 'R'],
+          },
+        ),
+      )!;
+      expect(original.analysisMetadata?.colors, ['U']);
+      expect(original.analysisMetadata?.manaValue, 2);
+      final other = MesaCardArt.fromJson(
+        _cardJson(
+          2,
+          stats: {
+            'cmc': 9,
+            'colors': ['R'],
+          },
+        ),
+      )!;
+      expect(original.withCatalogAnalysis(other), same(original));
+      final legacy = MesaCardArt.fromJson(
+        _cardJson(1, type: 'Creature — Cat'),
+      )!;
+      final enriched = legacy.withCatalogAnalysis(original);
+      expect(enriched.analysisMetadata?.colors, ['U']);
+      expect(enriched.analysisMetadata?.manaValue, 2);
+      expect(enriched.source, legacy.source);
+    },
+  );
+
   test('weighted decimal average excludes lands and unconfirmed values', () {
     final deck = _fixture();
     final original = deck.toJson();

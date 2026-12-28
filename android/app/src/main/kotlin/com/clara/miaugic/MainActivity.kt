@@ -15,6 +15,7 @@ class MainActivity : FlutterActivity() {
     private val rulesTranslation = RulesTranslation()
     private val apkUpdate = ApkUpdate(this)
     private val cardClipboard = CardClipboard(this)
+    private val cardScanner = CardScanner(this)
     private var accountChannel: MethodChannel? = null
     private var pendingAccountCallback: String? = null
 
@@ -34,6 +35,7 @@ class MainActivity : FlutterActivity() {
         resultsBackup.attach(flutterEngine)
         apkUpdate.attach(flutterEngine)
         cardClipboard.attach(flutterEngine)
+        cardScanner.attach(flutterEngine)
         rulesTranslation.attach(flutterEngine)
         acceptAccountCallback(intent)
         accountChannel = MethodChannel(
@@ -79,6 +81,7 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         apkUpdate.detach()
         cardClipboard.detach()
+        cardScanner.detach()
         rulesTranslation.detach()
         resultsBackup.detach()
         accountChannel?.setMethodCallHandler(null)
@@ -146,7 +149,9 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Android activity result callback used by FlutterActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (!resultsBackup.complete(requestCode, resultCode, data)) {
+        if (!cardScanner.complete(requestCode, resultCode) &&
+            !resultsBackup.complete(requestCode, resultCode, data)
+        ) {
             super.onActivityResult(requestCode, resultCode, data)
         }
     }

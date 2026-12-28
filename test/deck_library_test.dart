@@ -124,6 +124,24 @@ Future<void> _tapDeckControl(
   await tester.tap(visible);
 }
 
+Future<void> _tapDeckMenuItem(
+  WidgetTester tester,
+  String deckId,
+  Finder item, {
+  double delta = 160,
+}) async {
+  await _tapDeckControl(
+    tester,
+    deckId,
+    find.byKey(const Key('deck-actions-menu')),
+    delta: delta,
+  );
+  await tester.pumpAndSettle();
+  expect(item.hitTestable(), findsOneWidget);
+  await tester.tap(item.hitTestable());
+  await tester.pumpAndSettle();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -310,6 +328,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final deck = LocalDeck.create('Deck Considering');
       await DeckLibrary.save([deck], expected: const []);
+      final opened = <Uri>[];
       final search = MesaArtSearch(
         get: (_, _) async => http.Response(
           jsonEncode({
@@ -322,21 +341,30 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(body: MiaugicDecksPage(search: search)),
+          home: Scaffold(
+            body: MiaugicDecksPage(
+              search: search,
+              open: (uri) async {
+                opened.add(uri);
+                return true;
+              },
+            ),
+          ),
         ),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text(deck.name));
       await tester.pumpAndSettle();
-      await _tapDeckControl(
-        tester,
-        deck.id,
-        find.text('Adicionar ao Considering'),
-      );
+      await _tapDeckControl(tester, deck.id, find.text('Guardar para avaliar'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Carta de teste');
       await tester.tap(find.text('Pesquisar'));
       await tester.pumpAndSettle();
+      final searchLink = find.byTooltip('Ver na LigaMagic: Carta de teste');
+      expect(searchLink.hitTestable(), findsOneWidget);
+      await tester.tap(searchLink.hitTestable());
+      await tester.pumpAndSettle();
+      expect(opened.single.queryParameters['card'], 'Carta de teste');
       final result = find.widgetWithText(ListTile, 'Carta de teste');
       expect(result.hitTestable(), findsOneWidget);
       await tester.tap(result.hitTestable());
@@ -344,7 +372,16 @@ void main() {
       var saved = (await DeckLibrary.load()).single;
       expect(saved.count, 0);
       expect(saved.consideringCount, 1);
-      await _tapDeckControl(tester, deck.id, find.text('Mover para o deck'));
+      await _tapDeckControl(tester, deck.id, find.text('Ver na LigaMagic'));
+      await tester.pumpAndSettle();
+      expect(opened, hasLength(2));
+      expect(opened.last.queryParameters['card'], 'Carta de teste');
+      await _tapDeckControl(
+        tester,
+        deck.id,
+        find.text('Mover para o deck'),
+        delta: -160,
+      );
       await tester.pumpAndSettle();
       saved = (await DeckLibrary.load()).single;
       expect(saved.count, 1);
@@ -352,6 +389,155 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('deck actions are compact and overflow stays accessible', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(320, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final deck = LocalDeck.create('Deck compacto');
+    await DeckLibrary.save([deck], expected: const []);
+    Widget app(double scale) => MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
+      ),
+      home: const Scaffold(body: MiaugicDecksPage()),
+    );
+    await tester.pumpWidget(app(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(deck.name));
+    await tester.pumpAndSettle();
+    final analysis = find.byKey(const Key('deck-analysis-open'));
+    final improvements = find.byKey(const Key('deck-improvements-open'));
+    expect(find.text('Adicionar carta').hitTestable(), findsOneWidget);
+    expect(
+      tester.getTopLeft(analysis).dy,
+      closeTo(tester.getTopLeft(improvements).dy, 1),
+    );
+    expect(
+      tester.getTopLeft(analysis).dx,
+      lessThan(tester.getTopLeft(improvements).dx),
+    );
+    expect(find.text('Importar novo deck'), findsNothing);
+    expect(find.text('Renomear deck'), findsNothing);
+    await tester.tap(find.byKey(const Key('deck-actions-menu')));
+    await tester.pumpAndSettle();
+    expect(find.text('Importar novo deck'), findsOneWidget);
+    expect(find.text('Renomear deck'), findsOneWidget);
+    final bulkRemove = find.byKey(const Key('deck-remove-selection'));
+    final item = tester.widget<PopupMenuItem<dynamic>>(bulkRemove);
+    expect(item.enabled, isFalse);
+    await tester.tap(find.byKey(const Key('deck-delete-open')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Excluir "Deck compacto"'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(app(1.8));
+    await tester.pumpAndSettle();
+    expect(analysis, findsOneWidget);
+    expect(improvements, findsOneWidget);
+    expect(
+      tester.getTopLeft(improvements).dy,
+      greaterThan(tester.getTopLeft(analysis).dy),
+    );
+    expect(
+      find.byKey(const Key('deck-actions-menu')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    expect((await DeckLibrary.load()).single.toJson(), deck.toJson());
+  });
+
+  testWidgets('grid hugs card art and reuses its cached image on reopen', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({
+      'miaugic.deck_view.v1': 'grid:2:2',
+    });
+    final deck = LocalDeck.create('Deck com arte').changeCard(sample(), 1);
+    await DeckLibrary.save([deck], expected: const []);
+    final provider = _ControlledArtProvider();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MiaugicDecksPage(
+            artPreviewBuilder: (_) => Image(
+              image: provider,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(deck.name));
+    await tester.pumpAndSettle();
+    final tile = find.byKey(ValueKey('deck-grid-card-${deck.cards.single.id}'));
+    final drawer = find.text('Criaturas (1)');
+    final art = find.descendant(of: tile, matching: find.byType(AspectRatio));
+    final title = find.descendant(of: tile, matching: find.text(sample().name));
+    Future<void> reveal(Finder target, {double delta = 160}) async {
+      await tester.scrollUntilVisible(
+        target,
+        delta,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await reveal(tile);
+    expect(provider.loads, 1);
+    provider.complete(Colors.pink);
+    await tester.pumpAndSettle();
+    final frame = tester.getRect(art);
+    final bounds = tester.getRect(tile);
+    expect(frame.width / frame.height, closeTo(63 / 88, .02));
+    expect(bounds.height, lessThan(320));
+    expect(frame.top - bounds.top, lessThan(12));
+    expect(tester.getRect(title).top - frame.bottom, lessThan(12));
+    final raw = find.descendant(of: tile, matching: find.byType(RawImage));
+    expect(tester.widget<RawImage>(raw).image, isNotNull);
+    await reveal(drawer, delta: -160);
+    await tester.tap(drawer.hitTestable());
+    await tester.pumpAndSettle();
+    expect(tile, findsNothing);
+    await tester.tap(drawer.hitTestable());
+    await tester.pumpAndSettle();
+    await reveal(tile);
+    expect(provider.loads, 1);
+    expect(tester.widget<RawImage>(raw).image, isNotNull);
+    await reveal(find.text('Meus decks'), delta: -160);
+    await tester.tap(find.text('Meus decks').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(deck.name));
+    await tester.pumpAndSettle();
+    await reveal(tile);
+    expect(provider.loads, 1);
+    expect(tester.widget<RawImage>(raw).image, isNotNull);
+    final rows = find.byKey(const Key('deck-grid-rows'));
+    await reveal(rows, delta: -160);
+    expect(tester.widget<DropdownButton<int>>(rows).value, 2);
+    expect(
+      tester
+          .widget<DropdownButton<int>>(
+            find.byKey(const Key('deck-grid-columns')),
+          )
+          .value,
+      2,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('delete deck confirms and preserves other decks on reopen', (
     tester,
@@ -390,7 +576,7 @@ void main() {
     await tester.tap(find.text(second.name));
     await tester.pumpAndSettle();
     final deleteDetail = find.byKey(const Key('deck-delete-open'));
-    await _tapDeckControl(tester, second.id, deleteDetail);
+    await _tapDeckMenuItem(tester, second.id, deleteDetail);
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
@@ -453,7 +639,7 @@ void main() {
     await tester.pumpAndSettle();
     final select = find.byKey(const Key('deck-remove-selection'));
     Future<void> openSelect() async {
-      await _tapDeckControl(tester, deck.id, select, delta: -160);
+      await _tapDeckMenuItem(tester, deck.id, select, delta: -160);
       await tester.pumpAndSettle();
     }
 
@@ -1959,7 +2145,12 @@ void main() {
       (await DeckLibrary.load()).single.commander?.card.name,
       'Carta de teste',
     );
-    await _tapDeckControl(tester, created.id, find.text('Renomear deck'));
+    await _tapDeckMenuItem(
+      tester,
+      created.id,
+      find.text('Renomear deck'),
+      delta: -160,
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Deck revisado');
     await tester.pump();

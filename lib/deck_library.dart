@@ -219,7 +219,7 @@ class LocalDeck {
       } else {
         // Keep the chosen printing. Enrich missing metadata only when the
         // confirmed identity and type already match the explicit add result.
-        final enriched =
+        var enriched =
             delta > 0 &&
                 row.card.oracleMetadata == null &&
                 row.card.typeLine != null &&
@@ -227,6 +227,7 @@ class LocalDeck {
                 card.oracleMetadata != null
             ? row.card.withOracleMetadata(card.oracleMetadata!)
             : row.card;
+        if (delta > 0) enriched = enriched.withCatalogAnalysis(card);
         list[index] = DeckCard(
           row.id,
           enriched,
@@ -247,6 +248,40 @@ class LocalDeck {
       commanderRowId: list.any((row) => row.id == commanderRowId)
           ? commanderRowId
           : null,
+    );
+  }
+
+  /// Apply confirmed catalog facts in one revision without changing row
+  /// IDs, quantities, printing, art, notes, ownership or candidate cards.
+  LocalDeck withAnalysisMetadata(Map<String, MesaCardArt> confirmed) {
+    var changed = false;
+    DeckCard enrich(DeckCard row) {
+      final incoming = confirmed[row.id];
+      if (incoming == null) return row;
+      final enriched = row.card.withCatalogAnalysis(incoming);
+      if (identical(enriched, row.card)) return row;
+      changed = true;
+      return DeckCard(
+        row.id,
+        enriched,
+        row.quantity,
+        alternateArt: row.alternateArt,
+        owned: row.owned,
+        note: row.note,
+      );
+    }
+
+    final nextCards = cards.map(enrich).toList();
+    final nextReserve = sideboard.map(enrich).toList();
+    if (!changed) return this;
+    return LocalDeck(
+      id: id,
+      name: name,
+      revision: revision + 1,
+      commanderRowId: commanderRowId,
+      cards: nextCards,
+      sideboard: nextReserve,
+      considering: considering,
     );
   }
 
@@ -468,7 +503,7 @@ class LocalDeck {
       final reserve = map['sideboard'];
       final candidates = map['considering'];
       if (map.containsKey('considering') && candidates is! List) {
-        throw const FormatException('Considering inválido.');
+        throw const FormatException('Lista de cartas em avaliação inválida.');
       }
       final candidateRows = candidates as List? ?? const [];
       if (reserve != null && reserve is! List) {

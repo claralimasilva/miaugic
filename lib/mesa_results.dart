@@ -27,6 +27,23 @@ String? _normalizeMesaLabel(String? name, int limit) {
 String mesaPlayerDisplayName(String? name, int seat) =>
     normalizeMesaPlayerName(name) ?? 'Jogador ${seat + 1}';
 
+typedef MesaResultDeckChoice = ({String id, String label});
+typedef MesaResultDeckCorrection = ({
+  String? commander,
+  MesaResultDeckChoice? deck,
+});
+
+MesaResultDeckChoice? _readDeckChoice(Object? raw) {
+  if (raw is! Map ||
+      raw['id'] is! String ||
+      !_validResultId.hasMatch(raw['id'] as String) ||
+      raw['label'] is! String) {
+    return null;
+  }
+  final label = normalizeMesaDeckName(raw['label'] as String);
+  return label == null ? null : (id: raw['id'] as String, label: label);
+}
+
 class MesaMatchResult {
   MesaMatchResult({
     required this.id,
@@ -34,6 +51,9 @@ class MesaMatchResult {
     required List<String?> playerNames,
     required this.winnerSeat,
     List<String?>? playerDecks,
+    List<MesaResultDeckChoice?>? playerDeckChoices,
+    this.deckCorrected = false,
+    this.backupOriginId,
     this.session,
   }) : playedAt = playedAt.toUtc(),
        playerNames = List.unmodifiable([
@@ -47,8 +67,23 @@ class MesaMatchResult {
                  ? playerDecks[seat]
                  : null,
            ),
+       ]),
+       playerDeckChoices = List.unmodifiable([
+         for (var seat = 0; seat < playerNames.length; seat++)
+           if (playerDeckChoices != null && seat < playerDeckChoices.length)
+             _readDeckChoice(
+               playerDeckChoices[seat] == null
+                   ? null
+                   : {
+                       'id': playerDeckChoices[seat]!.id,
+                       'label': playerDeckChoices[seat]!.label,
+                     },
+             )
+           else
+             null,
        ]) {
-    if (!_validResultId.hasMatch(id)) {
+    if (!_validResultId.hasMatch(id) ||
+        (backupOriginId != null && !_validResultId.hasMatch(backupOriginId!))) {
       throw ArgumentError.value(id, 'id', 'Invalid match ID');
     }
     if (playerNames.length < 2 || playerNames.length > 6) {
@@ -78,6 +113,46 @@ class MesaMatchResult {
 
   /// Immutable commander labels, aligned with the participant seats.
   final List<String?> playerDecks;
+  final List<MesaResultDeckChoice?> playerDeckChoices;
+  final bool deckCorrected;
+
+  // Imported records keep a unique local ID, but retain the exact source ID
+  // to recognize later backups of the same immutable completed match.
+  final String? backupOriginId;
+
+  String? deckDisplay(int seat) {
+    final commander = playerDecks[seat];
+    final chosen = playerDeckChoices[seat]?.label;
+    if (chosen == null || chosen == commander) return commander ?? chosen;
+    return commander == null ? chosen : '$chosen · $commander';
+  }
+
+  MesaMatchResult correctDecks(
+    Map<int, MesaResultDeckCorrection> changes, {
+    String? confirmedBackupOriginId,
+  }) {
+    if (changes.isEmpty) return this;
+    final commanders = [...playerDecks];
+    final choices = [...playerDeckChoices];
+    for (final entry in changes.entries) {
+      if (entry.key < 0 || entry.key >= playerNames.length) {
+        throw ArgumentError('Participante inválido.');
+      }
+      commanders[entry.key] = normalizeMesaDeckName(entry.value.commander);
+      choices[entry.key] = entry.value.deck;
+    }
+    return MesaMatchResult(
+      id: id,
+      playedAt: playedAt,
+      playerNames: playerNames,
+      winnerSeat: winnerSeat,
+      playerDecks: commanders,
+      playerDeckChoices: choices,
+      deckCorrected: true,
+      backupOriginId: backupOriginId ?? confirmedBackupOriginId,
+      session: session,
+    );
+  }
 
   /// Zero-based. Null is an explicitly recorded draw.
   final int? winnerSeat;
@@ -99,6 +174,16 @@ class MesaMatchResult {
     'playedAt': playedAt.toIso8601String(),
     'playerNames': playerNames,
     if (playerDecks.any((deck) => deck != null)) 'playerDecks': playerDecks,
+    if (playerDeckChoices.any((deck) => deck != null))
+      'playerDeckChoices': [
+        for (final choice in playerDeckChoices)
+          if (choice == null)
+            null
+          else
+            {'id': choice.id, 'label': choice.label},
+      ],
+    if (deckCorrected) 'deckCorrected': true,
+    if (backupOriginId != null) 'backupOriginId': backupOriginId,
     'winnerSeat': winnerSeat,
     if (session case final report?) 'session': report.toJson(),
   };
@@ -114,6 +199,7 @@ class MesaMatchResult {
     final names = raw['playerNames'];
     final winner = raw['winnerSeat'];
     final decks = raw['playerDecks'];
+    final choices = raw['playerDeckChoices'];
     if (playedAt == null ||
         names is! List ||
         names.length < 2 ||
@@ -134,6 +220,15 @@ class MesaMatchResult {
           seats: names.length,
           winnerSeat: winnerIndex,
         ),
+        playerDeckChoices: choices is List
+            ? choices.take(names.length).map(_readDeckChoice).toList()
+            : null,
+        deckCorrected: raw['deckCorrected'] == true,
+        backupOriginId:
+            raw['backupOriginId'] is String &&
+                _validResultId.hasMatch(raw['backupOriginId'] as String)
+            ? raw['backupOriginId'] as String
+            : null,
         // Optional malformed deck entries do not discard a valid winner/date.
         playerDecks: decks is List
             ? [
@@ -162,6 +257,30 @@ class MesaMatchResults {
     _items.add(result);
     _sortAndTrim();
     return _ids.contains(result.id);
+  }
+
+  // An edit changes the existing immutable record in place, only when the
+  // expected object is still the current result for that match.
+  bool replaceCorrected(MesaMatchResult expected, MesaMatchResult corrected) {
+    final index = _items.indexWhere((item) => identical(item, expected));
+    if (index < 0 ||
+        !corrected.deckCorrected ||
+        corrected.id != expected.id ||
+        (corrected.backupOriginId != expected.backupOriginId &&
+            !(expected.backupOriginId == null &&
+                expected.id.startsWith('importado-') &&
+                corrected.backupOriginId != null)) ||
+        corrected.playedAt != expected.playedAt ||
+        corrected.winnerSeat != expected.winnerSeat ||
+        !identical(corrected.session, expected.session) ||
+        corrected.playerNames.length != expected.playerNames.length ||
+        corrected.playerNames.indexed.any(
+          (entry) => entry.$2 != expected.playerNames[entry.$1],
+        )) {
+      return false;
+    }
+    _items[index] = corrected;
+    return true;
   }
 
   /// Deletes only this saved result. Whether the live table already finished
