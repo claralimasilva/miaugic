@@ -3733,17 +3733,18 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
       });
       return;
     }
+    final previous = _review;
     final generation = ++_generation;
     setState(() {
       _busy = true;
       _error = null;
-      _review = null;
     });
     bool current() => mounted && generation == _generation;
     try {
       final review = await widget.catalog.resolve(
         parsed,
         stillCurrent: current,
+        previous: previous,
       );
       if (current()) setState(() => _review = review);
     } catch (_) {
@@ -3837,7 +3838,7 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
             if (review != null) ...[
               Text(
                 '${review.count} cartas na lista. '
-                '${review.complete ? 'Confira antes de salvar.' : 'Há itens a resolver. Edite a lista e consulte novamente.'}',
+                '${review.complete ? 'Confira antes de salvar.' : 'Há itens a resolver. Consulte novamente só os pendentes ou edite a lista.'}',
               ),
               for (final row in review.rows)
                 Padding(
