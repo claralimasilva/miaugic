@@ -251,7 +251,12 @@ class _MesaDiceDialogState extends State<MesaDiceDialog>
                     : () => _changeQuantity(-1),
                 icon: const Icon(Icons.remove),
               ),
-              Text('$_quantity dado${_quantity == 1 ? '' : 's'}'),
+              Flexible(
+                child: Text(
+                  '$_quantity dado${_quantity == 1 ? '' : 's'}',
+                  textAlign: TextAlign.center,
+                ),
+              ),
               IconButton(
                 tooltip: 'Aumentar quantidade de dados',
                 onPressed: _rolling || _quantity == 10
