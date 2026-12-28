@@ -651,6 +651,16 @@ void main() {
         isNull,
       );
       for (final row in [removable, reserve]) {
+        if (checkbox(row).evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            checkbox(row),
+            70,
+            scrollable: find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(Scrollable),
+            ),
+          );
+        }
         await Scrollable.ensureVisible(
           tester.element(checkbox(row)),
           alignment: .5,
