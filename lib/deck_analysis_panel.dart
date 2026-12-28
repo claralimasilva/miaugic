@@ -5,11 +5,13 @@ import 'deck_analysis.dart';
 import 'deck_library.dart';
 
 typedef DeckAnalysisOpenCard = Future<void> Function(DeckAnalysisEntry entry);
+typedef DeckAnalysisComplete = Future<LocalDeck?> Function(LocalDeck deck);
 
 Future<void> showDeckAnalysis(
   BuildContext context,
   LocalDeck deck, {
   DeckAnalysisOpenCard? openCard,
+  DeckAnalysisComplete? complete,
 }) async {
   final entry = await showDialog<DeckAnalysisEntry>(
     context: context,
@@ -20,6 +22,7 @@ Future<void> showDeckAnalysis(
         child: SingleChildScrollView(
           child: DeckAnalysisPanel(
             deck: deck,
+            complete: complete,
             openCard: openCard == null
                 ? null
                 : (entry) async {
@@ -124,10 +127,16 @@ const _manaColors = {
 };
 
 class DeckAnalysisPanel extends StatefulWidget {
-  const DeckAnalysisPanel({super.key, required this.deck, this.openCard});
+  const DeckAnalysisPanel({
+    super.key,
+    required this.deck,
+    this.openCard,
+    this.complete,
+  });
 
   final LocalDeck deck;
   final DeckAnalysisOpenCard? openCard;
+  final DeckAnalysisComplete? complete;
 
   @override
   State<DeckAnalysisPanel> createState() => _DeckAnalysisPanelState();
@@ -135,10 +144,41 @@ class DeckAnalysisPanel extends StatefulWidget {
 
 class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
   _Scope _scope = _Scope.active;
+  late LocalDeck _deck = widget.deck;
+  bool _completing = false;
+  String? _completionMessage;
+
+  @override
+  void didUpdateWidget(covariant DeckAnalysisPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.deck, widget.deck)) _deck = widget.deck;
+  }
+
+  Future<void> _complete() async {
+    setState(() {
+      _completing = true;
+      _completionMessage = null;
+    });
+    try {
+      final next = await widget.complete!(_deck);
+      if (!mounted) return;
+      setState(() {
+        if (next != null) _deck = next;
+        _completionMessage = next == null
+            ? 'Não foi possível confirmar mais dados agora.'
+            : 'Dados confirmados e salvos no deck.';
+      });
+    } finally {
+      if (mounted) setState(() => _completing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final result = analyzeDeck(widget.deck);
+    final result = analyzeDeck(_deck);
+    final missing = [..._deck.cards, ..._deck.sideboard]
+        .where((row) => row.card.needsAnalysisMetadata)
+        .length;
     final summary = switch (_scope) {
       _Scope.active => result.active,
       _Scope.main => result.main,
@@ -147,7 +187,7 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
     };
     final theme = Theme.of(context);
     final identity =
-        widget.deck.commander?.card.analysisMetadata?.colorIdentity;
+        _deck.commander?.card.analysisMetadata?.colorIdentity;
     const identityLabels = {
       'W': 'Branco',
       'U': 'Azul',
@@ -174,11 +214,22 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
           'Principal: ${result.main.total} · Comandante: '
           '${result.commander.total} · Reserva: ${result.reserve.total}',
         ),
-        if (widget.deck.commander != null)
+        if (_deck.commander != null)
           Text(
             'Identidade de cor do comandante: '
             '$identityLabel',
           ),
+        if (missing > 0) ...[
+          Text('$missing cartas distintas ainda têm dados incompletos.'),
+          if (widget.complete != null)
+            OutlinedButton.icon(
+              onPressed: _completing ? null : _complete,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Completar dados das cartas (até 75)'),
+            ),
+        ],
+        if (_completing) const LinearProgressIndicator(),
+        if (_completionMessage != null) Text(_completionMessage!),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,

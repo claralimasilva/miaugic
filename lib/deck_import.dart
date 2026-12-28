@@ -329,6 +329,54 @@ class DeckImportCatalog {
     }
   }
 
+  /// Use at most one collection request per explicit completion action.
+  Future<Map<String, MesaCardArt>> completeAnalysis(
+    LocalDeck deck, {
+    bool Function()? stillCurrent,
+  }) async {
+    final selected = <String, DeckImportLine>{};
+    final rowKeys = <String, String>{};
+    for (final row in [...deck.cards, ...deck.sideboard]) {
+      if (!row.card.needsAnalysisMetadata) continue;
+      final path = row.card.source.pathSegments;
+      if (path.length < 4 ||
+          path[0] != 'card' ||
+          !RegExp(r'^[a-z0-9]{2,8}$').hasMatch(path[1]) ||
+          !RegExp(r'^[a-zA-Z0-9]{1,20}$').hasMatch(path[2])) {
+        continue;
+      }
+      final line = DeckImportLine(
+        name: row.card.catalogName,
+        quantity: 1,
+        commander: false,
+        sideboard: false,
+        lineNumber: selected.length + 1,
+        setCode: path[1],
+        collector: path[2],
+      );
+      final key = _identifierKey(line.identifier);
+      if (!selected.containsKey(key) && selected.length >= 75) continue;
+      selected.putIfAbsent(key, () => line);
+      if (_normalized(selected[key]!.name) != _normalized(line.name)) continue;
+      rowKeys[row.id] = key;
+    }
+    if (selected.isEmpty) return const {};
+    final review = await resolve(
+      DeckImportList._(List.unmodifiable(selected.values)),
+      stillCurrent: stillCurrent,
+    );
+    final confirmed = <String, MesaCardArt>{
+      for (final row in review.rows)
+        // A multiple-printing warning from import does not merge rows here.
+        // The resolver has already checked printing and name individually.
+        if (row.card != null) _identifierKey(row.line.identifier): row.card!,
+    };
+    return {
+      for (final entry in rowKeys.entries)
+        if (confirmed[entry.value] case final card?) entry.key: card,
+    };
+  }
+
   Future<DeckImportReview> resolve(
     DeckImportList input, {
     bool Function()? stillCurrent,

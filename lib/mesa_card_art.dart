@@ -154,7 +154,18 @@ class CardAnalysisMetadata {
     final mana = raw is num && raw.isFinite && raw >= 0 && raw <= 100000
         ? raw.toDouble()
         : null;
-    final colors = _readColors(value['colors']);
+    // Double-faced cards can omit top-level colors. For transform and
+    // modal DFCs use the documented characteristics of the front face.
+    final faces = value['card_faces'];
+    final front = (value['layout'] == 'transform' ||
+            value['layout'] == 'modal_dfc') &&
+        faces is List &&
+        faces.isNotEmpty &&
+        faces.first is Map
+        ? faces.first as Map
+        : null;
+    final colors = _readColors(value['colors']) ??
+        (front == null ? null : _readColors(front['colors']));
     final identity = _readColors(value['color_identity']);
     if (mana == null && colors == null && identity == null) return null;
     return CardAnalysisMetadata._(mana, colors, identity);
@@ -254,6 +265,61 @@ class MesaCardArt {
     if (analysisMetadata case final metadata?)
       'analysisMetadata': metadata.toJson(),
   };
+
+  bool get needsAnalysisMetadata =>
+      typeLine == null ||
+      analysisMetadata?.manaValue == null ||
+      analysisMetadata?.colors == null ||
+      analysisMetadata?.colorIdentity == null;
+
+  // Fill missing facts, never replace the chosen printing, art or identity.
+  MesaCardArt withCatalogAnalysis(MesaCardArt confirmed) {
+    if (confirmed.oracleId == null ||
+        (oracleId != null && oracleId != confirmed.oracleId)) {
+      return this;
+    }
+    final oldPath = source.pathSegments;
+    final newPath = confirmed.source.pathSegments;
+    final exactPrinting = oldPath.length >= 3 &&
+        newPath.length >= 3 &&
+        oldPath[0] == 'card' &&
+        newPath[0] == 'card' &&
+        oldPath[1] == newPath[1] &&
+        oldPath[2] == newPath[2];
+    if (oracleId == null &&
+        (!exactPrinting ||
+            catalogName.toLowerCase() != confirmed.catalogName.toLowerCase())) {
+      return this;
+    }
+    final old = analysisMetadata;
+    final fresh = confirmed.analysisMetadata;
+    final type = typeLine ?? confirmed.typeLine;
+    final mana = old?.manaValue ?? fresh?.manaValue;
+    final colors = old?.colors ?? fresh?.colors;
+    final identity = old?.colorIdentity ?? fresh?.colorIdentity;
+    if (type == typeLine &&
+        mana == old?.manaValue &&
+        colors == old?.colors &&
+        identity == old?.colorIdentity) {
+      return this;
+    }
+    return MesaCardArt._(
+      name,
+      artist,
+      image,
+      source,
+      catalogName,
+      editionName,
+      oracleId,
+      type,
+      cardThumbnail,
+      cardPreview,
+      oracleMetadata,
+      mana == null && colors == null && identity == null
+          ? null
+          : CardAnalysisMetadata._(mana, colors, identity),
+    );
+  }
 
   // Enrich only the missing metadata; preserve the selected printing and art.
   MesaCardArt withOracleMetadata(CardOracleMetadata metadata) => MesaCardArt._(
@@ -705,6 +771,7 @@ class MesaArtSearch {
     MesaImprovementCue? cue,
     List<MesaImprovementCue>? cues,
     required int page,
+    bool refresh = false,
   }) async {
     const symbols = ['W', 'U', 'B', 'R', 'G'];
     if ((cue == null) == (cues == null)) {
@@ -726,7 +793,8 @@ class MesaArtSearch {
     final key = '$identity:${names.join('+')}:$page';
     final now = _now();
     final cached = _improvementCache.remove(key);
-    if (cached != null &&
+    if (!refresh &&
+        cached != null &&
         now.difference(cached.at).abs() < const Duration(minutes: 20)) {
       _improvementCache[key] = cached;
       return cached.page;
@@ -905,10 +973,8 @@ class MesaArtSearch {
             if (exactName != null) 'editionName': row['set_name'],
             if (exactName != null) 'oracleId': row['oracle_id'],
             if (exactName != null) 'typeLine': row['type_line'],
-            if (retainOracle) ...{
-              'oracleMetadata': row,
-              'analysisMetadata': row,
-            },
+            if (retainOracle) 'oracleMetadata': row,
+            if (exactName != null) 'analysisMetadata': row,
           });
           if (art == null) continue;
           if (match != null && row['lang'] == 'pt') {

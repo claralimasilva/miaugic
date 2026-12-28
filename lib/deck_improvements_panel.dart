@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'card_functional_roles.dart';
@@ -24,6 +26,73 @@ String _roles(MesaCardArt card) {
   return roles.map(deckAnalysisRoleLabel).join(' · ');
 }
 
+// Bounded, page-local cache. Ignore cosmetic edits (notes, art, names) but
+// invalidate when any fact used for recommendations changes.
+String _recommendationFingerprint(LocalDeck deck) {
+  List<Object?> row(DeckCard item) => [
+    item.id,
+    item.key,
+    item.quantity,
+    item.card.typeLine,
+    item.card.oracleMetadata?.toJson(),
+    item.card.analysisMetadata?.toJson(),
+  ];
+  return jsonEncode([
+    deck.commanderRowId,
+    deck.cards.map(row).toList(),
+    deck.sideboard.map(row).toList(),
+  ]);
+}
+
+class _ImprovementSnapshot {
+  const _ImprovementSnapshot({
+    required this.fingerprint,
+    required this.selection,
+    required this.limitPrice,
+    required this.budget,
+    required this.commander,
+    required this.loaded,
+    required this.page,
+    required this.hasMore,
+    required this.searched,
+    required this.error,
+  });
+
+  final String fingerprint, selection, budget;
+  final String? error;
+  final bool limitPrice, hasMore, searched;
+  final MesaCardArt? commander;
+  final List<MesaImprovementCard> loaded;
+  final int page;
+}
+
+class DeckImprovementCache {
+  final _entries = <String, _ImprovementSnapshot>{};
+  final _pending = <String, Future<MesaImprovementPage>>{};
+
+  _ImprovementSnapshot? read(String id) => _entries[id];
+
+  void write(String id, _ImprovementSnapshot snapshot) {
+    _entries.remove(id);
+    _entries[id] = snapshot;
+    if (_entries.length > 8) _entries.remove(_entries.keys.first);
+  }
+
+  Future<MesaImprovementPage> fetch(
+    String key,
+    Future<MesaImprovementPage> Function() request,
+  ) async {
+    if (_pending[key] case final existing?) return existing;
+    final future = request();
+    _pending[key] = future;
+    try {
+      return await future;
+    } finally {
+      _pending.remove(key);
+    }
+  }
+}
+
 Future<MesaCardArt?> showDeckImprovements(
   BuildContext context,
   LocalDeck deck, {
@@ -31,6 +100,7 @@ Future<MesaCardArt?> showDeckImprovements(
   required ImprovementPreview preview,
   ValueChanged<MesaCardArt>? onConsidering,
   Future<void> Function(MesaCardArt)? openLiga,
+  DeckImprovementCache? cache,
 }) => showDialog<MesaCardArt>(
   context: context,
   builder: (_) => _ImprovementDialog(
@@ -39,6 +109,7 @@ Future<MesaCardArt?> showDeckImprovements(
     preview: preview,
     onConsidering: onConsidering,
     openLiga: openLiga,
+    cache: cache,
   ),
 );
 
@@ -49,12 +120,14 @@ class _ImprovementDialog extends StatefulWidget {
     required this.preview,
     this.onConsidering,
     this.openLiga,
+    this.cache,
   });
   final LocalDeck deck;
   final MesaArtSearch catalog;
   final ImprovementPreview preview;
   final ValueChanged<MesaCardArt>? onConsidering;
   final Future<void> Function(MesaCardArt)? openLiga;
+  final DeckImprovementCache? cache;
 
   @override
   State<_ImprovementDialog> createState() => _ImprovementDialogState();
@@ -72,16 +145,66 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
   bool _limitPrice = false;
   final _budget = TextEditingController();
   final _loaded = <MesaImprovementCard>[];
+  late final _fingerprint = _recommendationFingerprint(widget.deck);
 
   @override
   void initState() {
     super.initState();
     _commander = widget.deck.commander?.card;
-    _plan = planDeckRecommendations(widget.deck);
+    final cached = widget.cache?.read(widget.deck.id);
+    final sameDeck = cached?.fingerprint == _fingerprint;
+    if (cached != null && sameDeck && cached.commander != null) {
+      _commander = cached.commander;
+    }
+    _plan = planDeckRecommendations(widget.deck, confirmedCommander: _commander);
+    if (cached != null) {
+      _selection = cached.selection;
+      if (_selection != 'recommended' &&
+          _selection != 'all' &&
+          !_plan.cues.any((item) => item.cue.name == _selection)) {
+        _selection = 'recommended';
+      }
+      _limitPrice = cached.limitPrice;
+      _budget.text = cached.budget;
+      if (sameDeck && _selection == cached.selection) {
+        _loaded.addAll(cached.loaded);
+        _page = cached.page;
+        _hasMore = cached.hasMore;
+        _searched = cached.searched;
+        _error = cached.error;
+      }
+    }
+    if (!_searched && _error == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fetch(restart: true);
+      });
+    }
+  }
+
+  void _remember() {
+    // A very long manually paginated result remains visible in this dialog,
+    // but do not retain it indefinitely across decks.
+    final retain = _loaded.length <= 1000;
+    widget.cache?.write(
+      widget.deck.id,
+      _ImprovementSnapshot(
+        fingerprint: _fingerprint,
+        selection: _selection,
+        limitPrice: _limitPrice,
+        budget: _budget.text,
+        commander: _commander,
+        loaded: retain ? List.unmodifiable(_loaded) : const [],
+        page: retain ? _page : 0,
+        hasMore: retain && _hasMore,
+        searched: retain && _searched,
+        error: _error,
+      ),
+    );
   }
 
   @override
   void dispose() {
+    _remember();
     _budget.dispose();
     super.dispose();
   }
@@ -154,6 +277,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+    if (mounted && _ready && !_searched) _fetch(restart: true);
   }
 
   void _resetResults() {
@@ -164,7 +288,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     _error = null;
   }
 
-  Future<void> _fetch({required bool restart}) async {
+  Future<void> _fetch({required bool restart, bool refresh = false}) async {
     if (_busy || !_ready || _invalidPrice || (!restart && !_hasMore)) return;
     FocusScope.of(context).unfocus();
     final query = _query!;
@@ -176,11 +300,14 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     });
     final next = _page + 1;
     try {
-      final page = await widget.catalog.improvementPage(
+      Future<MesaImprovementPage> request() => widget.catalog.improvementPage(
         commanderColors: colors,
         cues: query.cues,
         page: next,
+        refresh: refresh,
       );
+      final key = jsonEncode([widget.deck.id, _fingerprint, query.cacheKey, next]);
+      final page = await (widget.cache?.fetch(key, request) ?? request());
       if (!mounted) return;
       setState(() {
         _page = next;
@@ -351,6 +478,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                                         _selection = choice;
                                         _resetResults();
                                       });
+                                      _fetch(restart: true);
                                     }
                                   },
                           ),
@@ -407,9 +535,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                           FilledButton.icon(
                             onPressed: !_ready || _busy || _invalidPrice
                                 ? null
-                                : () => _fetch(restart: true),
-                            icon: const Icon(Icons.search),
-                            label: const Text('Buscar melhorias'),
+                                : () => _fetch(restart: true, refresh: true),
+                            icon: const Icon(Icons.refresh),
+                            label: Text(_searched ? 'Atualizar recomendações' : 'Buscar melhorias'),
                           ),
                           if (_searched)
                             Text(

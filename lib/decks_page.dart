@@ -54,6 +54,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   static const _densityKey = 'miaugic.deck_view.v1';
   late final _catalog = widget.search ?? MesaArtSearch();
   late final _importCatalog = widget.importCatalog ?? DeckImportCatalog();
+  final _recommendationCache = DeckImprovementCache();
 
   LocalDeck? get _deck {
     for (final deck in _decks) {
@@ -329,6 +330,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
       onConsidering: (candidate) => considering = candidate,
       openLiga: widget.open == null ? null : _openLigaCard,
+      cache: _recommendationCache,
     );
     if (!_isCurrent(deck)) return;
     if (considering != null) {
@@ -1722,10 +1724,33 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     await _openAnalysisCard(deck, entry);
   }
 
+  Future<LocalDeck?> _completeAnalysis(LocalDeck deck) async {
+    if (!_isCurrent(deck)) return null;
+    try {
+      final confirmed = await _importCatalog.completeAnalysis(
+        deck,
+        stillCurrent: () => _isCurrent(deck),
+      );
+      if (!_isCurrent(deck)) return null;
+      final next = deck.withAnalysisMetadata(confirmed);
+      if (identical(next, deck)) return null;
+      await _replace(next);
+      return _isCurrent(next) ? _deck : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _showAnalysis(LocalDeck deck) => showDeckAnalysis(
     context,
     deck,
-    openCard: (entry) => _openAnalysisCard(deck, entry),
+    complete: _completeAnalysis,
+    openCard: (entry) async {
+      final live = _deck;
+      if (live != null && live.id == deck.id) {
+        await _openAnalysisCard(live, entry);
+      }
+    },
   );
 
   Future<void> _openAnalysisCard(

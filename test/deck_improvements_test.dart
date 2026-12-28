@@ -452,7 +452,7 @@ void main() {
   });
 
   testWidgets(
-    'full deck recommends only after click and confirms both previews',
+    'full deck recommends automatically, retains filters on reopen, and confirms both previews',
     (tester) async {
       tester.view
         ..devicePixelRatio = 1
@@ -489,7 +489,7 @@ void main() {
       expect(improvements.hitTestable(), findsOneWidget);
       await tester.tap(improvements.hitTestable());
       await tester.pumpAndSettle();
-      expect(calls, 0);
+      expect(calls, 1);
       final resultsScroll = find.descendant(
         of: find.byType(CustomScrollView),
         matching: find.byWidgetPredicate(
@@ -529,18 +529,15 @@ void main() {
       await tester.pumpAndSettle();
       await togglePrice();
       expect(price, findsNothing);
-      expect(calls, 0);
-      final searchButton = find.text('Buscar melhorias');
-      await tester.scrollUntilVisible(
-        searchButton,
-        160,
-        scrollable: resultsScroll,
-      );
+      expect(calls, 1);
+      Navigator.of(tester.element(resultsScroll)).pop();
       await tester.pumpAndSettle();
-      expect(searchButton.hitTestable(), findsOneWidget);
-      await tester.tap(searchButton.hitTestable());
+      await tester.ensureVisible(improvements);
+      await tester.tap(improvements.hitTestable());
       await tester.pumpAndSettle();
       expect(calls, 1);
+      expect(price, findsNothing);
+      expect(find.text('1 sugestões das 1 páginas consultadas.'), findsOneWidget);
       await togglePrice();
       expect(tester.widget<TextField>(price).controller!.text, '0,50');
       expect(

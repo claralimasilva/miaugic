@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:miaugic/deck_import.dart';
+import 'package:miaugic/deck_analysis.dart';
 import 'package:miaugic/deck_library.dart';
 import 'package:miaugic/decks_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -107,6 +108,82 @@ void main() {
       DeckLibrary.decode(DeckLibrary.encode([deck])).single.toJson(),
       deck.toJson(),
     );
+  });
+
+  test('legacy printing data is completed exactly once without changing its row', () async {
+    final legacy = LocalDeck.create('Legado').changeCard(sample(), 1);
+    final row = legacy.cards.single;
+    int calls = 0;
+    final catalog = DeckImportCatalog(post: (uri, headers, body) async {
+      calls++;
+      expect(identifiers(body), [{'set': 'abc', 'collector_number': '1'}]);
+      return reply([
+        {
+          ...fakeCard(row.card.catalogName, 1, set: 'abc'),
+          'cmc': 3.5,
+          'colors': ['U'],
+          'color_identity': ['U'],
+        },
+      ]);
+    });
+    final confirmed = await catalog.completeAnalysis(legacy);
+    final next = legacy.withAnalysisMetadata(confirmed);
+    final restored = DeckLibrary.decode(DeckLibrary.encode([next])).single;
+    expect(calls, 1);
+    expect(restored.revision, legacy.revision + 1);
+    expect(restored.cards.single.id, row.id);
+    expect(restored.cards.single.card.source, row.card.source);
+    expect(restored.cards.single.card.image, row.card.image);
+    expect(restored.count, 1);
+    expect(analyzeDeck(restored).active.meanMana, 3.5);
+    expect(analyzeDeck(restored).active.colors[DeckAnalysisColor.blue], 1);
+    expect(await catalog.completeAnalysis(restored), isEmpty);
+    expect(calls, 1);
+  });
+
+  testWidgets('analysis completes legacy metadata through explicit local save', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final legacy = LocalDeck.create('Legado na análise').changeCard(sample(), 1);
+    await DeckLibrary.save([legacy], expected: const []);
+    var calls = 0;
+    final catalog = DeckImportCatalog(post: (_, _, body) async {
+      calls++;
+      expect(identifiers(body), [{'set': 'abc', 'collector_number': '1'}]);
+      return reply([
+        {
+          ...fakeCard(sample().catalogName, 1, set: 'abc'),
+          'cmc': 2,
+          'colors': ['U'],
+          'color_identity': ['U'],
+        },
+      ]);
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: MiaugicDecksPage(importCatalog: catalog)),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(legacy.name));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('deck-analysis-open')));
+    await tester.pumpAndSettle();
+    expect(find.text('Mana média: indisponível'), findsOneWidget);
+    expect(calls, 0);
+    final button = find.text('Completar dados das cartas (até 75)');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('Mana média: 2,00'), findsOneWidget);
+    expect(find.text('Azul: 1'), findsOneWidget);
+    expect(button, findsNothing);
+    final saved = (await DeckLibrary.load()).single;
+    expect(saved.cards.single.id, legacy.cards.single.id);
+    expect(saved.cards.single.card.analysisMetadata?.manaValue, 2);
+    expect(tester.takeException(), isNull);
   });
 
   test('100-card list resolves in two bounded batches, no ordering dependence and distinct sideboard', () async {
