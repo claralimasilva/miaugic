@@ -207,7 +207,8 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     final mobile = _mobile;
-    final fullTable = mobile &&
+    final fullTable =
+        mobile &&
         (_mesaOrientation == _MesaOrientation.full ||
             (_mesaOrientation == _MesaOrientation.automatic &&
                 MediaQuery.orientationOf(context) == Orientation.landscape));
