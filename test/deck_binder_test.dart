@@ -52,6 +52,31 @@ class _Memory implements DeckStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets(
+    'idle writer never retains a completed Future from another zone',
+    (tester) async {
+      final card = _card(1);
+      final empty = DeckLibraryState();
+      final first = empty.setBinderQuantity(card, 1);
+      final second = first.setBinderQuantity(card, 2);
+      final third = second.setBinderQuantity(card, 3);
+      final storage = _Memory(null);
+
+      // Begin in the widget test's fake-async zone.
+      await DeckLibrary.saveState(first, expected: empty, storage: storage);
+      // The fake clock is not pumped while runAsync uses the real zone.
+      await tester.runAsync(() async {
+        await DeckLibrary.saveState(second, expected: first, storage: storage)
+            .timeout(const Duration(seconds: 2));
+      });
+      expect((await DeckLibrary.loadState(storage: storage)).available(card), 2);
+      // Return to the fake zone; no completed real-zone Future is retained.
+      await DeckLibrary.saveState(third, expected: second, storage: storage);
+      expect((await DeckLibrary.loadState(storage: storage)).available(card), 3);
+      expect(storage.writes, 3);
+    },
+  );
+
   test(
     'owned Considering move allocates exactly one copy only when confirmed',
     () async {

@@ -995,7 +995,7 @@ class DeckLibrary {
   }
 
   static const maxBinderRows = 5000;
-  static Future<void> _pendingWrite = Future<void>.value();
+  static Future<void>? _pendingWrite;
 
   static String encodeState(DeckLibraryState state) => state.binder.isEmpty
       ? encode(state.decks)
@@ -1046,11 +1046,16 @@ class DeckLibrary {
   static Future<void> _serializeWrite(Future<void> Function() write) async {
     final previous = _pendingWrite;
     final completion = Completer<void>();
-    _pendingWrite = completion.future;
-    await previous;
+    final tail = completion.future;
+    _pendingWrite = tail;
     try {
+      if (previous != null) await previous;
       await write();
     } finally {
+      // Retain only active writers. A completed Future can belong to a
+      // scheduler (e.g. a Flutter fake-async test zone) that no longer runs.
+      // Do not clear an already queued successor.
+      if (identical(_pendingWrite, tail)) _pendingWrite = null;
       completion.complete();
     }
   }
