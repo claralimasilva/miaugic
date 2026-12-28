@@ -497,6 +497,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                   ),
                 ),
               ),
+              TextButton.icon(
+                onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
+                icon: const Icon(Icons.local_offer_outlined),
+                label: const Text('Ver na LigaMagic'),
+              ),
             ],
           ),
         ),
@@ -587,11 +592,6 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
               ),
             ],
             _localHistory(card),
-            TextButton.icon(
-              onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
-              icon: const Icon(Icons.local_offer_outlined),
-              label: const Text('Ver na LigaMagic'),
-            ),
             if (showPreview)
               TextButton.icon(
                 onPressed: () =>
@@ -599,6 +599,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                 icon: const Icon(Icons.receipt_long_outlined),
                 label: const Text('Preços no MYP Cards'),
               ),
+            TextButton.icon(
+              onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
+              icon: const Icon(Icons.local_offer_outlined),
+              label: const Text('Ver na LigaMagic'),
+            ),
           ],
         ),
       ),

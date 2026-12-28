@@ -468,7 +468,7 @@ class LocalDeck {
       final reserve = map['sideboard'];
       final candidates = map['considering'];
       if (map.containsKey('considering') && candidates is! List) {
-        throw const FormatException('Considering inválido.');
+        throw const FormatException('Lista de cartas em avaliação inválida.');
       }
       final candidateRows = candidates as List? ?? const [];
       if (reserve != null && reserve is! List) {

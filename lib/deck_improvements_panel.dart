@@ -30,6 +30,7 @@ Future<MesaCardArt?> showDeckImprovements(
   required MesaArtSearch catalog,
   required ImprovementPreview preview,
   ValueChanged<MesaCardArt>? onConsidering,
+  Future<void> Function(MesaCardArt)? openLiga,
 }) => showDialog<MesaCardArt>(
   context: context,
   builder: (_) => _ImprovementDialog(
@@ -37,6 +38,7 @@ Future<MesaCardArt?> showDeckImprovements(
     catalog: catalog,
     preview: preview,
     onConsidering: onConsidering,
+    openLiga: openLiga,
   ),
 );
 
@@ -46,11 +48,13 @@ class _ImprovementDialog extends StatefulWidget {
     required this.catalog,
     required this.preview,
     this.onConsidering,
+    this.openLiga,
   });
   final LocalDeck deck;
   final MesaArtSearch catalog;
   final ImprovementPreview preview;
   final ValueChanged<MesaCardArt>? onConsidering;
+  final Future<void> Function(MesaCardArt)? openLiga;
 
   @override
   State<_ImprovementDialog> createState() => _ImprovementDialogState();
@@ -213,6 +217,12 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
             const Text(
               'Cotação indicativa desta edição, não preço MYP Cards/LigaMagic em reais.',
             ),
+            if (widget.openLiga != null)
+              TextButton.icon(
+                onPressed: () => widget.openLiga!(card),
+                icon: const Icon(Icons.local_offer_outlined),
+                label: const Text('Ver na LigaMagic'),
+              ),
           ],
         ),
         actions: [
@@ -223,7 +233,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
           if (widget.onConsidering != null)
             OutlinedButton(
               onPressed: () => Navigator.pop(dialogContext, 'considering'),
-              child: const Text('Adicionar ao Considering'),
+              child: const Text('Guardar para avaliar'),
             ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, 'deck'),
@@ -461,6 +471,7 @@ Future<String?> confirmDeckReplacement(
   LocalDeck deck,
   MesaCardArt incoming, {
   required ImprovementPreview preview,
+  Future<void> Function(MesaCardArt)? openLiga,
 }) async {
   final rows = replacementCards(deck, incoming)
     ..sort(
@@ -517,6 +528,7 @@ Future<String?> confirmDeckReplacement(
                   label: 'Sai',
                   card: outgoing.displayedArt,
                   preview: preview,
+                  openLiga: openLiga,
                 ),
               ),
               const SizedBox(width: 8),
@@ -525,6 +537,7 @@ Future<String?> confirmDeckReplacement(
                   label: 'Entra',
                   card: incoming,
                   preview: preview,
+                  openLiga: openLiga,
                 ),
               ),
             ],
@@ -553,10 +566,12 @@ class _ReplacementPreview extends StatelessWidget {
     required this.label,
     required this.card,
     required this.preview,
+    this.openLiga,
   });
   final String label;
   final MesaCardArt card;
   final ImprovementPreview preview;
+  final Future<void> Function(MesaCardArt)? openLiga;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -564,6 +579,11 @@ class _ReplacementPreview extends StatelessWidget {
       Text(label, style: Theme.of(context).textTheme.titleMedium),
       SizedBox(height: 175, child: preview(card)),
       Text(card.name, textAlign: TextAlign.center),
+      if (openLiga != null)
+        TextButton(
+          onPressed: () => openLiga!(card),
+          child: const Text('Ver na LigaMagic', textAlign: TextAlign.center),
+        ),
     ],
   );
 }

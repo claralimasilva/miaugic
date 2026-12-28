@@ -361,6 +361,16 @@ void main() {
     expect(saved.name, 'Importado');
     expect(saved.count, 3);
     expect(saved.commander?.card.name, 'Carta 1');
-    expect(find.text('Importar novo deck'), findsOneWidget);
+    expect(find.text('Importar novo deck'), findsNothing);
+    await tester.tap(find.byKey(const Key('deck-actions-menu')));
+    await tester.pumpAndSettle();
+    final importAction = find.text('Importar novo deck');
+    expect(importAction.hitTestable(), findsOneWidget);
+    await tester.tap(importAction.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Importar lista de deck'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.load()).single.toJson(), saved.toJson());
   });
 }

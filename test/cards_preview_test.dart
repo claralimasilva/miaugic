@@ -70,12 +70,16 @@ void main() {
       },
     );
     var quotes = 0;
+    final opened = <Uri>[];
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: MiaugicCardsPage(
             search: search,
-            open: (_) async => true,
+            open: (uri) async {
+              opened.add(uri);
+              return true;
+            },
             ligaPrice: (_) async {
               quotes++;
               return null;
@@ -123,6 +127,15 @@ void main() {
       find.descendant(of: dialog, matching: find.byType(Image)),
     );
     expect((preview.image as NetworkImage).url, _normal);
+    final previewLink = find.descendant(
+      of: dialog,
+      matching: find.text('Ver na LigaMagic'),
+    );
+    expect(previewLink.hitTestable(), findsOneWidget);
+    await tester.tap(previewLink.hitTestable());
+    await tester.pumpAndSettle();
+    expect(opened.single.queryParameters['card'], 'Lightning Bolt');
+    expect(dialog, findsOneWidget);
     expect(quotes, 0);
     await tester.tap(find.byTooltip('Fechar prévia'));
     await tester.pumpAndSettle();
