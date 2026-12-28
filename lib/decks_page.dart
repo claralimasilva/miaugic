@@ -12,6 +12,7 @@ import 'deck_library.dart';
 import 'deck_import.dart';
 import 'deck_improvements.dart';
 import 'deck_improvements_panel.dart';
+import 'deck_tokens.dart';
 import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
 import 'myp_cards_popup.dart';
@@ -56,6 +57,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   late final _catalog = widget.search ?? MesaArtSearch();
   late final _importCatalog = widget.importCatalog ?? DeckImportCatalog();
   final _recommendationCache = DeckImprovementCache();
+  bool _tokenRefresh = false;
 
   LocalDeck? get _deck {
     for (final deck in _decks) {
@@ -406,6 +408,107 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     } on FormatException catch (error) {
       _message(error.message);
     }
+  }
+
+  Future<void> _refreshTokens(LocalDeck deck) async {
+    if (!_isCurrent(deck) || _tokenRefresh) return;
+    setState(() => _tokenRefresh = true);
+    try {
+      final hasLegacy = deck.cards.any((row) => row.card.tokenReferences == null);
+      final confirmed = await _importCatalog.completeAnalysis(
+        deck,
+        tokensOnly: true,
+        stillCurrent: () => _isCurrent(deck),
+      );
+      if (!_isCurrent(deck)) return;
+      final enriched = deck.withAnalysisMetadata(confirmed);
+      final known = <String, CardTokenReference>{
+        for (final token in deriveDeckTokens(enriched))
+          if (token.token.hasDetails) token.token.id: token.token,
+      };
+      // If the legacy lookup made no progress, stop rather than issuing
+      // another catalog request after a possible network failure.
+      if (!hasLegacy || confirmed.isNotEmpty) {
+        final fetched = await _importCatalog.tokenDetails(
+          deriveDeckTokens(enriched)
+              .where((row) => !known.containsKey(row.token.id))
+              .map((row) => row.token.id),
+          stillCurrent: () => _isCurrent(deck),
+        );
+        known.addAll(fetched);
+      }
+      if (!_isCurrent(deck)) return;
+      final next = enriched.withAnalysisMetadata({
+        for (final row in enriched.cards)
+          row.id: row.card.withTokenDetails(known),
+      });
+      if (!identical(next, deck)) await _replace(next);
+    } catch (_) {
+      if (_isCurrent(deck)) _message('Não foi possível atualizar as fichas.');
+    } finally {
+      if (mounted) setState(() => _tokenRefresh = false);
+    }
+  }
+
+  Widget _tokensSection(LocalDeck deck) {
+    final tokens = deriveDeckTokens(deck);
+    final unknown = deck.cards.where((row) => row.card.tokenReferences == null).length;
+    return _listSection(deck, 'tokens', 'Tokens (${tokens.length})', [
+      const Text('Fichas produzidas pelas cartas do deck ativo. Não contam no deck.'),
+      if (unknown > 0) Text('$unknown cartas ainda sem dados de fichas.'),
+      if (unknown > 0 || tokens.any((row) => !row.token.hasDetails))
+        OutlinedButton.icon(
+          onPressed: _busy || _tokenRefresh ? null : () => _refreshTokens(deck),
+          icon: const Icon(Icons.refresh),
+          label: const Text('Atualizar fichas'),
+        ),
+      if (_tokenRefresh) const LinearProgressIndicator(),
+      if (tokens.isEmpty && unknown == 0)
+        const Text('Nenhuma ficha relacionada encontrada.'),
+      for (final item in tokens)
+        ListTile(
+          key: ValueKey('deck-token-${item.token.id}'),
+          leading: item.token.thumbnail == null
+              ? const Icon(Icons.style_outlined)
+              : SizedBox(
+                  width: 40,
+                  child: Image.network(
+                    item.token.thumbnail.toString(),
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const Icon(Icons.style_outlined),
+                  ),
+                ),
+          title: Text(item.token.name),
+          subtitle: Text('Produzida por: ${item.producers.join(', ')}'),
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(item.token.name),
+              scrollable: true,
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (item.token.preview case final preview?)
+                    Image.network(
+                      preview.toString(),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => const Icon(Icons.style_outlined),
+                    ),
+                  Text(item.token.type),
+                  if (item.token.oracleText case final text?) Text(text),
+                  Text('Produzida por: ${item.producers.join(', ')}'),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Fechar'),
+                ),
+              ],
+            ),
+          ),
+        ),
+    ]);
   }
 
   Widget _consideringSection(LocalDeck deck) => _listSection(
@@ -1260,6 +1363,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
               _row(deck, row, row.functionalRoles, reserve: true),
           ]),
         _consideringSection(deck),
+        _tokensSection(deck),
         if (deck.cards.isEmpty)
           const Text('Adicione cartas do catálogo para montar seu deck.'),
       ],
@@ -1605,6 +1709,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     reserve: true,
                   ),
                 SliverToBoxAdapter(child: _consideringSection(deck)),
+                SliverToBoxAdapter(child: _tokensSection(deck)),
                 if (deck.cards.isEmpty)
                   const SliverToBoxAdapter(
                     child: Text(

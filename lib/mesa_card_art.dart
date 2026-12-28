@@ -179,6 +179,94 @@ class CardAnalysisMetadata {
   };
 }
 
+/// A related token is keyed by Scryfall printing UUID, not its display name.
+class CardTokenReference {
+  const CardTokenReference._(this.id, this.name, this.type, this.thumbnail,
+      this.preview, this.oracleText);
+
+  final String id, name, type;
+  final Uri? thumbnail, preview;
+  final String? oracleText;
+
+  static CardTokenReference? fromJson(Object? value) {
+    if (value is! Map || value['component'] != 'token') return null;
+    final id = _catalogUuid(value['id']);
+    final name = value['name'];
+    final type = _catalogType(value['type_line']);
+    if (id == null || name is! String || name.trim().isEmpty ||
+        name.length > 180 || type == null) return null;
+    Uri? image(Object? raw, String rendition) {
+      final result = _catalogImage(raw, rendition);
+      return result?.pathSegments.last == '$id.jpg' ? result : null;
+    }
+    final text = value['oracle_text'];
+    return CardTokenReference._(
+      id, name.trim(), type,
+      image(value['thumbnail'], 'small'),
+      image(value['preview'], 'normal'),
+      CardOracleMetadata._valid(text) ? text as String : null,
+    );
+  }
+
+  static List<CardTokenReference>? parse(Object? raw) {
+    if (raw is! List || raw.length > 128) return null;
+    final tokens = <String, CardTokenReference>{};
+    for (final item in raw) {
+      if (item is! Map) return null;
+      if (item['component'] != 'token') continue;
+      final token = fromJson(item);
+      if (token == null) return null;
+      final old = tokens[token.id];
+      if (old != null &&
+          (old.name != token.name || old.type != token.type)) return null;
+      tokens[token.id] = token;
+    }
+    if (tokens.length > 32) return null;
+    return List.unmodifiable(tokens.values);
+  }
+
+  // Full Scryfall cards omit all_parts when they have no related parts.
+  // Local legacy snapshots omit tokenReferences and remain unknown.
+  static Object? catalogJson(Map row) =>
+      row.containsKey('all_parts') ? row['all_parts'] : const [];
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'name': name,
+    'type_line': type,
+    'component': 'token',
+    if (thumbnail != null) 'thumbnail': thumbnail.toString(),
+    if (preview != null) 'preview': preview.toString(),
+    if (oracleText != null) 'oracle_text': oracleText!,
+  };
+
+  bool get hasDetails => thumbnail != null && preview != null;
+
+  /// Only exact requested token printings are accepted. No URL is inferred.
+  static CardTokenReference? fromCatalogCard(Map row) {
+    if (row['object'] != 'card' ||
+        (row['layout'] != 'token' && row['layout'] != 'double_faced_token')) {
+      return null;
+    }
+    final faces = row['card_faces'];
+    final front = faces is List && faces.isNotEmpty && faces.first is Map
+        ? faces.first as Map
+        : row;
+    final images = (row['image_uris'] ?? front['image_uris']);
+    if (images is! Map) return null;
+    final token = fromJson({
+      'component': 'token',
+      'id': row['id'],
+      'name': row['name'],
+      'type_line': row['type_line'],
+      'thumbnail': images['small'],
+      'preview': images['normal'],
+      'oracle_text': row['oracle_text'] ?? front['oracle_text'],
+    });
+    return token?.hasDetails == true ? token : null;
+  }
+}
+
 class MesaCardArt {
   const MesaCardArt._(
     this.name,
@@ -192,8 +280,9 @@ class MesaCardArt {
     this.cardThumbnail,
     this.cardPreview,
     this.oracleMetadata,
-    this.analysisMetadata,
-  );
+    this.analysisMetadata, {
+    this.tokenReferences,
+  });
 
   static MesaCardArt? fromJson(Object? value) {
     if (value case {
@@ -236,6 +325,7 @@ class MesaCardArt {
           _catalogImage(row['cardPreview'], 'normal'),
           CardOracleMetadata.fromJson(row['oracleMetadata'], typeLine: type),
           CardAnalysisMetadata.fromJson(row['analysisMetadata']),
+          tokenReferences: CardTokenReference.parse(row['tokenReferences']),
         );
       }
     }
@@ -248,6 +338,7 @@ class MesaCardArt {
   final Uri? cardThumbnail, cardPreview;
   final CardOracleMetadata? oracleMetadata;
   final CardAnalysisMetadata? analysisMetadata;
+  final List<CardTokenReference>? tokenReferences;
 
   Map<String, Object> toJson() => {
     'name': name,
@@ -265,6 +356,8 @@ class MesaCardArt {
       'oracleMetadata': metadata.toJson(),
     if (analysisMetadata case final metadata?)
       'analysisMetadata': metadata.toJson(),
+    if (tokenReferences case final tokens?)
+      'tokenReferences': [for (final token in tokens) token.toJson()],
   };
 
   bool get needsAnalysisMetadata =>
@@ -275,6 +368,13 @@ class MesaCardArt {
 
   // Fill missing facts, never replace the chosen printing, art or identity.
   MesaCardArt withCatalogAnalysis(MesaCardArt confirmed) {
+    if (oracleId == null && confirmed.oracleId == null &&
+        source == confirmed.source && catalogName == confirmed.catalogName &&
+        tokenReferences != null && confirmed.tokenReferences != null) {
+      return withTokenDetails({
+        for (final token in confirmed.tokenReferences!) token.id: token,
+      });
+    }
     if (confirmed.oracleId == null ||
         (oracleId != null && oracleId != confirmed.oracleId)) {
       return this;
@@ -299,7 +399,14 @@ class MesaCardArt {
     final mana = old?.manaValue ?? fresh?.manaValue;
     final colors = old?.colors ?? fresh?.colors;
     final identity = old?.colorIdentity ?? fresh?.colorIdentity;
-    if (type == typeLine &&
+    final freshTokens = confirmed.tokenReferences;
+    final oldTokens = tokenReferences;
+    final tokens = !exactPrinting || freshTokens == null
+        ? oldTokens
+        : oldTokens == null
+        ? freshTokens
+        : _mergeTokenDetails(oldTokens, freshTokens);
+    if (identical(tokens, tokenReferences) && type == typeLine &&
         mana == old?.manaValue &&
         colors == old?.colors &&
         identity == old?.colorIdentity) {
@@ -320,6 +427,7 @@ class MesaCardArt {
       mana == null && colors == null && identity == null
           ? null
           : CardAnalysisMetadata._(mana, colors, identity),
+      tokenReferences: tokens,
     );
   }
 
@@ -337,7 +445,38 @@ class MesaCardArt {
     cardPreview,
     metadata,
     analysisMetadata,
+    tokenReferences: tokenReferences,
   );
+
+  static List<CardTokenReference> _mergeTokenDetails(
+    List<CardTokenReference> old,
+    List<CardTokenReference> fresh,
+  ) {
+    final map = {for (final token in fresh) token.id: token};
+    final next = [
+      for (final token in old)
+        if (!token.hasDetails && map[token.id]?.hasDetails == true)
+          map[token.id]!
+        else
+          token,
+    ];
+    for (var i = 0; i < old.length; i++) {
+      if (!identical(old[i], next[i])) return List.unmodifiable(next);
+    }
+    return old;
+  }
+
+  MesaCardArt withTokenDetails(Map<String, CardTokenReference> details) {
+    final old = tokenReferences;
+    if (old == null) return this;
+    final next = _mergeTokenDetails(old, details.values.toList());
+    if (identical(old, next)) return this;
+    return MesaCardArt._(
+      name, artist, image, source, catalogName, editionName, oracleId,
+      typeLine, cardThumbnail, cardPreview, oracleMetadata, analysisMetadata,
+      tokenReferences: List.unmodifiable(next),
+    );
+  }
 }
 
 class MesaArtSearchProblem implements Exception {
@@ -886,6 +1025,7 @@ class MesaArtSearch {
               'typeLine': row['type_line'],
               'oracleMetadata': row,
               'analysisMetadata': row,
+              'tokenReferences': CardTokenReference.catalogJson(row),
             });
             if (card == null) continue;
             final prices = row['prices'];
@@ -977,6 +1117,7 @@ class MesaArtSearch {
             if (exactName != null) 'typeLine': row['type_line'],
             if (retainOracle) 'oracleMetadata': row,
             if (exactName != null) 'analysisMetadata': row,
+            'tokenReferences': CardTokenReference.catalogJson(row),
           });
           if (art == null) continue;
           if (match != null && row['lang'] == 'pt') {
