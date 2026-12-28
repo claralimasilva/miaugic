@@ -222,3 +222,31 @@ LocalDeck moveConsideringToDeck(
     considering: next.considering,
   );
 }
+
+/// Moving one candidate keeps its annotation and moves at most one owned
+/// copy. The Binder is consumed only by an explicit confirmed allocation.
+DeckLibraryState moveConsideringWithBinder(
+  DeckLibraryState state,
+  String deckId,
+  String rowId, {
+  String? removeRowId,
+  Map<String, int> withdrawals = const {},
+}) {
+  final deck = state.decks.where((entry) => entry.id == deckId).firstOrNull;
+  final row = deck?.considering.where((entry) => entry.id == rowId).firstOrNull;
+  if (deck == null || row == null) {
+    throw const FormatException('Carta indisponível.');
+  }
+  final next = moveConsideringToDeck(deck, rowId, removeRowId: removeRowId);
+  return DeckLibraryState(
+    decks: [
+      for (final entry in state.decks)
+        if (entry.id == deckId) next else entry,
+    ],
+    binder: state.withdrawBinderCopies(
+      row.card,
+      (row.owned ?? 0) > 0 ? 1 : 0,
+      withdrawals,
+    ),
+  );
+}

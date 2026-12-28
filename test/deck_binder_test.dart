@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:miaugic/deck_library.dart';
+import 'package:miaugic/deck_improvements.dart';
 import 'package:miaugic/decks_page.dart';
 import 'package:miaugic/mesa_card_art.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -49,6 +50,55 @@ class _Memory implements DeckStorage {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('owned Considering move allocates exactly one copy only when confirmed', () async {
+    final card = _card(1);
+    final art = _card(2);
+    final candidate = DeckCard(
+      newDeckId(), card, 3, owned: 2, alternateArt: art, note: 'keep',
+    );
+    final deck = LocalDeck(
+      id: newDeckId(), name: 'Teste', considering: [candidate],
+    );
+    final old = DeckLibraryState(decks: [deck]).setBinderQuantity(art, 3);
+    final declined = moveConsideringWithBinder(old, deck.id, candidate.id);
+    expect(declined.available(card), 3);
+    expect(declined.decks.single.cards.single.owned, 1);
+    expect(declined.decks.single.considering.single.owned, 1);
+    final key = BinderCard(art, 1).key;
+    expect(
+      () => moveConsideringWithBinder(
+        old, deck.id, candidate.id, withdrawals: {key: 2},
+      ),
+      throwsFormatException,
+    );
+    final confirmed = moveConsideringWithBinder(
+      old, deck.id, candidate.id, withdrawals: {key: 1},
+    );
+    expect(confirmed.available(card), 2);
+    final added = confirmed.decks.single.cards.single;
+    expect(added.owned, 1);
+    expect(added.note, 'keep');
+    expect(added.alternateArt?.source, art.source);
+    expect(confirmed.decks.single.considering.single.quantity, 2);
+    expect(confirmed.decks.single.considering.single.owned, 1);
+    final raw = DeckLibrary.encodeState(old);
+    final disk = _Memory(raw)..fail = true;
+    await expectLater(
+      DeckLibrary.saveState(confirmed, expected: old, storage: disk),
+      throwsA(isA<DeckSaveUncertain>()),
+    );
+    expect(disk.raw, raw);
+    disk.fail = false;
+    await DeckLibrary.saveState(confirmed, expected: old, storage: disk);
+    expect((await DeckLibrary.loadState(storage: disk)).available(card), 2);
+    await expectLater(
+      DeckLibrary.saveState(confirmed, expected: old, storage: disk),
+      throwsA(isA<DeckSaveUncertain>()),
+    );
+    expect((await DeckLibrary.loadState(storage: disk)).available(card), 2);
+  });
+
 
   test('legacy decks migrate to physical, printing-specific Binder without loss', () async {
     final first = _card(1);
@@ -249,5 +299,70 @@ void main() {
     await tester.pumpAndSettle();
     expect((await DeckLibrary.loadState()).available(card), 1);
     expect((await DeckLibrary.load()).single.cards.single.owned, 1);
+  });
+
+  testWidgets('owned Considering move asks, declines, undoes safely or withdraws without undo', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final card = _card(1);
+    final row = DeckCard(newDeckId(), card, 1, owned: 1);
+    final deck = LocalDeck(id: newDeckId(), name: 'Deck teste', considering: [row]);
+    final initial = DeckLibraryState(decks: [deck]).setBinderQuantity(card, 2);
+    SharedPreferences.setMockInitialValues({
+      DeckLibrary.storageKey: DeckLibrary.encodeState(initial),
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: MiaugicDecksPage(
+          search: MesaArtSearch(get: (_, _) async => http.Response('', 500)),
+          artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(deck.name));
+    await tester.pumpAndSettle();
+    Future<void> move() async {
+      final button = find.text('Mover para o deck');
+      await tester.scrollUntilVisible(
+        button,
+        160,
+        scrollable: find.descendant(
+          of: find.byKey(PageStorageKey<String>('deck-list-${deck.id}')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(button.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('Retirou cartas da coleção?'), findsOneWidget);
+    }
+    await move();
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.loadState()).available(card), 2);
+    expect((await DeckLibrary.load()).single.considering.single.owned, 1);
+    expect((await DeckLibrary.load()).single.cards, isEmpty);
+    await move();
+    await tester.tap(find.text('Não, vieram de outro lugar'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.loadState()).available(card), 2);
+    expect((await DeckLibrary.load()).single.cards.single.owned, 1);
+    await tester.tap(find.text('Desfazer'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.load()).single.considering.single.owned, 1);
+    expect((await DeckLibrary.loadState()).available(card), 2);
+    await move();
+    await tester.tap(find.byTooltip('Aumentar retirada'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retirar 1'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.loadState()).available(card), 1);
+    expect((await DeckLibrary.load()).single.cards.single.owned, 1);
+    expect((await DeckLibrary.load()).single.considering, isEmpty);
+    expect(find.text('Desfazer'), findsNothing);
   });
 }

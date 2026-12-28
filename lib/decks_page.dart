@@ -1026,10 +1026,39 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         );
         if (removeRowId == null || !_isCurrent(deck)) return;
       }
-      await _saveCardsWithUndo(
-        deck,
-        moveConsideringToDeck(deck, row.id, removeRowId: removeRowId),
+      final expected = DeckLibrary.encodeState(_library);
+      Map<String, int> withdrawals = const {};
+      if ((row.owned ?? 0) > 0 && _binderAvailable(row.card) > 0) {
+        // Moving one copy also moves at most one existing owned annotation.
+        final choice = await _askBinderWithdrawal(row, 1);
+        if (choice == null ||
+            !_isCurrent(deck) ||
+            DeckLibrary.encodeState(_library) != expected) {
+          return;
+        }
+        withdrawals = choice;
+      }
+      final state = moveConsideringWithBinder(
+        _library,
+        deck.id,
+        row.id,
+        removeRowId: removeRowId,
+        withdrawals: withdrawals,
       );
+      final after = state.decks.firstWhere((item) => item.id == deck.id);
+      if (withdrawals.isEmpty) {
+        await _saveCardsWithUndo(deck, after);
+      } else {
+        // A deck-only undo would leave the withdrawn physical copy missing
+        // from the Binder. Commit both in one CAS and do not offer that undo.
+        await _commit(state.decks, binder: state.binder);
+        if (mounted && _stillStored(after) &&
+            _decks.any((item) => identical(item, after))) {
+          setState(() => _lastCardUndo = null);
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          _message('Carta movida e retirada do fichário. Operação sem desfazer.');
+        }
+      }
     } on FormatException catch (error) {
       _message(error.message);
     }

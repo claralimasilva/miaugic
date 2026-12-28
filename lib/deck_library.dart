@@ -874,13 +874,35 @@ class DeckLibraryState {
       );
     }
 
-    final increase = value - (row.owned ?? 0);
+    if (deck.considering.any((entry) => entry.id == rowId)) {
+      throw const FormatException('Retirada do fichário inválida.');
+    }
+    return DeckLibraryState(
+      decks: [
+        for (final entry in decks)
+          if (entry.id == deckId) next else entry,
+      ],
+      binder: withdrawBinderCopies(
+        row.card,
+        value - (row.owned ?? 0),
+        withdrawals,
+      ),
+    );
+  }
+
+  /// Compute a validated allocation for a single combined library write.
+  /// Empty allocations are an explicit choice to leave the Binder intact.
+  List<BinderCard> withdrawBinderCopies(
+    MesaCardArt card,
+    int maximum,
+    Map<String, int> withdrawals,
+  ) {
+    if (withdrawals.isEmpty) return binder;
     final total = withdrawals.values.fold<int>(0, (sum, n) => sum + n);
-    if (row.card.oracleId == null ||
-        deck.considering.any((entry) => entry.id == rowId) ||
-        increase <= 0 ||
+    if (card.oracleId == null ||
+        maximum <= 0 ||
         total <= 0 ||
-        total > increase) {
+        total > maximum) {
       throw const FormatException('Retirada do fichário inválida.');
     }
     for (final entry in withdrawals.entries) {
@@ -888,27 +910,22 @@ class DeckLibraryState {
           .where((item) => item.key == entry.key)
           .firstOrNull;
       if (stored == null ||
-          stored.card.oracleId != row.card.oracleId ||
+          stored.card.oracleId != card.oracleId ||
           entry.value <= 0 ||
           entry.value > stored.quantity) {
         throw const FormatException('Quantidade no fichário insuficiente.');
       }
     }
-    return DeckLibraryState(
-      decks: [
-        for (final entry in decks)
-          if (entry.id == deckId) next else entry,
-      ],
-      binder: [
-        for (final entry in binder)
-          if (entry.quantity > (withdrawals[entry.key] ?? 0))
-            BinderCard(
-              entry.card,
-              entry.quantity - (withdrawals[entry.key] ?? 0),
-            ),
-      ],
-    );
+    return List.unmodifiable([
+      for (final entry in binder)
+        if (entry.quantity > (withdrawals[entry.key] ?? 0))
+          BinderCard(
+            entry.card,
+            entry.quantity - (withdrawals[entry.key] ?? 0),
+          ),
+    ]);
   }
+
 }
 
 class DeckLibrary {

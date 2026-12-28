@@ -12,8 +12,11 @@ já existente; nenhuma nova API é necessária.
   quantidade possuída em deck principal ou reserva pergunta se retirou
   cartas do fichário: a pessoa escolhe quantas e de quais impressões.
   Cancelar aborta e Não confirma somente a quantidade possuída no deck.
-  Reduzir Tenho, remover um deck ou mover carta em avaliação não cria
-  automaticamente cópias físicas no fichário.
+  Ao mover uma carta em avaliação que já tem uma cópia marcada como Tenho,
+  a mesma confirmação é exigida se houver cópias livres. Uma retirada
+  confirmada nessa movimentação não oferece o desfazer apenas do deck;
+  recusar a retirada mantém o desfazer normal. Reduzir Tenho ou remover
+  um deck não cria automaticamente cópias físicas no fichário.
 - O documento local na chave existente miaugic.decks.local.v1 usa schema 8
   quando existem entradas no fichário. Decks legados 1–7 permanecem
   legíveis e não são convertidos em inventário. Uma única gravação contém
