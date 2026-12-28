@@ -686,8 +686,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
               children: [
                 if (showPreview)
                   TextButton.icon(
-                    onPressed: () =>
-                        showMypCardsPopup(context, card: card, open: widget.open),
+                    onPressed: () => showMypCardsPopup(
+                      context,
+                      card: card,
+                      open: widget.open,
+                    ),
                     icon: const Icon(Icons.receipt_long_outlined),
                     label: const Text('Preços no MYP Cards'),
                   ),

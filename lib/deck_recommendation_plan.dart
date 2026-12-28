@@ -96,8 +96,12 @@ class DeckRecommendationPlan {
   List<String>? get commanderColors {
     final primary = commander?.analysisMetadata?.colorIdentity;
     if (deck.partnerRowId == null) return primary;
-    final partner = deck.commanders.where((row) => row.id == deck.partnerRowId)
-        .firstOrNull?.card.analysisMetadata?.colorIdentity;
+    final partner = deck.commanders
+        .where((row) => row.id == deck.partnerRowId)
+        .firstOrNull
+        ?.card
+        .analysisMetadata
+        ?.colorIdentity;
     if (primary == null || partner == null) return null;
     return List.unmodifiable([
       for (final color in ['W', 'U', 'B', 'R', 'G'])
@@ -258,7 +262,9 @@ DeckRecommendationPlan planDeckRecommendations(
       for (final leader in deck.commanders)
         if (leader.id != row.id) ...?rolesByRow[leader],
     };
-    for (final cue in {for (final leader in leaderCards) ...commanderImprovementCues(leader)}) {
+    for (final cue in {
+      for (final leader in leaderCards) ...commanderImprovementCues(leader),
+    }) {
       final role = cue.role;
       final provided = role != null && commanderRoles.contains(role);
       filtered.add(

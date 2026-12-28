@@ -232,8 +232,11 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
       ? null
       : _manualEntered
       ? parseDeckExchangeRate(_manualRate.text)
-      : _quote?.isCurrent(DateTime.now()) == true ? _quote!.rate : null;
-  int? get _budgetCents => parseScryfallUsdCents(_budget.text.trim().replaceAll(',', '.'));
+      : _quote?.isCurrent(DateTime.now()) == true
+      ? _quote!.rate
+      : null;
+  int? get _budgetCents =>
+      parseScryfallUsdCents(_budget.text.trim().replaceAll(',', '.'));
   int? get _maximum {
     final cents = _budgetCents;
     if (!_limitPrice || cents == null) return null;
@@ -259,10 +262,13 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
   String _priceLabel(int? cents) {
     final rate = _rate;
     if (!_brl || rate == null || cents == null) return _usd(cents);
-    final brl = ((BigInt.from(cents) * BigInt.from(rate) + BigInt.from(5000)) ~/
-        BigInt.from(10000)).toInt();
+    final brl =
+        ((BigInt.from(cents) * BigInt.from(rate) + BigInt.from(5000)) ~/
+                BigInt.from(10000))
+            .toInt();
     return '${_usd(cents)} · ≈ R\$ ${brl ~/ 100},${(brl % 100).toString().padLeft(2, '0')}';
   }
+
   List<String>? get _colors => _commander?.analysisMetadata?.colorIdentity;
   bool get _identified => hasConfirmedDeckIdentities(widget.deck);
   DeckRecommendationQuery? get _query {
@@ -571,7 +577,8 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                                 ChoiceChip(
                                   label: const Text('USD'),
                                   selected: !_brl,
-                                  onSelected: (_) => setState(() => _brl = false),
+                                  onSelected: (_) =>
+                                      setState(() => _brl = false),
                                 ),
                                 ChoiceChip(
                                   label: const Text('R\$ (estimativa)'),
@@ -588,10 +595,16 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                                 key: const Key('deck-improvement-manual-rate'),
                                 controller: _manualRate,
                                 maxLength: 10,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
                                 decoration: InputDecoration(
-                                  labelText: 'Taxa manual BRL por USD (opcional)',
-                                  errorText: _manualEntered && _rate == null ? 'Taxa inválida' : null,
+                                  labelText:
+                                      'Taxa manual BRL por USD (opcional)',
+                                  errorText: _manualEntered && _rate == null
+                                      ? 'Taxa inválida'
+                                      : null,
                                 ),
                                 onChanged: (_) {
                                   setState(() {});
@@ -607,7 +620,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                                     ? 'PTAX venda · ${_quote!.date} · R\$ ${formatDeckRate(_quote!.rate)} por US\$ 1.'
                                     : 'PTAX indisponível. Informe uma taxa manual para estimar o teto.',
                               ),
-                              const Text('Conversão indicativa do preço internacional Scryfall; não é cotação de loja brasileira.'),
+                              const Text(
+                                'Conversão indicativa do preço internacional Scryfall; não é cotação de loja brasileira.',
+                              ),
                             ],
                             TextField(
                               key: const Key('deck-improvement-price'),
@@ -618,9 +633,13 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                                     decimal: true,
                                   ),
                               decoration: InputDecoration(
-                                labelText: _brl ? 'Preço máximo (R\$, opcional)' : 'Preço máximo (USD, opcional)',
+                                labelText: _brl
+                                    ? 'Preço máximo (R\$, opcional)'
+                                    : 'Preço máximo (USD, opcional)',
                                 errorText: _invalidPrice
-                                    ? (_brl && _rate == null ? 'Cotação indisponível' : 'Valor inválido')
+                                    ? (_brl && _rate == null
+                                          ? 'Cotação indisponível'
+                                          : 'Valor inválido')
                                     : null,
                                 helperText: 'Filtro local das cotações Scryfall, por edição.',
                               ),
@@ -670,7 +689,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                       child: widget.preview(card),
                     ),
                     title: Text(card.name),
-                    subtitle: Text('${_roles(card)}\n${_priceLabel(item.usdCents)}'),
+                    subtitle: Text(
+                      '${_roles(card)}\n${_priceLabel(item.usdCents)}',
+                    ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: _busy ? null : () => _details(item),
                   );

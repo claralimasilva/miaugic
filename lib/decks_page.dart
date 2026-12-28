@@ -42,7 +42,15 @@ class MiaugicDecksPage extends StatefulWidget {
   State<MiaugicDecksPage> createState() => MiaugicDecksPageState();
 }
 
-enum _DeckMenuAction { importDeck, removeRows, renameDeck, deleteDeck, exportTxt, exportJson, importJson }
+enum _DeckMenuAction {
+  importDeck,
+  removeRows,
+  renameDeck,
+  deleteDeck,
+  exportTxt,
+  exportJson,
+  importJson,
+}
 
 class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   List<LocalDeck> _decks = const [];
@@ -94,7 +102,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         if (parts != null && parts.length == 3) {
           final rows = int.tryParse(parts[1]);
           final columns = int.tryParse(parts[2]);
-          if ((parts.first == 'grid' || parts.first == 'list' || parts.first == 'stack') &&
+          if ((parts.first == 'grid' ||
+                  parts.first == 'list' ||
+                  parts.first == 'stack') &&
               rows != null &&
               rows >= 2 &&
               rows <= 6 &&
@@ -117,13 +127,21 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
-  Future<void> _setDensity({bool? grid, bool? stack, int? rows, int? columns}) async {
+  Future<void> _setDensity({
+    bool? grid,
+    bool? stack,
+    int? rows,
+    int? columns,
+  }) async {
     if (!_densityLoaded || _savingDensity) return;
     final nextGrid = stack == true ? false : grid ?? _grid;
     final nextStack = grid != null ? false : stack ?? _stack;
     final nextRows = rows ?? _rows;
     final nextColumns = columns ?? _columns;
-    if (nextGrid == _grid && nextStack == _stack && nextRows == _rows && nextColumns == _columns) {
+    if (nextGrid == _grid &&
+        nextStack == _stack &&
+        nextRows == _rows &&
+        nextColumns == _columns) {
       return;
     }
     setState(() => _savingDensity = true);
@@ -131,7 +149,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       final prefs = await SharedPreferences.getInstance();
       final saved = await prefs.setString(
         _densityKey,
-        '${nextStack ? 'stack' : nextGrid ? 'grid' : 'list'}:$nextRows:$nextColumns',
+        '${nextStack
+            ? 'stack'
+            : nextGrid
+            ? 'grid'
+            : 'list'}:$nextRows:$nextColumns',
       );
       if (!saved) throw StateError('View preference not saved');
       if (mounted) {
@@ -241,12 +263,20 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     try {
       final local = await DeckLibrary.load();
       if (DeckLibrary.encode(local) != DeckLibrary.encode(_decks)) {
-        throw const FormatException('A biblioteca mudou. Recarregue antes de exportar.');
+        throw const FormatException(
+          'A biblioteca mudou. Recarregue antes de exportar.',
+        );
       }
       if (!mounted) return;
-      final content = txt == null ? encodeDeckBackup(local) : encodeDeckList(txt);
-      final saved = await const MethodChannel('com.clara.miaugic/results_backup')
-          .invokeMethod<bool>(txt == null ? 'createDeckJson' : 'createDeckTxt', content);
+      final content = txt == null
+          ? encodeDeckBackup(local)
+          : encodeDeckList(txt);
+      final saved =
+          await const MethodChannel('com.clara.miaugic/results_backup')
+              .invokeMethod<bool>(
+                txt == null ? 'createDeckJson' : 'createDeckTxt',
+                content,
+              );
       if (saved == true) _message('Arquivo salvo.');
     } on FormatException catch (error) {
       _message(error.message);
@@ -263,9 +293,15 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     List<LocalDeck>? imported;
     setState(() => _busy = true);
     try {
-      final file = await openFile(acceptedTypeGroups: const [
-        XTypeGroup(label: 'Backup JSON', extensions: ['json'], mimeTypes: ['application/json']),
-      ]);
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'Backup JSON',
+            extensions: ['json'],
+            mimeTypes: ['application/json'],
+          ),
+        ],
+      );
       if (file == null || !mounted) return;
       imported = await readDeckBackup(file.name, file.openRead());
     } on FormatException catch (error) {
@@ -276,22 +312,38 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       if (mounted) setState(() => _busy = false);
     }
     final restored = imported;
-    if (!mounted || restored == null || _busy || _loadFailed ||
-        before != DeckLibrary.encode(_decks)) { return; }
+    if (!mounted ||
+        restored == null ||
+        _busy ||
+        _loadFailed ||
+        before != DeckLibrary.encode(_decks)) {
+      return;
+    }
     final approved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Restaurar backup de decks?'),
-        content: Text('Substituir os ${_decks.length} decks locais pelos '
-            '${restored.length} decks deste arquivo? Exporte o backup atual se quiser preservá-lo. '
-            'As partidas e outros dados não serão alterados.'),
+        content: Text(
+          'Substituir os ${_decks.length} decks locais pelos '
+          '${restored.length} decks deste arquivo? Exporte o backup atual se quiser preservá-lo. '
+          'As partidas e outros dados não serão alterados.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Restaurar')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Restaurar'),
+          ),
         ],
       ),
     );
-    if (approved == true && mounted && !_busy && !_loadFailed &&
+    if (approved == true &&
+        mounted &&
+        !_busy &&
+        !_loadFailed &&
         before == DeckLibrary.encode(_decks)) {
       await _commit(restored);
     }
@@ -317,11 +369,19 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: const Text('Alterar comandantes?'),
-            content: Text('Esta alteração também retira ${otherRemoved.join(', ')} '
-                'da função de comandante. As cartas continuam no deck.'),
+            content: Text(
+              'Esta alteração também retira ${otherRemoved.join(', ')} '
+              'da função de comandante. As cartas continuam no deck.',
+            ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
-              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Confirmar')),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Confirmar'),
+              ),
             ],
           ),
         );
@@ -339,19 +399,25 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       var next = deck;
       final primary = deck.commander;
       if (primary == null || primary.quantity != 1 || row.quantity != 1) {
-        throw const FormatException('Escolha dois comandantes com uma cópia de cada.');
+        throw const FormatException(
+          'Escolha dois comandantes com uma cópia de cada.',
+        );
       }
-      if (primary.card.commanderFacts == null || row.card.commanderFacts == null ||
-          primary.card.oracleMetadata == null || row.card.oracleMetadata == null) {
+      if (primary.card.commanderFacts == null ||
+          row.card.commanderFacts == null ||
+          primary.card.oracleMetadata == null ||
+          row.card.oracleMetadata == null) {
         final confirmed = await _importCatalog.completeAnalysis(
-          deck, stillCurrent: () => _isCurrent(deck),
+          deck,
+          stillCurrent: () => _isCurrent(deck),
           targetCommanderRows: {primary.id, row.id},
         );
         if (!_isCurrent(deck)) return;
         next = deck.withAnalysisMetadata(confirmed);
       }
       final selected = next.choosePartner(row.id);
-      if (!identical(selected, deck) && _isCurrent(deck)) await _replace(selected);
+      if (!identical(selected, deck) && _isCurrent(deck))
+        await _replace(selected);
     } on FormatException catch (error) {
       _message(error.message);
     } catch (_) {
@@ -428,8 +494,10 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (!_isCurrent(deck)) return;
     try {
       if (delta < 0) {
-        if (deck.commanders.any((commander) =>
-            commander.key == deckCatalogKey(card) && commander.quantity == 1)) {
+        if (deck.commanders.any(
+          (commander) =>
+              commander.key == deckCatalogKey(card) && commander.quantity == 1,
+        )) {
           _message('Tire a carta da função de comandante antes de removê-la.');
           return;
         }
@@ -496,8 +564,12 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   // One final CAS save only: if any replacement is cancelled, none of the
   // selected additions need to be undone or partially re-imported.
   bool _stillStored(LocalDeck deck) =>
-      mounted && !_busy && !_loadFailed &&
-      _decks.any((item) => item.id == deck.id && item.revision == deck.revision);
+      mounted &&
+      !_busy &&
+      !_loadFailed &&
+      _decks.any(
+        (item) => item.id == deck.id && item.revision == deck.revision,
+      );
 
   Future<void> _applyCardSelection(
     LocalDeck deck,
@@ -649,7 +721,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (!_isCurrent(deck) || _tokenRefresh) return;
     setState(() => _tokenRefresh = true);
     try {
-      final hasLegacy = deck.cards.any((row) => row.card.tokenReferences == null);
+      final hasLegacy = deck.cards.any(
+        (row) => row.card.tokenReferences == null,
+      );
       final confirmed = await _importCatalog.completeAnalysis(
         deck,
         tokensOnly: true,
@@ -677,7 +751,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           // Persist confirmed relationships even if the optional detail
           // request fails or is rate-limited. Do not retry automatically.
           if (!identical(enriched, deck)) await _replace(enriched);
-          if (mounted) _message('Fichas atualizadas parcialmente. Tente mais tarde.');
+          if (mounted)
+            _message('Fichas atualizadas parcialmente. Tente mais tarde.');
           return;
         }
       }
@@ -696,9 +771,13 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
 
   Widget _tokensSection(LocalDeck deck) {
     final tokens = deriveDeckTokens(deck);
-    final unknown = deck.cards.where((row) => row.card.tokenReferences == null).length;
+    final unknown = deck.cards
+        .where((row) => row.card.tokenReferences == null)
+        .length;
     return _listSection(deck, 'tokens', 'Tokens (${tokens.length})', [
-      const Text('Fichas produzidas pelas cartas do deck ativo. Não contam no deck.'),
+      const Text(
+        'Fichas produzidas pelas cartas do deck ativo. Não contam no deck.',
+      ),
       if (unknown > 0) Text('$unknown cartas ainda sem dados de fichas.'),
       if (unknown > 0 || tokens.any((row) => !row.token.hasDetails))
         OutlinedButton.icon(
@@ -736,7 +815,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     Image.network(
                       preview.toString(),
                       fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => const Icon(Icons.style_outlined),
+                      errorBuilder: (_, _, _) =>
+                          const Icon(Icons.style_outlined),
                     ),
                   Text(item.token.type),
                   if (item.token.oracleText case final text?) Text(text),
@@ -775,11 +855,16 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
               leading: SizedBox(
                 width: 44,
                 height: 60,
-                child: _deckArtPreview(row.displayedArt, widget.artPreviewBuilder),
+                child: _deckArtPreview(
+                  row.displayedArt,
+                  widget.artPreviewBuilder,
+                ),
               ),
               title: Text(row.card.name),
               subtitle: Text('${row.quantity} × ${row.card.typeLine ?? ''}'),
-              onTap: _busy ? null : () => _cardDetails(deck, row, considering: true),
+              onTap: _busy
+                  ? null
+                  : () => _cardDetails(deck, row, considering: true),
             ),
             Wrap(
               spacing: 8,
@@ -864,7 +949,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
-  Future<void> _removeRows(LocalDeck deck, Set<String> selection, {bool oneCopy = false}) async {
+  Future<void> _removeRows(
+    LocalDeck deck,
+    Set<String> selection, {
+    bool oneCopy = false,
+  }) async {
     if (!_isCurrent(deck) || selection.isEmpty) return;
     final LocalDeck next;
     try {
@@ -877,7 +966,10 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       ...deck.cards,
       ...deck.sideboard,
     ].where((row) => selection.contains(row.id)).toList();
-    final copies = removed.fold(0, (sum, row) => sum + (oneCopy ? 1 : row.quantity));
+    final copies = removed.fold(
+      0,
+      (sum, row) => sum + (oneCopy ? 1 : row.quantity),
+    );
     final confirm = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1048,6 +1140,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         return (cards: const [], error: error);
       }
     }
+
     final future = load();
     final incoming = await showDialog<MesaCardArt>(
       context: context,
@@ -1055,7 +1148,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         title: Text('Parecidas com ${row.card.name}'),
         content: SizedBox(
           width: 360,
-          height: (MediaQuery.sizeOf(dialogContext).height * .42).clamp(120.0, 360.0).toDouble(),
+          height: (MediaQuery.sizeOf(dialogContext).height * .42)
+              .clamp(120.0, 360.0)
+              .toDouble(),
           child: FutureBuilder<({List<MesaCardArt> cards, Object? error})>(
             future: future,
             builder: (_, snapshot) {
@@ -1064,18 +1159,35 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
               }
               final error = snapshot.data?.error ?? snapshot.error;
               if (error != null) {
-                return Text(error is MesaArtSearchProblem ? error.message : 'Não foi possível buscar cartas parecidas.');
+                return Text(
+                  error is MesaArtSearchProblem
+                      ? error.message
+                      : 'Não foi possível buscar cartas parecidas.',
+                );
               }
-              final known = {...deck.cards.map((row) => row.key), ...deck.sideboard.map((row) => row.key)};
-              final results = (snapshot.data?.cards ?? const <MesaCardArt>[]).where((card) => !known.contains(deckCatalogKey(card))).toList();
-              if (results.isEmpty) return const Text('Nenhuma carta parecida encontrada fora do deck e da reserva.');
+              final known = {
+                ...deck.cards.map((row) => row.key),
+                ...deck.sideboard.map((row) => row.key),
+              };
+              final results = (snapshot.data?.cards ?? const <MesaCardArt>[])
+                  .where((card) => !known.contains(deckCatalogKey(card)))
+                  .toList();
+              if (results.isEmpty)
+                return const Text(
+                  'Nenhuma carta parecida encontrada fora do deck e da reserva.',
+                );
               return ListView(
                 children: [
-                  const Text('Sugestões aproximadas por tipo, cores e texto do catálogo.'),
+                  const Text(
+                    'Sugestões aproximadas por tipo, cores e texto do catálogo.',
+                  ),
                   for (final card in results)
                     ListTile(
-                      leading: SizedBox(width: 40, height: 56,
-                        child: _deckArtPreview(card, widget.artPreviewBuilder)),
+                      leading: SizedBox(
+                        width: 40,
+                        height: 56,
+                        child: _deckArtPreview(card, widget.artPreviewBuilder),
+                      ),
                       title: Text(card.name),
                       subtitle: Text(card.typeLine ?? ''),
                       onTap: () => Navigator.pop(dialogContext, card),
@@ -1098,8 +1210,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   Future<void> _compareCandidate(
-    LocalDeck deck, DeckCard row, MesaCardArt incoming, {required bool canSwap}
-  ) async {
+    LocalDeck deck,
+    DeckCard row,
+    MesaCardArt incoming, {
+    required bool canSwap,
+  }) async {
     if (!_isCurrent(deck)) return;
     final action = await showDialog<String>(
       context: context,
@@ -1110,28 +1225,55 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             for (final candidate in [row.card, incoming])
-              Expanded(child: Column(children: [
-                Text(candidate.name),
-                AspectRatio(aspectRatio: 63 / 88, child: _deckArtPreview(candidate, widget.artPreviewBuilder)),
-                Text(candidate.typeLine ?? ''),
-                if (widget.open != null)
-                  TextButton(onPressed: () => _openLigaCard(candidate), child: const Text('Ver na LigaMagic')),
-              ])),
+              Expanded(
+                child: Column(
+                  children: [
+                    Text(candidate.name),
+                    AspectRatio(
+                      aspectRatio: 63 / 88,
+                      child: _deckArtPreview(
+                        candidate,
+                        widget.artPreviewBuilder,
+                      ),
+                    ),
+                    Text(candidate.typeLine ?? ''),
+                    if (widget.open != null)
+                      TextButton(
+                        onPressed: () => _openLigaCard(candidate),
+                        child: const Text('Ver na LigaMagic'),
+                      ),
+                  ],
+                ),
+              ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
-          TextButton(onPressed: () => Navigator.pop(dialogContext, 'considering'), child: const Text('Em avaliação')),
-          TextButton(onPressed: () => Navigator.pop(dialogContext, 'add'), child: const Text('Adicionar ao deck')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancelar'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'considering'),
+            child: const Text('Em avaliação'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, 'add'),
+            child: const Text('Adicionar ao deck'),
+          ),
           if (canSwap && row.key != deckCatalogKey(incoming))
-            FilledButton(onPressed: () => Navigator.pop(dialogContext, 'swap'), child: const Text('Trocar uma cópia')),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, 'swap'),
+              child: const Text('Trocar uma cópia'),
+            ),
         ],
       ),
     );
     if (action == null || !_isCurrent(deck)) return;
     try {
       if (action == 'swap') {
-        await _replace(applyDeckCardAddition(deck, incoming, removeRowId: row.id));
+        await _replace(
+          applyDeckCardAddition(deck, incoming, removeRowId: row.id),
+        );
       } else if (action == 'add') {
         await _change(deck, incoming, 1);
       } else if (action == 'considering') {
@@ -1156,7 +1298,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Salve funções manuais, mesmo sem nenhuma selecionada, ou restaure a classificação automática. As funções novas de exibição são exclusivamente automáticas.'),
+              const Text(
+                'Salve funções manuais, mesmo sem nenhuma selecionada, ou restaure a classificação automática. As funções novas de exibição são exclusivamente automáticas.',
+              ),
               for (final role in cardFunctionalRoleKeys)
                 CheckboxListTile(
                   key: ValueKey('deck-edit-role-$role'),
@@ -1184,7 +1328,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
             ),
             FilledButton(
               key: const Key('deck-roles-save'),
-              onPressed: () => Navigator.pop(dialogContext, (roles: cardFunctionalRoleKeys.where(selected.contains).toList())),
+              onPressed: () => Navigator.pop(dialogContext, (
+                roles: cardFunctionalRoleKeys.where(selected.contains).toList(),
+              )),
               child: const Text('Salvar funções'),
             ),
           ],
@@ -1268,7 +1414,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         builder: (dialogContext, update) {
           final live = _deck;
           final rows = live != null && live.id == deck.id
-              ? (considering ? live.considering : reserve ? live.sideboard : live.cards)
+              ? (considering
+                    ? live.considering
+                    : reserve
+                    ? live.sideboard
+                    : live.cards)
               : const <DeckCard>[];
           DeckCard? found;
           for (final candidate in rows) {
@@ -1332,10 +1482,16 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         'Arte escolhida separadamente da edição da carta.',
                       ),
                     const SizedBox(height: 8),
-                    _roleDetails(row.card, row.functionalRoles, manual: row.manualRoles != null),
+                    _roleDetails(
+                      row.card,
+                      row.functionalRoles,
+                      manual: row.manualRoles != null,
+                    ),
                     TextButton.icon(
                       key: const Key('deck-manual-roles'),
-                      onPressed: locked ? null : () => edit(() => _editRoles(live, row)),
+                      onPressed: locked
+                          ? null
+                          : () => edit(() => _editRoles(live, row)),
                       icon: const Icon(Icons.edit_outlined),
                       label: const Text('Editar funções'),
                     ),
@@ -1344,13 +1500,27 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                       children: [
                         TextButton.icon(
                           key: const Key('deck-similar'),
-                          onPressed: locked ? null : () => edit(() => _showSimilar(live, row, canSwap: !reserve && !considering && _canRemove(live, row))),
+                          onPressed: locked
+                              ? null
+                              : () => edit(
+                                  () => _showSimilar(
+                                    live,
+                                    row,
+                                    canSwap:
+                                        !reserve &&
+                                        !considering &&
+                                        _canRemove(live, row),
+                                  ),
+                                ),
                           icon: const Icon(Icons.compare_arrows),
                           label: const Text('Cartas parecidas'),
                         ),
                         if (!reserve && !considering && _canRemove(live, row))
                           TextButton.icon(
-                            onPressed: locked ? null : () => edit(() => _replaceWithSearch(live, row)),
+                            onPressed: locked
+                                ? null
+                                : () =>
+                                      edit(() => _replaceWithSearch(live, row)),
                             icon: const Icon(Icons.swap_horiz),
                             label: const Text('Trocar carta'),
                           ),
@@ -1405,78 +1575,96 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                       Wrap(
                         children: [
                           TextButton.icon(
-                            onPressed: locked ? null : () async {
-                              Navigator.pop(dialogContext);
-                              await _moveConsidering(live, row);
-                            },
+                            onPressed: locked
+                                ? null
+                                : () async {
+                                    Navigator.pop(dialogContext);
+                                    await _moveConsidering(live, row);
+                                  },
                             icon: const Icon(Icons.playlist_add),
                             label: const Text('Mover para o deck'),
                           ),
                           TextButton.icon(
-                            onPressed: locked ? null : () => edit(() => _chooseArt(live, row)),
+                            onPressed: locked
+                                ? null
+                                : () => edit(() => _chooseArt(live, row)),
                             icon: const Icon(Icons.image_outlined),
                             label: const Text('Outras artes'),
                           ),
                         ],
                       )
                     else
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        IconButton(
-                          tooltip: 'Remover uma cópia de ${row.card.name}',
-                          onPressed:
-                              locked ||
-                                  (!_canRemove(live, row) && row.quantity == 1)
-                              ? null
-                              : () => edit(
-                                  () => reserve
-                                      ? _changeReserve(live, row, -1)
-                                      : _change(live, row.card, -1),
-                                ),
-                          icon: const Icon(Icons.remove_circle_outline),
-                        ),
-                        Text('${row.quantity}'),
-                        IconButton(
-                          tooltip: 'Adicionar uma cópia de ${row.card.name}',
-                          onPressed: locked
-                              ? null
-                              : () => edit(
-                                  () => reserve
-                                      ? _changeReserve(live, row, 1)
-                                      : _change(live, row.card, 1),
-                                ),
-                          icon: const Icon(Icons.add_circle_outline),
-                        ),
-                        if (!reserve)
-                          TextButton(
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          IconButton(
+                            tooltip: 'Remover uma cópia de ${row.card.name}',
+                            onPressed:
+                                locked ||
+                                    (!_canRemove(live, row) &&
+                                        row.quantity == 1)
+                                ? null
+                                : () => edit(
+                                    () => reserve
+                                        ? _changeReserve(live, row, -1)
+                                        : _change(live, row.card, -1),
+                                  ),
+                            icon: const Icon(Icons.remove_circle_outline),
+                          ),
+                          Text('${row.quantity}'),
+                          IconButton(
+                            tooltip: 'Adicionar uma cópia de ${row.card.name}',
                             onPressed: locked
                                 ? null
                                 : () => edit(
-                                    () => _setCommanderDesignation(live, row),
+                                    () => reserve
+                                        ? _changeReserve(live, row, 1)
+                                        : _change(live, row.card, 1),
                                   ),
-                            child: Text(
-                              live.commanderRowIds.contains(row.id)
-                                  ? 'Tirar comandante'
-                                  : 'Definir comandante',
+                            icon: const Icon(Icons.add_circle_outline),
+                          ),
+                          if (!reserve)
+                            TextButton(
+                              onPressed: locked
+                                  ? null
+                                  : () => edit(
+                                      () => _setCommanderDesignation(live, row),
+                                    ),
+                              child: Text(
+                                live.commanderRowIds.contains(row.id)
+                                    ? 'Tirar comandante'
+                                    : 'Definir comandante',
+                              ),
+                            ),
+                          if (!reserve &&
+                              !considering &&
+                              live.commander != null &&
+                              !live.commanderRowIds.contains(row.id))
+                            TextButton(
+                              onPressed: locked
+                                  ? null
+                                  : () => edit(
+                                      () => _chooseSecondCommander(live, row),
+                                    ),
+                              child: Text(
+                                live.partnerRowId == null
+                                    ? 'Definir segundo comandante'
+                                    : 'Trocar segundo comandante',
+                              ),
+                            ),
+                          TextButton.icon(
+                            onPressed: locked
+                                ? null
+                                : () => edit(() => _chooseArt(live, row)),
+                            icon: const Icon(Icons.image_outlined),
+                            label: Text(
+                              row.alternateArt == null
+                                  ? 'Outras artes'
+                                  : 'Arte escolhida',
                             ),
                           ),
-                        if (!reserve && !considering && live.commander != null && !live.commanderRowIds.contains(row.id))
-                          TextButton(onPressed: locked ? null : () => edit(() => _chooseSecondCommander(live, row)),
-                            child: Text(live.partnerRowId == null ? 'Definir segundo comandante' : 'Trocar segundo comandante')),
-                        TextButton.icon(
-                          onPressed: locked
-                              ? null
-                              : () => edit(() => _chooseArt(live, row)),
-                          icon: const Icon(Icons.image_outlined),
-                          label: Text(
-                            row.alternateArt == null
-                                ? 'Outras artes'
-                                : 'Arte escolhida',
-                          ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
                     TextButton.icon(
                       style: TextButton.styleFrom(
                         foregroundColor: Theme.of(dialogContext)
@@ -1494,7 +1682,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                               }
                             },
                       icon: const Icon(Icons.delete_outline),
-                      label: Text(considering ? 'Remover da avaliação' : 'Remover todas as cópias'),
+                      label: Text(
+                        considering
+                            ? 'Remover da avaliação'
+                            : 'Remover todas as cópias',
+                      ),
                     ),
                     if (!considering && !_canRemove(live, row))
                       const Text(
@@ -1566,12 +1758,17 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         );
                       },
                     ),
-                    if (open != null && confirmedMypCardProduct(row.card) != null)
+                    if (open != null &&
+                        confirmedMypCardProduct(row.card) != null)
                       TextButton(
-                        onPressed: locked ? null : () async {
-                          final product = confirmedMypCardProduct(row.card);
-                          if (product != null) await open(product.page);
-                        },
+                        onPressed: locked
+                            ? null
+                            : () async {
+                                final product = confirmedMypCardProduct(
+                                  row.card,
+                                );
+                                if (product != null) await open(product.page);
+                              },
                         child: const Text('Ver no MYP Cards'),
                       ),
                     const Text(
@@ -1685,10 +1882,18 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         : 'Definir comandante',
                   ),
                 ),
-              if (!reserve && deck.commander != null && !deck.commanderRowIds.contains(row.id))
+              if (!reserve &&
+                  deck.commander != null &&
+                  !deck.commanderRowIds.contains(row.id))
                 TextButton(
-                  onPressed: _busy ? null : () => _chooseSecondCommander(deck, row),
-                  child: Text(deck.partnerRowId == null ? 'Definir segundo comandante' : 'Trocar segundo comandante'),
+                  onPressed: _busy
+                      ? null
+                      : () => _chooseSecondCommander(deck, row),
+                  child: Text(
+                    deck.partnerRowId == null
+                        ? 'Definir segundo comandante'
+                        : 'Trocar segundo comandante',
+                  ),
                 ),
             ],
           ),
@@ -1697,12 +1902,21 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     ),
   );
 
-  Widget _roleDetails(MesaCardArt card, List<String>? roles, {bool manual = false}) {
-    if (!manual && card.typeLine != null && isLandCard({'type_line': card.typeLine})) {
+  Widget _roleDetails(
+    MesaCardArt card,
+    List<String>? roles, {
+    bool manual = false,
+  }) {
+    if (!manual &&
+        card.typeLine != null &&
+        isLandCard({'type_line': card.typeLine})) {
       return const Text('Terreno');
     }
     if (roles == null) return const Text('Funções: sem dados');
-    if (roles.isEmpty) return Text(manual ? 'Funções manuais: nenhuma' : 'Funções: nenhuma identificada');
+    if (roles.isEmpty)
+      return Text(
+        manual ? 'Funções manuais: nenhuma' : 'Funções: nenhuma identificada',
+      );
     return Wrap(
       spacing: 6,
       runSpacing: 4,
@@ -1728,7 +1942,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 key: ValueKey('deck-collection-$filter'),
                 label: Text(filter),
                 selected: _collectionFilter == filter,
-                onSelected: _busy ? null : (_) => setState(() => _collectionFilter = filter),
+                onSelected: _busy
+                    ? null
+                    : (_) => setState(() => _collectionFilter = filter),
               ),
           ],
         ),
@@ -1777,10 +1993,16 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
             icon: const Icon(Icons.content_paste),
             label: const Text('Importar lista de deck'),
           ),
-          OutlinedButton.icon(onPressed: _busy ? null : _restoreDecks,
-            icon: const Icon(Icons.restore), label: const Text('Restaurar backup JSON')),
-          OutlinedButton.icon(onPressed: _busy || _decks.isEmpty ? null : () => _exportDecks(),
-            icon: const Icon(Icons.file_download), label: const Text('Exportar backup JSON')),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _restoreDecks,
+            icon: const Icon(Icons.restore),
+            label: const Text('Restaurar backup JSON'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _busy || _decks.isEmpty ? null : () => _exportDecks(),
+            icon: const Icon(Icons.file_download),
+            label: const Text('Exportar backup JSON'),
+          ),
           if (_decks.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
@@ -1857,14 +2079,20 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     ];
     if (_grid) return _gridView(deck, heading);
     return ListView(
-      key: PageStorageKey<String>('deck-${_stack ? 'stack' : 'list'}-${deck.id}'),
+      key: PageStorageKey<String>(
+        'deck-${_stack ? 'stack' : 'list'}-${deck.id}',
+      ),
       padding: const EdgeInsets.all(16),
       children: [
         ...heading,
         if (commanders.any(_visibleRow)) ...[
           const SizedBox(height: 12),
-          Text(commanders.length == 1 ? 'Comandante' : 'Comandantes', style: Theme.of(context).textTheme.titleLarge),
-          for (final row in commanders.where(_visibleRow)) _row(deck, row, rolesByRow[row.id]),
+          Text(
+            commanders.length == 1 ? 'Comandante' : 'Comandantes',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          for (final row in commanders.where(_visibleRow))
+            _row(deck, row, rolesByRow[row.id]),
         ],
         for (final category in FavoriteCardType.values)
           if (deck.cards.any(
@@ -1877,9 +2105,15 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         if (deck.sideboard.any(_visibleRow))
           _listSection(deck, 'reserve', 'Reserva (${deck.sideboardCount})', [
             if (_stack)
-              _stackGroup(deck, _sortedRows(deck.sideboard.where(_visibleRow).toList()), reserve: true)
+              _stackGroup(
+                deck,
+                _sortedRows(deck.sideboard.where(_visibleRow).toList()),
+                reserve: true,
+              )
             else
-              for (final row in _sortedRows(deck.sideboard.where(_visibleRow).toList()))
+              for (final row in _sortedRows(
+                deck.sideboard.where(_visibleRow).toList(),
+              ))
                 _row(deck, row, row.functionalRoles, reserve: true),
           ]),
         _consideringSection(deck),
@@ -1958,9 +2192,21 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           Icons.content_paste,
           'Importar novo deck',
         ),
-        item(_DeckMenuAction.exportTxt, Icons.file_download, 'Exportar lista TXT'),
-        item(_DeckMenuAction.exportJson, Icons.save_outlined, 'Exportar backup JSON'),
-        item(_DeckMenuAction.importJson, Icons.restore, 'Restaurar backup JSON'),
+        item(
+          _DeckMenuAction.exportTxt,
+          Icons.file_download,
+          'Exportar lista TXT',
+        ),
+        item(
+          _DeckMenuAction.exportJson,
+          Icons.save_outlined,
+          'Exportar backup JSON',
+        ),
+        item(
+          _DeckMenuAction.importJson,
+          Icons.restore,
+          'Restaurar backup JSON',
+        ),
         item(
           _DeckMenuAction.removeRows,
           Icons.delete_outline,
@@ -2234,7 +2480,12 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
             sliver: SliverMainAxisGroup(
               slivers: [
                 if (commanders.any(_visibleRow))
-                  ...group(commanders.length == 1 ? 'Comandante' : 'Comandantes', 'commander', commanders.where(_visibleRow).toList(), commander: true),
+                  ...group(
+                    commanders.length == 1 ? 'Comandante' : 'Comandantes',
+                    'commander',
+                    commanders.where(_visibleRow).toList(),
+                    commander: true,
+                  ),
                 for (final category in FavoriteCardType.values)
                   ...categoryGroup(category),
                 if (deck.sideboard.any(_visibleRow))
@@ -2478,19 +2729,23 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     ],
   );
 
-  Widget _stackGroup(LocalDeck deck, List<DeckCard> rows, {bool reserve = false}) =>
-      Align(
-        alignment: Alignment.centerLeft,
-        child: SizedBox(
-          width: 300,
-          child: DeckCardStack(
-            rows: rows,
-            enabled: !_busy,
-            preview: (row) => _deckArtPreview(row.displayedArt, widget.artPreviewBuilder),
-            onOpen: (row) => _cardDetails(deck, row, reserve: reserve),
-          ),
-        ),
-      );
+  Widget _stackGroup(
+    LocalDeck deck,
+    List<DeckCard> rows, {
+    bool reserve = false,
+  }) => Align(
+    alignment: Alignment.centerLeft,
+    child: SizedBox(
+      width: 300,
+      child: DeckCardStack(
+        rows: rows,
+        enabled: !_busy,
+        preview: (row) =>
+            _deckArtPreview(row.displayedArt, widget.artPreviewBuilder),
+        onOpen: (row) => _cardDetails(deck, row, reserve: reserve),
+      ),
+    ),
+  );
 
   Widget _category(
     LocalDeck deck,
@@ -2510,7 +2765,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       if (_stack)
         _stackGroup(deck, _sortedRows(rows))
       else
-        for (final row in _sortedRows(rows)) _row(deck, row, rolesByRow[row.id]),
+        for (final row in _sortedRows(rows))
+          _row(deck, row, rolesByRow[row.id]),
     ]);
   }
 }
@@ -2575,34 +2831,38 @@ class _DeckRemoveSelectionState extends State<_DeckRemoveSelection> {
               value: _oneCopy,
               onChanged: (value) => setState(() => _oneCopy = value == true),
             ),
-            Expanded(child: ListView.builder(
-          itemCount: entries.length,
-          itemBuilder: (_, index) {
-            final (row, reserve) = entries[index];
-            final commander = widget.deck.commanderRowIds.contains(row.id);
-            return CheckboxListTile(
-              key: ValueKey('deck-remove-row-${row.id}'),
-              title: Text(row.card.name),
-              subtitle: Text(
-                '${commander
-                    ? 'Comandante protegido'
-                    : reserve
-                    ? 'Reserva'
-                    : 'Deck'} · ×${row.quantity}',
+            Expanded(
+              child: ListView.builder(
+                itemCount: entries.length,
+                itemBuilder: (_, index) {
+                  final (row, reserve) = entries[index];
+                  final commander = widget.deck.commanderRowIds.contains(
+                    row.id,
+                  );
+                  return CheckboxListTile(
+                    key: ValueKey('deck-remove-row-${row.id}'),
+                    title: Text(row.card.name),
+                    subtitle: Text(
+                      '${commander
+                          ? 'Comandante protegido'
+                          : reserve
+                          ? 'Reserva'
+                          : 'Deck'} · ×${row.quantity}',
+                    ),
+                    value: _selected.contains(row.id),
+                    onChanged: commander
+                        ? null
+                        : (checked) => setState(() {
+                            if (checked == true) {
+                              _selected.add(row.id);
+                            } else {
+                              _selected.remove(row.id);
+                            }
+                          }),
+                  );
+                },
               ),
-              value: _selected.contains(row.id),
-              onChanged: commander
-                  ? null
-                  : (checked) => setState(() {
-                      if (checked == true) {
-                        _selected.add(row.id);
-                      } else {
-                        _selected.remove(row.id);
-                      }
-                    }),
-            );
-          },
-        )),
+            ),
           ],
         ),
       ),
@@ -2614,7 +2874,10 @@ class _DeckRemoveSelectionState extends State<_DeckRemoveSelection> {
         FilledButton(
           onPressed: _selected.isEmpty
               ? null
-              : () => Navigator.pop(context, (rowIds: Set<String>.of(_selected), oneCopy: _oneCopy)),
+              : () => Navigator.pop(context, (
+                  rowIds: Set<String>.of(_selected),
+                  oneCopy: _oneCopy,
+                )),
           child: Text('Revisar remoção (${_selected.length})'),
         ),
       ],
@@ -3218,7 +3481,11 @@ class _DeckNameDialogState extends State<_DeckNameDialog> {
 }
 
 class _DeckCardSearch extends StatefulWidget {
-  const _DeckCardSearch({required this.catalog, this.openLiga, this.multiple = false});
+  const _DeckCardSearch({
+    required this.catalog,
+    this.openLiga,
+    this.multiple = false,
+  });
   final MesaArtSearch catalog;
   final Future<void> Function(MesaCardArt)? openLiga;
   final bool multiple;
@@ -3282,7 +3549,9 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.multiple ? 'Buscar e selecionar cartas' : 'Buscar carta'),
+    title: Text(
+      widget.multiple ? 'Buscar e selecionar cartas' : 'Buscar carta',
+    ),
     scrollable: true,
     content: SizedBox(
       width: 500,
@@ -3311,7 +3580,9 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
                     for (final entry in _selected.entries)
                       InputChip(
                         label: Text(entry.value.name),
-                        onDeleted: _busy ? null : () => setState(() => _selected.remove(entry.key)),
+                        onDeleted: _busy
+                            ? null
+                            : () => setState(() => _selected.remove(entry.key)),
                       ),
                   ],
                 ),
@@ -3330,7 +3601,9 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
                   ListTile(
                     leading: widget.multiple
                         ? Checkbox(
-                            value: _selected[deckCatalogKey(card)]?.source == card.source,
+                            value:
+                                _selected[deckCatalogKey(card)]?.source ==
+                                card.source,
                             onChanged: _busy ? null : (_) => _toggle(card),
                           )
                         : null,
@@ -3348,13 +3621,15 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
                             icon: const Icon(Icons.local_offer_outlined),
                             onPressed: () => widget.openLiga!(card),
                           ),
-                    onTap: _busy ? null : () {
-                      if (widget.multiple) {
-                        _toggle(card);
-                      } else {
-                        Navigator.pop(context, card);
-                      }
-                    },
+                    onTap: _busy
+                        ? null
+                        : () {
+                            if (widget.multiple) {
+                              _toggle(card);
+                            } else {
+                              Navigator.pop(context, card);
+                            }
+                          },
                   ),
               ],
             ),
@@ -3370,7 +3645,12 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
       if (widget.multiple)
         FilledButton(
           key: const Key('deck-add-selection-confirm'),
-          onPressed: _selected.isEmpty || _busy ? null : () => Navigator.pop(context, List<MesaCardArt>.unmodifiable(_selected.values)),
+          onPressed: _selected.isEmpty || _busy
+              ? null
+              : () => Navigator.pop(
+                  context,
+                  List<MesaCardArt>.unmodifiable(_selected.values),
+                ),
           child: Text('Adicionar ${_selected.length}'),
         ),
     ],

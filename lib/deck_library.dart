@@ -46,12 +46,15 @@ class DeckCard {
   // Explicit zero and empty text are distinct local choices.
   final int? owned;
   final String? note;
+
   /// Null is automatic; an explicit empty list disables all automatic roles.
   final List<String>? manualRoles;
 
   static List<String> validateManualRoles(Object? value) {
     if (value is! List ||
-        value.any((role) => role is! String || !cardFunctionalRoleKeys.contains(role)) ||
+        value.any(
+          (role) => role is! String || !cardFunctionalRoleKeys.contains(role),
+        ) ||
         value.toSet().length != value.length) {
       throw const FormatException('Funções manuais inválidas.');
     }
@@ -108,7 +111,8 @@ class DeckCard {
     if (alternateArt case final art?) 'alternateArt': art.toJson(),
     if (owned case final value?) 'owned': value,
     if (note case final value?) 'note': value,
-    if (manualRoles case final roles?) 'manualRoles': validateManualRoles(roles),
+    if (manualRoles case final roles?)
+      'manualRoles': validateManualRoles(roles),
   };
 
   static bool canUseAlternate(MesaCardArt original, MesaCardArt art) =>
@@ -192,18 +196,24 @@ class LocalDeck {
     if (partnerRowId case final id?) id,
   };
   List<DeckCard> get commanders => [
-    for (final id in commanderRowIds)
-      ...cards.where((row) => row.id == id),
+    for (final id in commanderRowIds) ...cards.where((row) => row.id == id),
   ];
   List<String>? get commanderColorIdentity {
-    if (commanders.isEmpty || commanders.any((row) =>
-        row.card.analysisMetadata?.colorIdentity == null)) { return null; }
+    if (commanders.isEmpty ||
+        commanders.any(
+          (row) => row.card.analysisMetadata?.colorIdentity == null,
+        )) {
+      return null;
+    }
     return List.unmodifiable([
       for (final color in ['W', 'U', 'B', 'R', 'G'])
-        if (commanders.any((row) =>
-            row.card.analysisMetadata!.colorIdentity!.contains(color))) color,
+        if (commanders.any(
+          (row) => row.card.analysisMetadata!.colorIdentity!.contains(color),
+        ))
+          color,
     ]);
   }
+
   final List<DeckCard> cards;
   final List<DeckCard> sideboard;
   final List<DeckCard> considering;
@@ -232,7 +242,7 @@ class LocalDeck {
     name: _validName(value),
     revision: revision + 1,
     commanderRowId: commanderRowId,
-      partnerRowId: partnerRowId,
+    partnerRowId: partnerRowId,
     cards: cards,
     sideboard: sideboard,
     considering: considering,
@@ -252,7 +262,9 @@ class LocalDeck {
     } else {
       final row = list[index];
       if (partnerRowId != null && commanderRowIds.contains(row.id)) {
-        throw const FormatException('Cada comandante deve ter apenas uma cópia.');
+        throw const FormatException(
+          'Cada comandante deve ter apenas uma cópia.',
+        );
       }
       final quantity = row.quantity + delta;
       if (quantity > 999) {
@@ -369,7 +381,7 @@ class LocalDeck {
     name: name,
     revision: revision + 1,
     commanderRowId: commanderRowId,
-      partnerRowId: partnerRowId,
+    partnerRowId: partnerRowId,
     cards: cards,
     sideboard: sideboard,
     considering: rows,
@@ -420,7 +432,8 @@ class LocalDeck {
       ...cards.map((row) => row.id),
       ...sideboard.map((row) => row.id),
     };
-    if (rowIds.any(commanderRowIds.contains) || !available.containsAll(rowIds)) {
+    if (rowIds.any(commanderRowIds.contains) ||
+        !available.containsAll(rowIds)) {
       throw const FormatException(
         'Seleção de cartas inválida ou inclui o comandante.',
       );
@@ -461,21 +474,28 @@ class LocalDeck {
       throw const FormatException('Arte de outra carta ou não confirmada.');
     }
     if (row.alternateArt?.image.path == alternate?.image.path) return this;
-    return _editRow(rowId, (_) => DeckCard(
-      row.id,
-      row.card,
-      row.quantity,
-      alternateArt: alternate,
-      owned: row.owned,
-      note: row.note,
-      manualRoles: row.manualRoles,
-    ));
+    return _editRow(
+      rowId,
+      (_) => DeckCard(
+        row.id,
+        row.card,
+        row.quantity,
+        alternateArt: alternate,
+        owned: row.owned,
+        note: row.note,
+        manualRoles: row.manualRoles,
+      ),
+    );
   }
 
   LocalDeck _editRow(String rowId, DeckCard Function(DeckCard) edit) {
     final main = cards.any((row) => row.id == rowId);
     final reserve = sideboard.any((row) => row.id == rowId);
-    final source = main ? cards : reserve ? sideboard : considering;
+    final source = main
+        ? cards
+        : reserve
+        ? sideboard
+        : considering;
     final index = source.indexWhere((row) => row.id == rowId);
     if (index < 0) throw const FormatException('Carta indisponível.');
     final row = source[index];
@@ -527,13 +547,19 @@ class LocalDeck {
 
   LocalDeck setManualRoles(String rowId, List<String>? roles) =>
       _editRow(rowId, (row) {
-        final validated = roles == null ? null : DeckCard.validateManualRoles(roles);
+        final validated = roles == null
+            ? null
+            : DeckCard.validateManualRoles(roles);
         if (validated == null && row.manualRoles == null) return row;
-        if (validated != null && row.manualRoles != null &&
+        if (validated != null &&
+            row.manualRoles != null &&
             validated.length == row.manualRoles!.length &&
-            validated.every(row.manualRoles!.contains)) return row;
+            validated.every(row.manualRoles!.contains))
+          return row;
         return DeckCard(
-          row.id, row.card, row.quantity,
+          row.id,
+          row.card,
+          row.quantity,
           alternateArt: row.alternateArt,
           owned: row.owned,
           note: row.note,
@@ -547,8 +573,11 @@ class LocalDeck {
     if (partnerRowId == null) return true;
     final primary = cards.where((row) => row.id == rowId).firstOrNull;
     final partner = cards.where((row) => row.id == partnerRowId).firstOrNull;
-    return primary != null && partner != null && primary.id != partner.id &&
-        primary.quantity == 1 && partner.quantity == 1 &&
+    return primary != null &&
+        partner != null &&
+        primary.id != partner.id &&
+        primary.quantity == 1 &&
+        partner.quantity == 1 &&
         validCommanderPair(primary.card, partner.card);
   }
 
@@ -559,7 +588,9 @@ class LocalDeck {
     if (rowId == commanderRowId) return this;
     final retain = canRetainPartnerWithPrimary(rowId);
     if (!retain && !removePartner) {
-      throw const FormatException('A troca exige remover o segundo comandante.');
+      throw const FormatException(
+        'A troca exige remover o segundo comandante.',
+      );
     }
     return LocalDeck(
       id: id,
@@ -694,8 +725,11 @@ class LocalDeck {
       if (partner != null) {
         final primary = cards.where((row) => row.id == commander).firstOrNull;
         final secondary = cards.where((row) => row.id == partner).firstOrNull;
-        if (primary == null || secondary == null || primary.id == secondary.id ||
-            primary.quantity != 1 || secondary.quantity != 1 ||
+        if (primary == null ||
+            secondary == null ||
+            primary.id == secondary.id ||
+            primary.quantity != 1 ||
+            secondary.quantity != 1 ||
             !validCommanderPair(primary.card, secondary.card)) {
           throw const FormatException('Combinação de comandantes inválida.');
         }
@@ -746,11 +780,14 @@ class DeckLibrary {
 
   static int _schema(List<LocalDeck> decks) {
     if (decks.any((deck) => deck.partnerRowId != null)) return 7;
-    if (decks.any((deck) => [
-      ...deck.cards,
-      ...deck.sideboard,
-      ...deck.considering,
-    ].any((row) => row.manualRoles != null))) return 6;
+    if (decks.any(
+      (deck) => [
+        ...deck.cards,
+        ...deck.sideboard,
+        ...deck.considering,
+      ].any((row) => row.manualRoles != null),
+    ))
+      return 6;
     if (decks.any((deck) => deck.considering.isNotEmpty)) return 5;
     if (decks.any(
       (deck) => [

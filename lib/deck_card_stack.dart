@@ -51,12 +51,18 @@ class DeckCardStack extends StatelessWidget {
                   ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 48),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
                       child: Row(
                         children: [
                           Expanded(child: Text(rows[i].card.name)),
                           const SizedBox(width: 6),
-                          Text('×${rows[i].quantity}', style: theme.textTheme.labelSmall),
+                          Text(
+                            '×${rows[i].quantity}',
+                            style: theme.textTheme.labelSmall,
+                          ),
                         ],
                       ),
                     ),

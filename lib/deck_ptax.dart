@@ -32,7 +32,8 @@ DateTime? _quoteDate(String raw) {
 int? parseDeckExchangeRate(String raw) {
   final match = RegExp(r'^(\d{1,4})(?:[.,](\d{1,4}))?$').firstMatch(raw.trim());
   if (match == null) return null;
-  final value = int.parse(match.group(1)!) * 10000 +
+  final value =
+      int.parse(match.group(1)!) * 10000 +
       int.parse((match.group(2) ?? '').padRight(4, '0'));
   return value >= 1000 && value <= 10000000 ? value : null;
 }
@@ -60,8 +61,11 @@ class DeckPtaxQuote {
     final rate = parseDeckExchangeRate(rateRaw);
     final date = _quoteDate(dateRaw);
     final today = DateTime.utc(now.year, now.month, now.day);
-    if (rate == null || date == null || date.isAfter(today) ||
-        today.difference(date).inDays > 30) return null;
+    if (rate == null ||
+        date == null ||
+        date.isAfter(today) ||
+        today.difference(date).inDays > 30)
+      return null;
     return DeckPtaxQuote(rate, dateRaw, _day(now));
   }
 
@@ -112,17 +116,25 @@ class DeckPtaxRate {
         return DeckPtaxQuote.fromCache(saved['quote'], now);
       }
       // Reserve today's attempt before any network activity, even on failure.
-      final attempted = await prefs.setString(storageKey, jsonEncode({'attemptedDay': day}));
+      final attempted = await prefs.setString(
+        storageKey,
+        jsonEncode({'attemptedDay': day}),
+      );
       if (!attempted) return null;
-      final response = await _request(deckPtaxUrl).timeout(const Duration(seconds: 12));
-      if (response.statusCode != 200 || response.bodyBytes.length > 4096) return null;
+      final response = await _request(deckPtaxUrl)
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200 || response.bodyBytes.length > 4096)
+        return null;
       if (_day(_now()) != day) return null;
-      final quote = DeckPtaxQuote.parse(jsonDecode(utf8.decode(response.bodyBytes)), now);
+      final quote = DeckPtaxQuote.parse(
+        jsonDecode(utf8.decode(response.bodyBytes)),
+        now,
+      );
       if (quote == null) return null;
-      await prefs.setString(storageKey, jsonEncode({
-        'attemptedDay': day,
-        'quote': quote.toJson(),
-      }));
+      await prefs.setString(
+        storageKey,
+        jsonEncode({'attemptedDay': day, 'quote': quote.toJson()}),
+      );
       return quote;
     } catch (_) {
       return null;
@@ -135,16 +147,25 @@ class DeckPtaxRate {
       final request = http.Request('GET', uri)
         ..followRedirects = false
         ..headers['Accept'] = 'application/json';
-      final stream = await client.send(request).timeout(const Duration(seconds: 12));
+      final stream = await client
+          .send(request)
+          .timeout(const Duration(seconds: 12));
       if (stream.statusCode != 200 || (stream.contentLength ?? 0) > 4096) {
         return http.Response('', stream.statusCode);
       }
       final bytes = <int>[];
-      await for (final chunk in stream.stream.timeout(const Duration(seconds: 12))) {
-        if (bytes.length + chunk.length > 4096) throw const FormatException('PTAX muito grande');
+      await for (final chunk in stream.stream.timeout(
+        const Duration(seconds: 12),
+      )) {
+        if (bytes.length + chunk.length > 4096)
+          throw const FormatException('PTAX muito grande');
         bytes.addAll(chunk);
       }
-      return http.Response.bytes(bytes, stream.statusCode, headers: stream.headers);
+      return http.Response.bytes(
+        bytes,
+        stream.statusCode,
+        headers: stream.headers,
+      );
     } finally {
       client.close();
     }

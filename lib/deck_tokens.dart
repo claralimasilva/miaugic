@@ -13,7 +13,8 @@ List<DeckToken> deriveDeckTokens(LocalDeck deck) {
   final references = <String, CardTokenReference>{};
   final producers = <String, Set<String>>{};
   for (final row in deck.cards) {
-    for (final token in row.card.tokenReferences ?? const <CardTokenReference>[]) {
+    for (final token
+        in row.card.tokenReferences ?? const <CardTokenReference>[]) {
       final old = references[token.id];
       if (old == null || (!old.hasDetails && token.hasDetails)) {
         references[token.id] = token;
@@ -21,12 +22,16 @@ List<DeckToken> deriveDeckTokens(LocalDeck deck) {
       producers.putIfAbsent(token.id, () => {}).add(row.card.name);
     }
   }
-  final result = [
-    for (final token in references.values)
-      DeckToken(token, List.unmodifiable(producers[token.id]!.toList()..sort())),
-  ]..sort((a, b) {
-    final name = a.token.name.compareTo(b.token.name);
-    return name == 0 ? a.token.id.compareTo(b.token.id) : name;
-  });
+  final result =
+      [
+        for (final token in references.values)
+          DeckToken(
+            token,
+            List.unmodifiable(producers[token.id]!.toList()..sort()),
+          ),
+      ]..sort((a, b) {
+        final name = a.token.name.compareTo(b.token.name);
+        return name == 0 ? a.token.id.compareTo(b.token.id) : name;
+      });
   return List.unmodifiable(result);
 }

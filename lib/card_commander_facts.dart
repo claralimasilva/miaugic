@@ -20,9 +20,15 @@ class CardCommanderFacts {
   static CardCommanderFacts? fromJson(Object? value) {
     if (value is! Map || value['paperLegal'] != true) return null;
     final raw = value['keywords'];
-    if (raw is! List || raw.length > 100 ||
-        raw.any((item) => item is! String || item.isEmpty ||
-            item.length > 80 || RegExp(r'[\x00-\x1f\x7f]').hasMatch(item))) {
+    if (raw is! List ||
+        raw.length > 100 ||
+        raw.any(
+          (item) =>
+              item is! String ||
+              item.isEmpty ||
+              item.length > 80 ||
+              RegExp(r'[\x00-\x1f\x7f]').hasMatch(item),
+        )) {
       return null;
     }
     return CardCommanderFacts._(
@@ -30,8 +36,5 @@ class CardCommanderFacts {
     );
   }
 
-  Map<String, Object> toJson() => {
-    'paperLegal': true,
-    'keywords': keywords,
-  };
+  Map<String, Object> toJson() => {'paperLegal': true, 'keywords': keywords};
 }

@@ -102,7 +102,9 @@ LocalDeck applyDeckCardAddition(
     throw const FormatException('Escolha uma carta principal para substituir.');
   }
   final next = deck.changeCard(selected.card, -1).changeCard(incoming, 1);
-  if (next.count != deck.count || next.commanderRowId != deck.commanderRowId || next.partnerRowId != deck.partnerRowId) {
+  if (next.count != deck.count ||
+      next.commanderRowId != deck.commanderRowId ||
+      next.partnerRowId != deck.partnerRowId) {
     throw const FormatException(
       'Não foi possível preservar o deck durante a troca.',
     );
@@ -121,7 +123,8 @@ LocalDeck applyDeckCardAddition(
 
 List<DeckCard> replacementCards(LocalDeck deck, MesaCardArt incoming) => [
   for (final row in deck.cards)
-    if (!deck.commanderRowIds.contains(row.id) && row.key != deckCatalogKey(incoming))
+    if (!deck.commanderRowIds.contains(row.id) &&
+        row.key != deckCatalogKey(incoming))
       row,
 ];
 

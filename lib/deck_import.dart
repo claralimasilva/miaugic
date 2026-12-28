@@ -257,7 +257,8 @@ class DeckImportReview {
       if (old != null) {
         // V1 cannot keep different printings with one Oracle identity.
         if (deckPrintingKey(old.card) != deckPrintingKey(card) ||
-            old.id == commander || old.id == partner ||
+            old.id == commander ||
+            old.id == partner ||
             row.line.commander ||
             old.quantity + row.line.quantity > 999) {
           throw const FormatException(
@@ -376,10 +377,17 @@ class DeckImportCatalog {
     if (tokensOnly && targetCommanderRows != null) {
       throw ArgumentError('Escolha uma forma de consulta.');
     }
-    for (final row in [...deck.cards, if (!tokensOnly && targetCommanderRows == null) ...deck.sideboard]) {
+    for (final row in [
+      ...deck.cards,
+      if (!tokensOnly && targetCommanderRows == null) ...deck.sideboard,
+    ]) {
       if (targetCommanderRows != null
           ? !targetCommanderRows.contains(row.id)
-          : tokensOnly ? row.card.tokenReferences != null : !row.card.needsAnalysisMetadata) { continue; }
+          : tokensOnly
+          ? row.card.tokenReferences != null
+          : !row.card.needsAnalysisMetadata) {
+        continue;
+      }
       final path = row.card.source.pathSegments;
       if (path.length < 4 ||
           path[0] != 'card' ||
@@ -439,7 +447,8 @@ class DeckImportCatalog {
     try {
       await _delay(const Duration(milliseconds: 550));
       if (stillCurrent?.call() == false) return const {};
-      if (_rateBlocked || (_retryAfter?.isAfter(_now()) ?? false) ||
+      if (_rateBlocked ||
+          (_retryAfter?.isAfter(_now()) ?? false) ||
           (_nextCollectionAt?.isAfter(_now()) ?? false)) {
         throw const FormatException('Aguarde antes de consultar novamente.');
       }
@@ -447,7 +456,9 @@ class DeckImportCatalog {
         _endpoint,
         _headers,
         jsonEncode({
-          'identifiers': [for (final id in selected) {'id': id}],
+          'identifiers': [
+            for (final id in selected) {'id': id},
+          ],
         }),
       ).timeout(const Duration(seconds: 20));
       if (stillCurrent?.call() == false) return const {};
@@ -460,8 +471,7 @@ class DeckImportCatalog {
         }
         throw const FormatException('Scryfall pediu uma pausa.');
       }
-      if (response.statusCode != 200 ||
-          response.bodyBytes.length > _maxBytes) {
+      if (response.statusCode != 200 || response.bodyBytes.length > _maxBytes) {
         throw const FormatException('Resposta indisponível.');
       }
       final data = jsonDecode(utf8.decode(response.bodyBytes));
@@ -495,7 +505,9 @@ class DeckImportCatalog {
     DeckImportList input, {
     bool Function()? stillCurrent,
   }) async {
-    if (_busy || _rateBlocked || (_retryAfter?.isAfter(_now()) ?? false) ||
+    if (_busy ||
+        _rateBlocked ||
+        (_retryAfter?.isAfter(_now()) ?? false) ||
         (_nextCollectionAt?.isAfter(_now()) ?? false)) {
       throw const FormatException('Aguarde antes de consultar novamente.');
     }
