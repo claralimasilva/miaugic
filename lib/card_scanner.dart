@@ -26,3 +26,17 @@ bool validScanName(String value) =>
     value.runes.length >= 2 &&
     value.runes.length <= 80 &&
     !value.runes.any((code) => code < 32 || (code >= 127 && code <= 159));
+
+String cardScanFailureMessage(Object error) {
+  if (error is PlatformException) {
+    switch (error.code) {
+      case 'camera':
+        return 'Não foi possível abrir a câmera. Digite o nome da carta.';
+      case 'image':
+        return 'A câmera não entregou uma foto legível. Digite o nome da carta.';
+      case 'recognition':
+        return 'O reconhecimento local falhou. Digite o nome da carta.';
+    }
+  }
+  return 'Não foi possível processar a foto. Digite o nome da carta.';
+}

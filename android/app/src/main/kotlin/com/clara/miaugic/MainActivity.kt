@@ -149,7 +149,7 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Android activity result callback used by FlutterActivity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (!cardScanner.complete(requestCode, resultCode) &&
+        if (!cardScanner.complete(requestCode, resultCode, data) &&
             !resultsBackup.complete(requestCode, resultCode, data)
         ) {
             super.onActivityResult(requestCode, resultCode, data)

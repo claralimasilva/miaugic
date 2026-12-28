@@ -307,11 +307,14 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       String? error;
       try {
         captured = await (widget.captureCard ?? captureCardNames)();
-      } catch (_) {
-        error = 'Não foi possível reconhecer a foto. Digite o nome da carta.';
+      } catch (exception) {
+        error = cardScanFailureMessage(exception);
       }
       if (!mounted || !current() || (captured == null && error == null)) return;
       final candidates = cardNameCandidates(captured ?? const []);
+      if (candidates.isEmpty && error == null) {
+        error = 'Nenhum texto legível na foto. Aproxime a câmera do título ou digite o nome da carta.';
+      }
       final query = await showDialog<String>(
         context: context,
         builder: (_) => _CardScanReview(candidates: candidates, error: error),
