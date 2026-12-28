@@ -297,6 +297,42 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
+  Future<void> _setCommanderDesignation(LocalDeck deck, DeckCard row) async {
+    if (!_isCurrent(deck)) return;
+    try {
+      final removing = deck.commanderRowIds.contains(row.id);
+      final retain = deck.canRetainPartnerWithPrimary(row.id);
+      final next = removing
+          ? deck.removeCommander(row.id)
+          : deck.chooseCommander(row.id, removePartner: !retain);
+      final otherRemoved = [
+        for (final leader in deck.commanders)
+          if (leader.id != row.id &&
+              !next.commanderRowIds.contains(leader.id) &&
+              (removing || leader.id == deck.partnerRowId))
+            leader.card.name,
+      ];
+      if (otherRemoved.isNotEmpty) {
+        final yes = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Alterar comandantes?'),
+            content: Text('Esta alteração também retira ${otherRemoved.join(', ')} '
+                'da função de comandante. As cartas continuam no deck.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
+              FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Confirmar')),
+            ],
+          ),
+        );
+        if (yes != true || !_isCurrent(deck)) return;
+      }
+      if (_isCurrent(deck) && !identical(deck, next)) await _replace(next);
+    } on FormatException catch (error) {
+      _message(error.message);
+    }
+  }
+
   Future<void> _chooseSecondCommander(LocalDeck deck, DeckCard row) async {
     if (!_isCurrent(deck)) return;
     try {
@@ -1417,11 +1453,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                             onPressed: locked
                                 ? null
                                 : () => edit(
-                                    () => _replace(
-                                      live.commanderRowIds.contains(row.id)
-                                          ? live.removeCommander(row.id)
-                                          : live.chooseCommander(row.id),
-                                    ),
+                                    () => _setCommanderDesignation(live, row),
                                   ),
                             child: Text(
                               live.commanderRowIds.contains(row.id)
@@ -1431,7 +1463,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                           ),
                         if (!reserve && !considering && live.commander != null && !live.commanderRowIds.contains(row.id))
                           TextButton(onPressed: locked ? null : () => edit(() => _chooseSecondCommander(live, row)),
-                            child: const Text('Definir segundo comandante')),
+                            child: Text(live.partnerRowId == null ? 'Definir segundo comandante' : 'Trocar segundo comandante')),
                         TextButton.icon(
                           onPressed: locked
                               ? null
@@ -1646,11 +1678,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                 TextButton(
                   onPressed: _busy
                       ? null
-                      : () => _replace(
-                          deck.commanderRowIds.contains(row.id)
-                              ? deck.removeCommander(row.id)
-                              : deck.chooseCommander(row.id),
-                        ),
+                      : () => _setCommanderDesignation(deck, row),
                   child: Text(
                     deck.commanderRowIds.contains(row.id)
                         ? 'Tirar comandante'
@@ -1660,7 +1688,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
               if (!reserve && deck.commander != null && !deck.commanderRowIds.contains(row.id))
                 TextButton(
                   onPressed: _busy ? null : () => _chooseSecondCommander(deck, row),
-                  child: const Text('Definir segundo comandante'),
+                  child: Text(deck.partnerRowId == null ? 'Definir segundo comandante' : 'Trocar segundo comandante'),
                 ),
             ],
           ),

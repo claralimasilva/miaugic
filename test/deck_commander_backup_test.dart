@@ -69,6 +69,23 @@ void main() {
     expect(validCommanderPair(namedA, first), isFalse);
   });
 
+  test('changing primary preserves compatible partner and rejects silent removal', () {
+    var pair = makePair();
+    final third = card(8, 'Terceiro', legendary, 'Partner', 'Partner');
+    final nonPartner = card(9, 'Sem parceria', legendary, 'Flying', 'Flying');
+    pair = pair.changeCard(third, 1).changeCard(nonPartner, 1);
+    final compatibleId = pair.cards.firstWhere((row) => row.card.name == 'Terceiro').id;
+    final incompatibleId = pair.cards.firstWhere((row) => row.card.name == 'Sem parceria').id;
+    final changed = pair.chooseCommander(compatibleId);
+    expect(changed.partnerRowId, pair.partnerRowId);
+    expect(changed.count, 4);
+    expect(() => changed.chooseCommander(incompatibleId), throwsFormatException);
+    final explicit = changed.chooseCommander(incompatibleId, removePartner: true);
+    expect(explicit.partnerRowId, isNull);
+    expect(explicit.count, 4);
+    expect(explicit.cards.map((row) => row.id), pair.cards.map((row) => row.id));
+  });
+
   test('TXT list and native JSON preserve boards and commander pair', () async {
     var pair = makePair();
     pair = pair.addConsidering(first).setNote(pair.commanderRowId!, 'Não perder');
@@ -84,6 +101,28 @@ void main() {
     expect(restored.single.commander!.note, 'Não perder');
     expect(restored.single.commander!.card.tokenReferences?.single.name, 'Synthetic Token');
     expect(restored.single.commanders.last.manualRoles, ['ramp']);
+    final decoded = jsonDecode(backup) as Map;
+    final library = decoded['library'] as Map;
+    final deck = (library['decks'] as List).first as Map;
+    final firstRow = (deck['cards'] as List).first as Map;
+    (firstRow['card'] as Map)['futureField'] = 'must not be dropped';
+    await expectLater(
+      readDeckBackup('backup.json', Stream.value(utf8.encode(jsonEncode(decoded)))),
+      throwsFormatException,
+    );
+    final extra = jsonDecode(backup) as Map;
+    extra['unrecognized'] = true;
+    await expectLater(
+      readDeckBackup('backup.json', Stream.value(utf8.encode(jsonEncode(extra)))),
+      throwsFormatException,
+    );
+    final reordered = <String, Object?>{
+      'library': jsonDecode(backup)['library'], 'version': 1, 'format': 'miaugic.decks',
+    };
+    final restoredReordered = await readDeckBackup(
+      'backup.json', Stream.value(utf8.encode(jsonEncode(reordered))),
+    );
+    expect(DeckLibrary.encode(restoredReordered), DeckLibrary.encode([pair]));
     await expectLater(readDeckBackup('backup.json', Stream.value([0xff])),
         throwsFormatException);
     await expectLater(readDeckBackup('backup.json', Stream.value(utf8.encode('{"decks":[]}'))),

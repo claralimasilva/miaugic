@@ -541,16 +541,32 @@ class LocalDeck {
         );
       });
 
-  LocalDeck chooseCommander(String? rowId) {
+  /// Retain the old partner only when the new primary is a verified
+  /// compatible singleton. Never erase a designation without caller consent.
+  bool canRetainPartnerWithPrimary(String? rowId) {
+    if (partnerRowId == null) return true;
+    final primary = cards.where((row) => row.id == rowId).firstOrNull;
+    final partner = cards.where((row) => row.id == partnerRowId).firstOrNull;
+    return primary != null && partner != null && primary.id != partner.id &&
+        primary.quantity == 1 && partner.quantity == 1 &&
+        validCommanderPair(primary.card, partner.card);
+  }
+
+  LocalDeck chooseCommander(String? rowId, {bool removePartner = false}) {
     if (rowId != null && !cards.any((row) => row.id == rowId)) {
       throw const FormatException('Selecione uma carta deste deck.');
     }
     if (rowId == commanderRowId) return this;
+    final retain = canRetainPartnerWithPrimary(rowId);
+    if (!retain && !removePartner) {
+      throw const FormatException('A troca exige remover o segundo comandante.');
+    }
     return LocalDeck(
       id: id,
       name: name,
       revision: revision + 1,
       commanderRowId: rowId,
+      partnerRowId: retain && !removePartner ? partnerRowId : null,
       cards: cards,
       sideboard: sideboard,
       considering: considering,
@@ -593,7 +609,7 @@ class LocalDeck {
   LocalDeck removeCommander(String rowId) {
     if (rowId == partnerRowId) {
       if (!eligibleSingleCommander(commander!.card)) {
-        return chooseCommander(null);
+        return chooseCommander(null, removePartner: true);
       }
       return LocalDeck(
         id: id,
@@ -611,6 +627,7 @@ class LocalDeck {
       remaining != null && eligibleSingleCommander(remaining.card)
           ? remaining.id
           : null,
+      removePartner: true,
     );
   }
 

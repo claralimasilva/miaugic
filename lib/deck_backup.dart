@@ -7,7 +7,10 @@ const deckBackupMaxBytes = 8 * 1024 * 1024;
 
 String encodeDeckBackup(List<LocalDeck> decks) {
   final body = DeckLibrary.encode(decks);
-  DeckLibrary.decode(body);
+  final normalized = DeckLibrary.decode(body);
+  if (!_sameJson(jsonDecode(body), jsonDecode(DeckLibrary.encode(normalized)))) {
+    throw const FormatException('Backup não é reversível sem perda de dados.');
+  }
   final raw = jsonEncode({
     'format': 'miaugic.decks',
     'version': 1,
@@ -34,11 +37,36 @@ Future<List<LocalDeck>> readDeckBackup(
     bytes.addAll(chunk);
   }
   final data = jsonDecode(utf8.decode(bytes));
-  if (data is! Map || data['format'] != 'miaugic.decks' ||
+  if (data is! Map || data.keys.length != 3 ||
+      !data.keys.every((key) => const {'format', 'version', 'library'}.contains(key)) ||
+      data['format'] != 'miaugic.decks' ||
       data['version'] != 1 || data['library'] is! Map) {
     throw const FormatException('Este JSON não é um backup do Miaugic. Use TXT para listas de outros gerenciadores.');
   }
-  return DeckLibrary.decode(jsonEncode(data['library']));
+  final library = data['library'];
+  final decoded = DeckLibrary.decode(jsonEncode(library));
+  if (!_sameJson(library, jsonDecode(DeckLibrary.encode(decoded)))) {
+    throw const FormatException('O backup contém campos desconhecidos ou inválidos. Nada foi restaurado.');
+  }
+  return decoded;
+}
+
+/// JSON maps have no significant iteration order, but lists preserve order.
+/// Reject unknown values rather than letting an older decoder silently drop
+/// fields. Bound depth before recursive comparisons.
+bool _sameJson(Object? left, Object? right, [int depth = 0]) {
+  if (depth > 40) return false;
+  if (left is Map && right is Map) {
+    return left.length == right.length && left.keys.every(
+      (key) => right.containsKey(key) && _sameJson(left[key], right[key], depth + 1),
+    );
+  }
+  if (left is List && right is List) {
+    return left.length == right.length && left.indexed.every(
+      (entry) => _sameJson(entry.$2, right[entry.$1], depth + 1),
+    );
+  }
+  return left == right;
 }
 
 /// Portable list, intentionally not a full backup. Notes, chosen alternate
