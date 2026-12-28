@@ -2112,6 +2112,8 @@ void main() {
     expect(result.hitTestable(), findsOneWidget);
     await tester.tap(result.hitTestable());
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('deck-add-selection-confirm')));
+    await tester.pumpAndSettle();
     final added = (await DeckLibrary.load()).single.cards.single;
     expect(added.card.name, 'Carta de teste');
     expect(added.card.typeLine, 'Legendary Creature — Cat');

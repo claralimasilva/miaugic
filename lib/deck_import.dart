@@ -319,6 +319,7 @@ class DeckImportCatalog {
   final DateTime Function() _now;
   final Future<void> Function(Duration) _delay;
   DateTime? _retryAfter;
+  DateTime? _nextCollectionAt;
   bool _busy = false;
   bool _rateBlocked = false;
 
@@ -368,13 +369,17 @@ class DeckImportCatalog {
     LocalDeck deck, {
     bool Function()? stillCurrent,
     Set<String>? targetCommanderRows,
+    bool tokensOnly = false,
   }) async {
     final selected = <String, DeckImportLine>{};
     final rowKeys = <String, String>{};
-    for (final row in [...deck.cards, ...deck.sideboard]) {
-      if (targetCommanderRows == null
-          ? !row.card.needsAnalysisMetadata
-          : !targetCommanderRows.contains(row.id)) continue;
+    if (tokensOnly && targetCommanderRows != null) {
+      throw ArgumentError('Escolha uma forma de consulta.');
+    }
+    for (final row in [...deck.cards, if (!tokensOnly && targetCommanderRows == null) ...deck.sideboard]) {
+      if (targetCommanderRows != null
+          ? !targetCommanderRows.contains(row.id)
+          : tokensOnly ? row.card.tokenReferences != null : !row.card.needsAnalysisMetadata) { continue; }
       final path = row.card.source.pathSegments;
       if (path.length < 4 ||
           path[0] != 'card' ||
@@ -414,11 +419,84 @@ class DeckImportCatalog {
     };
   }
 
+  /// One bounded explicit lookup; never follows the all_parts URI.
+  Future<Map<String, CardTokenReference>> tokenDetails(
+    Iterable<String> ids, {
+    bool Function()? stillCurrent,
+  }) async {
+    final selected = ids.toSet().take(75).toList();
+    if (selected.isEmpty) return const {};
+    final uuid = RegExp(
+      r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    );
+    if (selected.any((id) => !uuid.hasMatch(id))) {
+      throw const FormatException('Identificador de ficha inválido.');
+    }
+    if (_busy || _rateBlocked || (_retryAfter?.isAfter(_now()) ?? false)) {
+      throw const FormatException('Aguarde antes de consultar novamente.');
+    }
+    _busy = true;
+    try {
+      await _delay(const Duration(milliseconds: 550));
+      if (stillCurrent?.call() == false) return const {};
+      if (_rateBlocked || (_retryAfter?.isAfter(_now()) ?? false) ||
+          (_nextCollectionAt?.isAfter(_now()) ?? false)) {
+        throw const FormatException('Aguarde antes de consultar novamente.');
+      }
+      final response = await _post(
+        _endpoint,
+        _headers,
+        jsonEncode({
+          'identifiers': [for (final id in selected) {'id': id}],
+        }),
+      ).timeout(const Duration(seconds: 20));
+      if (stillCurrent?.call() == false) return const {};
+      if (response.statusCode == 429) {
+        final wait = int.tryParse(response.headers['retry-after'] ?? '60');
+        if (wait == null || wait > 86400) {
+          _rateBlocked = true;
+        } else {
+          _retryAfter = _now().add(Duration(seconds: math.max(60, wait)));
+        }
+        throw const FormatException('Scryfall pediu uma pausa.');
+      }
+      if (response.statusCode != 200 ||
+          response.bodyBytes.length > _maxBytes) {
+        throw const FormatException('Resposta indisponível.');
+      }
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (data is! Map || data['object'] != 'list' || data['data'] is! List) {
+        throw const FormatException('Resposta de fichas inválida.');
+      }
+      final rows = data['data'] as List;
+      if (rows.length > selected.length) {
+        throw const FormatException('Resposta de fichas inválida.');
+      }
+      final result = <String, CardTokenReference>{};
+      final seen = <String>{};
+      for (final row in rows) {
+        if (row is! Map ||
+            row['id'] is! String ||
+            !selected.contains(row['id']) ||
+            !seen.add(row['id'] as String)) {
+          throw const FormatException('Ficha não solicitada.');
+        }
+        final token = CardTokenReference.fromCatalogCard(row);
+        if (token != null) result[token.id] = token;
+      }
+      return result;
+    } finally {
+      _busy = false;
+      _nextCollectionAt = _now().add(const Duration(milliseconds: 550));
+    }
+  }
+
   Future<DeckImportReview> resolve(
     DeckImportList input, {
     bool Function()? stillCurrent,
   }) async {
-    if (_busy || _rateBlocked || (_retryAfter?.isAfter(_now()) ?? false)) {
+    if (_busy || _rateBlocked || (_retryAfter?.isAfter(_now()) ?? false) ||
+        (_nextCollectionAt?.isAfter(_now()) ?? false)) {
       throw const FormatException('Aguarde antes de consultar novamente.');
     }
     _busy = true;
@@ -524,10 +602,7 @@ class DeckImportCatalog {
       return DeckImportReview(result);
     } finally {
       _busy = false;
-      final next = _now().add(const Duration(milliseconds: 550));
-      if (_retryAfter == null || _retryAfter!.isBefore(next)) {
-        _retryAfter = next;
-      }
+      _nextCollectionAt = _now().add(const Duration(milliseconds: 550));
     }
   }
 
@@ -645,6 +720,7 @@ class DeckImportCatalog {
       'oracleMetadata': row,
       'analysisMetadata': row,
       'commanderFacts': CardCommanderFacts.fromCatalog(row)?.toJson(),
+      'tokenReferences': CardTokenReference.catalogJson(row),
     });
     if (card == null ||
         card.oracleId == null ||

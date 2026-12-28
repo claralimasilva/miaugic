@@ -180,6 +180,99 @@ class CardAnalysisMetadata {
   };
 }
 
+/// A related token is keyed by Scryfall printing UUID, not its display name.
+class CardTokenReference {
+  const CardTokenReference._(this.id, this.name, this.type, this.thumbnail,
+      this.preview, this.oracleText);
+
+  final String id, name, type;
+  final Uri? thumbnail, preview;
+  final String? oracleText;
+
+  static CardTokenReference? fromJson(Object? value) {
+    if (value is! Map || value['component'] != 'token') return null;
+    final id = _catalogUuid(value['id']);
+    final name = value['name'];
+    final type = _catalogType(value['type_line']);
+    if (id == null || name is! String || name.trim().isEmpty ||
+        name.length > 180 || type == null) return null;
+    Uri? image(Object? raw, String rendition) {
+      final result = _catalogImage(raw, rendition);
+      return result?.pathSegments.last == '$id.jpg' ? result : null;
+    }
+    final text = value['oracle_text'];
+    return CardTokenReference._(
+      id, name.trim(), type,
+      image(value['thumbnail'], 'small'),
+      image(value['preview'], 'normal'),
+      CardOracleMetadata._valid(text) ? text as String : null,
+    );
+  }
+
+  static List<CardTokenReference>? parse(Object? raw) {
+    if (raw is! List || raw.length > 128) return null;
+    final tokens = <String, CardTokenReference>{};
+    for (final item in raw) {
+      if (item is! Map) return null;
+      final component = item['component'];
+      if (component is! String ||
+          !(const {'token', 'meld_part', 'meld_result', 'combo_piece'}).contains(component)) {
+        return null;
+      }
+      if (component != 'token') continue;
+      final token = fromJson(item);
+      if (token == null) return null;
+      final old = tokens[token.id];
+      if (old != null &&
+          (old.name != token.name || old.type != token.type)) return null;
+      tokens[token.id] = token;
+    }
+    if (tokens.length > 32) return null;
+    return List.unmodifiable(tokens.values);
+  }
+
+  // Full Scryfall cards omit all_parts when they have no related parts.
+  // Local legacy snapshots omit tokenReferences and remain unknown.
+  static Object? catalogJson(Map row) =>
+      row.containsKey('all_parts') ? row['all_parts'] : const [];
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'name': name,
+    'type_line': type,
+    'component': 'token',
+    if (thumbnail != null) 'thumbnail': thumbnail.toString(),
+    if (preview != null) 'preview': preview.toString(),
+    if (oracleText != null) 'oracle_text': oracleText!,
+  };
+
+  bool get hasDetails => thumbnail != null && preview != null;
+
+  /// Only exact requested token printings are accepted. No URL is inferred.
+  static CardTokenReference? fromCatalogCard(Map row) {
+    if (row['object'] != 'card' ||
+        (row['layout'] != 'token' && row['layout'] != 'double_faced_token')) {
+      return null;
+    }
+    final faces = row['card_faces'];
+    final front = faces is List && faces.isNotEmpty && faces.first is Map
+        ? faces.first as Map
+        : row;
+    final images = (row['image_uris'] ?? front['image_uris']);
+    if (images is! Map) return null;
+    final token = fromJson({
+      'component': 'token',
+      'id': row['id'],
+      'name': row['name'],
+      'type_line': row['type_line'],
+      'thumbnail': images['small'],
+      'preview': images['normal'],
+      'oracle_text': row['oracle_text'] ?? front['oracle_text'],
+    });
+    return token?.hasDetails == true ? token : null;
+  }
+}
+
 class MesaCardArt {
   const MesaCardArt._(
     this.name,
@@ -195,6 +288,7 @@ class MesaCardArt {
     this.oracleMetadata,
     this.analysisMetadata, {
     this.commanderFacts,
+    this.tokenReferences,
   });
 
   static MesaCardArt? fromJson(Object? value) {
@@ -239,6 +333,7 @@ class MesaCardArt {
           CardOracleMetadata.fromJson(row['oracleMetadata'], typeLine: type),
           CardAnalysisMetadata.fromJson(row['analysisMetadata']),
           commanderFacts: CardCommanderFacts.fromJson(row['commanderFacts']),
+          tokenReferences: CardTokenReference.parse(row['tokenReferences']),
         );
       }
     }
@@ -252,6 +347,7 @@ class MesaCardArt {
   final CardOracleMetadata? oracleMetadata;
   final CardAnalysisMetadata? analysisMetadata;
   final CardCommanderFacts? commanderFacts;
+  final List<CardTokenReference>? tokenReferences;
 
   Map<String, Object> toJson() => {
     'name': name,
@@ -270,6 +366,8 @@ class MesaCardArt {
     if (analysisMetadata case final metadata?)
       'analysisMetadata': metadata.toJson(),
     if (commanderFacts case final facts?) 'commanderFacts': facts.toJson(),
+    if (tokenReferences case final tokens?)
+      'tokenReferences': [for (final token in tokens) token.toJson()],
   };
 
   bool get needsAnalysisMetadata =>
@@ -280,6 +378,14 @@ class MesaCardArt {
 
   // Fill missing facts, never replace the chosen printing, art or identity.
   MesaCardArt withCatalogAnalysis(MesaCardArt confirmed) {
+    if (oracleId == null && confirmed.oracleId == null &&
+        source == confirmed.source && catalogName == confirmed.catalogName &&
+        tokenReferences != null && confirmed.tokenReferences != null &&
+        _sameTokenPrinting(confirmed)) {
+      return withTokenDetails({
+        for (final token in confirmed.tokenReferences!) token.id: token,
+      });
+    }
     if (confirmed.oracleId == null ||
         (oracleId != null && oracleId != confirmed.oracleId)) {
       return this;
@@ -304,10 +410,18 @@ class MesaCardArt {
     final mana = old?.manaValue ?? fresh?.manaValue;
     final colors = old?.colors ?? fresh?.colors;
     final identity = old?.colorIdentity ?? fresh?.colorIdentity;
-    final facts = commanderFacts ?? confirmed.commanderFacts;
+    final facts = commanderFacts ??
+        (_sameTokenPrinting(confirmed) ? confirmed.commanderFacts : null);
     final oracle = oracleMetadata ?? (type == confirmed.typeLine ? confirmed.oracleMetadata : null);
+    final freshTokens = confirmed.tokenReferences;
+    final oldTokens = tokenReferences;
+    final tokens = !_sameTokenPrinting(confirmed) || freshTokens == null
+        ? oldTokens
+        : oldTokens == null
+        ? freshTokens
+        : _mergeTokenDetails(oldTokens, freshTokens);
     if (facts == commanderFacts && oracle == oracleMetadata &&
-        type == typeLine &&
+        identical(tokens, tokenReferences) && type == typeLine &&
         mana == old?.manaValue &&
         colors == old?.colors &&
         identity == old?.colorIdentity) {
@@ -329,6 +443,7 @@ class MesaCardArt {
           ? null
           : CardAnalysisMetadata._(mana, colors, identity),
       commanderFacts: facts,
+      tokenReferences: tokens,
     );
   }
 
@@ -347,7 +462,55 @@ class MesaCardArt {
     metadata,
     analysisMetadata,
     commanderFacts: commanderFacts,
+    tokenReferences: tokenReferences,
   );
+
+  // A same-set/collector route alone is insufficient across languages.
+  // Require the full canonical source path and a verified image UUID.
+  bool _sameTokenPrinting(MesaCardArt confirmed) {
+    final left = _catalogImage(image.toString(), 'art_crop');
+    final right = _catalogImage(confirmed.image.toString(), 'art_crop');
+    if (left == null || right == null ||
+        left.pathSegments.last != right.pathSegments.last) return false;
+    final oldRoute = source.pathSegments;
+    final newRoute = confirmed.source.pathSegments;
+    return oldRoute.length >= 4 &&
+        oldRoute.length == newRoute.length &&
+        oldRoute.indexed.every((entry) => entry.$2 == newRoute[entry.$1]);
+  }
+
+  static List<CardTokenReference> _mergeTokenDetails(
+    List<CardTokenReference> old,
+    List<CardTokenReference> fresh,
+  ) {
+    final map = {for (final token in fresh) token.id: token};
+    final next = [
+      for (final token in old)
+        if (!token.hasDetails && map[token.id]?.hasDetails == true &&
+            map[token.id]!.name == token.name &&
+            map[token.id]!.type == token.type)
+          map[token.id]!
+        else
+          token,
+    ];
+    for (var i = 0; i < old.length; i++) {
+      if (!identical(old[i], next[i])) return List.unmodifiable(next);
+    }
+    return old;
+  }
+
+  MesaCardArt withTokenDetails(Map<String, CardTokenReference> details) {
+    final old = tokenReferences;
+    if (old == null) return this;
+    final next = _mergeTokenDetails(old, details.values.toList());
+    if (identical(old, next)) return this;
+    return MesaCardArt._(
+      name, artist, image, source, catalogName, editionName, oracleId,
+      typeLine, cardThumbnail, cardPreview, oracleMetadata, analysisMetadata,
+      commanderFacts: commanderFacts,
+      tokenReferences: List.unmodifiable(next),
+    );
+  }
 }
 
 class MesaArtSearchProblem implements Exception {
@@ -776,6 +939,90 @@ class MesaArtSearch {
     }
   }
 
+  /// A bounded, on-demand suggestion using the same Scryfall search and
+  /// throttle as ordinary card lookup. Similarity is approximate, not legality.
+  Future<List<MesaCardArt>> similarCards(
+    MesaCardArt source, {
+    List<String>? commanderColors,
+  }) async {
+    const types = [
+      'creature', 'planeswalker', 'instant', 'sorcery',
+      'enchantment', 'artifact', 'land', 'battle',
+    ];
+    const symbols = ['W', 'U', 'B', 'R', 'G'];
+    final identity = commanderColors ?? source.analysisMetadata?.colorIdentity;
+    final oracle = source.oracleId;
+    final front = source.typeLine?.split('//').first
+        .split(RegExp(r'\s+[—–-]\s+')).first.toLowerCase()
+        .split(RegExp(r'\s+')) ?? const <String>[];
+    final type = types.where(front.contains).firstOrNull;
+    if (oracle == null || identity == null || type == null ||
+        identity.any((color) => !symbols.contains(color)) ||
+        identity.toSet().length != identity.length) {
+      throw const MesaArtSearchProblem('Dados insuficientes para buscar cartas parecidas.');
+    }
+    final colors = symbols.where(identity.contains).join().toLowerCase();
+    final key = 'similar:$oracle:$type:$colors';
+    final now = _now();
+    final cached = _cache.remove(key);
+    if (cached != null && now.difference(cached.at).abs() < const Duration(minutes: 20)) {
+      _cache[key] = cached;
+      return cached.cards;
+    }
+    if (_pending != null || _improvementPending || _suggesting.isNotEmpty) {
+      throw const MesaArtSearchProblem('Já há uma busca em andamento.');
+    }
+    if (_nextRequest?.isAfter(now) ?? false) {
+      throw const MesaArtSearchProblem('Aguarde antes de buscar novamente.');
+    }
+    final query = 'id<=${colors.isEmpty ? 'c' : colors} t:$type legal:commander game:paper -is:funny lang:en';
+    final uri = Uri.https('api.scryfall.com', '/cards/search', {
+      'q': query, 'unique': 'cards', 'order': 'edhrec',
+    });
+    _nextRequest = now.add(const Duration(milliseconds: 150));
+    Set<String> words(MesaCardArt card) {
+      final meta = card.oracleMetadata;
+      final text = [meta?.text ?? '', ...?meta?.faces].join(' ').toLowerCase();
+      return RegExp(r'\b[a-z]{4,}\b').allMatches(text).map((m) => m.group(0)!).toSet();
+    }
+    final sourceWords = words(source);
+    double score(MesaCardArt card) {
+      final overlap = words(card).intersection(sourceWords).length;
+      final left = source.analysisMetadata?.manaValue;
+      final right = card.analysisMetadata?.manaValue;
+      return overlap.toDouble() + (left == null || right == null ? 0.0 : math.max(0.0, 5 - (left - right).abs()));
+    }
+    final future = () async {
+      final rows = await _search(uri, exactName: source.catalogName, retainOracle: true);
+      final seen = <String>{oracle};
+      final valid = rows.where((row) {
+        final id = row.oracleId;
+        final candidateColors = row.analysisMetadata?.colorIdentity;
+        final types = row.typeLine?.split('//').first.toLowerCase()
+            .split(RegExp(r'\s+')) ?? const <String>[];
+        return id != null && candidateColors != null &&
+            candidateColors.every(identity.contains) &&
+            types.contains(type) && seen.add(id);
+      }).toList()
+        ..sort((a, b) {
+          final compare = score(b).compareTo(score(a));
+          return compare == 0 ? a.catalogName.compareTo(b.catalogName) : compare;
+        });
+      return List<MesaCardArt>.unmodifiable(valid.take(6));
+    }();
+    _pending = future;
+    _pendingKey = key;
+    try {
+      final result = await future;
+      _cache[key] = (at: _now(), cards: result);
+      if (_cache.length > 12) _cache.remove(_cache.keys.first);
+      return result;
+    } finally {
+      _pending = null;
+      _pendingKey = null;
+    }
+  }
+
   /// One manual page through the same fixed API host and request gate.
   /// Never follow next_page URLs received from the catalog.
   Future<MesaImprovementPage> improvementPage({
@@ -897,6 +1144,7 @@ class MesaArtSearch {
               'oracleMetadata': row,
               'analysisMetadata': row,
               'commanderFacts': CardCommanderFacts.fromCatalog(row)?.toJson(),
+              'tokenReferences': CardTokenReference.catalogJson(row),
             });
             if (card == null) continue;
             final prices = row['prices'];
@@ -990,6 +1238,7 @@ class MesaArtSearch {
             if (exactName != null) 'analysisMetadata': row,
             if (retainOracle)
               'commanderFacts': CardCommanderFacts.fromCatalog(row)?.toJson(),
+            'tokenReferences': CardTokenReference.catalogJson(row),
           });
           if (art == null) continue;
           if (match != null && row['lang'] == 'pt') {

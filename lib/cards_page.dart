@@ -23,6 +23,7 @@ class MiaugicCardsPage extends StatefulWidget {
     this.priceScope,
     this.priceHistoryAccess,
     this.setSymbol,
+    this.onUseInDeck,
     required this.open,
   });
 
@@ -35,6 +36,7 @@ class MiaugicCardsPage extends StatefulWidget {
   final ({String key, DateTime expiresAt})? Function()? priceHistoryAccess;
   final Widget? Function(String editionCode)? setSymbol;
   final Future<bool> Function(Uri) open;
+  final Future<void> Function(MesaCardArt)? onUseInDeck;
 
   @override
   State<MiaugicCardsPage> createState() => _MiaugicCardsPageState();
@@ -45,6 +47,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   late final _catalog = widget.search ?? MesaArtSearch();
   bool _busy = false;
   bool _scanBusy = false;
+  bool _deckActionBusy = false;
   int _scanEpoch = 0;
   String? _error;
   List<MesaCardArt>? _cards;
@@ -200,10 +203,20 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       _favoriteMessage('Remova um favorito antes de salvar outra carta.');
       return;
     }
+    // Cartas can retain Oracle text in memory for adding directly to a deck.
+    // Keep new favorites as compact as the previous favorite contract; do not
+    // rewrite or strip any already stored favorite.
+    final favorite = exists
+        ? null
+        : MesaCardArt.fromJson(card.toJson()..remove('oracleMetadata'));
+    if (!exists && favorite == null) {
+      _favoriteMessage('Não foi possível salvar este favorito.');
+      return;
+    }
     final next = [
       for (final item in _favorites)
         if (favoriteCardKey(item) != key) item,
-      if (!exists) card,
+      if (favorite != null) favorite,
     ];
     setState(() => _favoriteBusy = true);
     try {
@@ -349,7 +362,11 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     final generation = _generation;
     List<MesaCardArt>? found;
     try {
-      found = await _catalog.search(_query.text, catalog: true);
+      found = await _catalog.search(
+        _query.text,
+        catalog: true,
+        includeOracleText: widget.onUseInDeck != null,
+      );
       if (mounted && generation == _generation) {
         setState(() => _cards = found);
       }
@@ -564,6 +581,17 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     );
   }
 
+  Future<void> _useInDeck(MesaCardArt card) async {
+    final action = widget.onUseInDeck;
+    if (action == null || _deckActionBusy || !widget.active) return;
+    setState(() => _deckActionBusy = true);
+    try {
+      await action(card);
+    } finally {
+      if (mounted) setState(() => _deckActionBusy = false);
+    }
+  }
+
   Widget _card(
     BuildContext context,
     MesaCardArt card, {
@@ -647,17 +675,33 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
               ),
             ],
             _localHistory(card),
-            if (showPreview)
+            if (widget.onUseInDeck != null)
               TextButton.icon(
-                onPressed: () =>
-                    showMypCardsPopup(context, card: card, open: widget.open),
-                icon: const Icon(Icons.receipt_long_outlined),
-                label: const Text('Preços no MYP Cards'),
+                onPressed: _deckActionBusy ? null : () => _useInDeck(card),
+                icon: const Icon(Icons.playlist_add),
+                label: const Text('Usar no deck'),
               ),
-            TextButton.icon(
-              onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
-              icon: const Icon(Icons.local_offer_outlined),
-              label: const Text('Ver na LigaMagic'),
+            Wrap(
+              spacing: 4,
+              children: [
+                if (showPreview)
+                  TextButton.icon(
+                    onPressed: () =>
+                        showMypCardsPopup(context, card: card, open: widget.open),
+                    icon: const Icon(Icons.receipt_long_outlined),
+                    label: const Text('Preços no MYP Cards'),
+                  ),
+                if (confirmedMypCardProduct(card) case final product?)
+                  TextButton(
+                    onPressed: () => _open(product.page),
+                    child: const Text('Ver no MYP Cards'),
+                  ),
+                TextButton.icon(
+                  onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
+                  icon: const Icon(Icons.local_offer_outlined),
+                  label: const Text('Ver na LigaMagic'),
+                ),
+              ],
             ),
           ],
         ),

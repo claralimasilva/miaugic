@@ -54,7 +54,7 @@ bool validCommanderPair(MesaCardArt first, MesaCardArt second) {
   if (eligibleSingleCommander(first) && eligibleSingleCommander(second)) {
     if (_plainPartner(first) && _plainPartner(second)) return true;
     if (_keyword(first, 'friends forever', 'Friends forever') &&
-        _keyword(second, 'friends forever', 'Friends forever')) return true;
+        _keyword(second, 'friends forever', 'Friends forever')) { return true; }
     if (_partnersWith(first).contains(_front(second.catalogName).toLowerCase()) &&
         _partnersWith(second).contains(_front(first.catalogName).toLowerCase())) {
       return true;

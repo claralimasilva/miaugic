@@ -68,9 +68,9 @@ class CardFavorites {
 
   static Future<bool> save(List<MesaCardArt> cards) async {
     final preferences = await SharedPreferences.getInstance();
-    return preferences.setString(
-      storageKey,
-      jsonEncode(cards.map((card) => card.toJson()).toList()),
-    );
+    final raw = jsonEncode(cards.map((card) => card.toJson()).toList());
+    // Never write a library that load() would interpret as empty.
+    if (cards.length > capacity || raw.length > 1200000) return false;
+    return preferences.setString(storageKey, raw);
   }
 }

@@ -19,6 +19,9 @@ MesaCardArt card(int index, String name, String type, String oracle, String keyw
   'oracleMetadata': {'oracle_text': oracle},
   'analysisMetadata': {'cmc': 2, 'colors': [color], 'color_identity': [color]},
   if (verified) 'commanderFacts': {'paperLegal': true, 'keywords': [keyword]},
+  if (index == 1) 'tokenReferences': [
+    {'id': '00000000-0000-0000-0000-000000000010', 'component': 'token', 'name': 'Synthetic Token', 'type_line': 'Token Creature — Cat'},
+  ],
 })!;
 
 void main() {
@@ -69,6 +72,8 @@ void main() {
   test('TXT list and native JSON preserve boards and commander pair', () async {
     var pair = makePair();
     pair = pair.addConsidering(first).setNote(pair.commanderRowId!, 'Não perder');
+    pair = pair.setManualRoles(pair.partnerRowId!, ['ramp']);
+    pair = pair.rename('Conservar anotações');
     final text = encodeDeckList(pair);
     final rows = DeckImportList.parse(text).lines;
     expect(rows.where((row) => row.commander).length, 2);
@@ -77,6 +82,8 @@ void main() {
     final restored = await readDeckBackup('backup.json', Stream.value(utf8.encode(backup)));
     expect(DeckLibrary.encode(restored), DeckLibrary.encode([pair]));
     expect(restored.single.commander!.note, 'Não perder');
+    expect(restored.single.commander!.card.tokenReferences?.single.name, 'Synthetic Token');
+    expect(restored.single.commanders.last.manualRoles, ['ramp']);
     await expectLater(readDeckBackup('backup.json', Stream.value([0xff])),
         throwsFormatException);
     await expectLater(readDeckBackup('backup.json', Stream.value(utf8.encode('{"decks":[]}'))),
