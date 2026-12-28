@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:miaugic/card_image_clipboard.dart';
 import 'package:miaugic/deck_library.dart';
+import 'package:miaugic/deck_improvements.dart';
 import 'package:miaugic/decks_page.dart';
 import 'package:miaugic/mesa_card_art.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -128,6 +129,109 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   test(
+    'Considering stays separate, persists, moves atomically and survives edits',
+    () async {
+      final legacy = LocalDeck.create('Deck').changeCard(sample(), 1);
+      final candidate = anotherArt(
+        oracleId: 'ab000000-0000-0000-0000-000000000002',
+      );
+      final deck = legacy.addConsidering(candidate).rename('Novo');
+      expect(deck.count, 1);
+      expect(deck.consideringCount, 1);
+      expect(deck.addConsidering(candidate), same(deck));
+      expect(jsonDecode(DeckLibrary.encode([legacy]))['schema'], 1);
+      expect(jsonDecode(DeckLibrary.encode([deck]))['schema'], 5);
+      await DeckLibrary.save([deck], expected: const []);
+      final restored = (await DeckLibrary.load()).single;
+      final moved = moveConsideringToDeck(
+        restored,
+        restored.considering.single.id,
+      );
+      expect(moved.count, 2);
+      expect(moved.considering, isEmpty);
+      expect(moved.revision, restored.revision + 1);
+      await DeckLibrary.save([moved], expected: [restored]);
+      expect((await DeckLibrary.load()).single.toJson(), moved.toJson());
+    },
+  );
+
+  test(
+    'Considering promotion preserves notes, printing, art and owned copies',
+    () {
+      final original = sample();
+      final alternate = anotherArt();
+      final row = DeckCard(
+        newDeckId(),
+        original,
+        2,
+        alternateArt: alternate,
+        owned: 1,
+        note: 'Minha nota',
+      );
+      final deck = LocalDeck(
+        id: newDeckId(),
+        name: 'Candidatas',
+        considering: [row],
+      );
+      final restored = DeckLibrary.decode(DeckLibrary.encode([deck])).single;
+      final moved = moveConsideringToDeck(restored, row.id);
+      expect(moved.cards.single.card.source, original.source);
+      expect(moved.cards.single.alternateArt?.image, alternate.image);
+      expect(moved.cards.single.note, 'Minha nota');
+      expect(moved.cards.single.owned, 1);
+      expect(moved.considering.single.id, row.id);
+      expect(moved.considering.single.owned, 0);
+      expect(moved.considering.single.note, 'Minha nota');
+      expect(() => moveConsideringToDeck(moved, row.id), throwsFormatException);
+      final unique = LocalDeck(
+        id: newDeckId(),
+        name: 'Única',
+        considering: [
+          DeckCard(
+            row.id,
+            original,
+            1,
+            alternateArt: alternate,
+            owned: 0,
+            note: 'Minha nota',
+          ),
+        ],
+      );
+      final promoted = moveConsideringToDeck(unique, row.id);
+      expect(promoted.cards.single.id, row.id);
+      expect(promoted.cards.single.note, 'Minha nota');
+      expect(promoted.considering, isEmpty);
+    },
+  );
+
+  test(
+    'a full deck requires replacing a main card before moving a candidate',
+    () {
+      final deck =
+          LocalDeck(
+            id: newDeckId(),
+            name: 'Cheio',
+            cards: [DeckCard(newDeckId(), sample(), 100)],
+          ).addConsidering(
+            anotherArt(oracleId: 'ab000000-0000-0000-0000-000000000002'),
+          );
+      final candidate = deck.considering.single;
+      expect(
+        () => moveConsideringToDeck(deck, candidate.id),
+        throwsFormatException,
+      );
+      expect(deck.consideringCount, 1);
+      final next = moveConsideringToDeck(
+        deck,
+        candidate.id,
+        removeRowId: deck.cards.single.id,
+      );
+      expect(next.count, 100);
+      expect(next.considering, isEmpty);
+    },
+  );
+
+  test(
     'stable UUID and revisions; card quantities and commander round trip',
     () async {
       final start = LocalDeck.create('Meu deck');
@@ -193,6 +297,59 @@ void main() {
       expect(deck.sideboardCount, 2);
       await DeckLibrary.save([next], expected: [deck]);
       expect((await DeckLibrary.load()).single.toJson(), next.toJson());
+    },
+  );
+
+  testWidgets(
+    'Considering search and move update persisted deck at phone width',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final deck = LocalDeck.create('Deck Considering');
+      await DeckLibrary.save([deck], expected: const []);
+      final search = MesaArtSearch(
+        get: (_, _) async => http.Response(
+          jsonEncode({
+            'object': 'list',
+            'data': [catalogRow(sample())],
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: MiaugicDecksPage(search: search)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(deck.name));
+      await tester.pumpAndSettle();
+      await _tapDeckControl(
+        tester,
+        deck.id,
+        find.text('Adicionar ao Considering'),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Carta de teste');
+      await tester.tap(find.text('Pesquisar'));
+      await tester.pumpAndSettle();
+      final result = find.widgetWithText(ListTile, 'Carta de teste');
+      expect(result.hitTestable(), findsOneWidget);
+      await tester.tap(result.hitTestable());
+      await tester.pumpAndSettle();
+      var saved = (await DeckLibrary.load()).single;
+      expect(saved.count, 0);
+      expect(saved.consideringCount, 1);
+      await _tapDeckControl(tester, deck.id, find.text('Mover para o deck'));
+      await tester.pumpAndSettle();
+      saved = (await DeckLibrary.load()).single;
+      expect(saved.count, 1);
+      expect(saved.considering, isEmpty);
+      expect(tester.takeException(), isNull);
     },
   );
 

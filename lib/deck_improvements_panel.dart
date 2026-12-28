@@ -29,10 +29,15 @@ Future<MesaCardArt?> showDeckImprovements(
   LocalDeck deck, {
   required MesaArtSearch catalog,
   required ImprovementPreview preview,
+  ValueChanged<MesaCardArt>? onConsidering,
 }) => showDialog<MesaCardArt>(
   context: context,
-  builder: (_) =>
-      _ImprovementDialog(deck: deck, catalog: catalog, preview: preview),
+  builder: (_) => _ImprovementDialog(
+    deck: deck,
+    catalog: catalog,
+    preview: preview,
+    onConsidering: onConsidering,
+  ),
 );
 
 class _ImprovementDialog extends StatefulWidget {
@@ -40,10 +45,12 @@ class _ImprovementDialog extends StatefulWidget {
     required this.deck,
     required this.catalog,
     required this.preview,
+    this.onConsidering,
   });
   final LocalDeck deck;
   final MesaArtSearch catalog;
   final ImprovementPreview preview;
+  final ValueChanged<MesaCardArt>? onConsidering;
 
   @override
   State<_ImprovementDialog> createState() => _ImprovementDialogState();
@@ -190,7 +197,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
 
   Future<void> _details(MesaImprovementCard item) async {
     final card = item.card;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(card.name),
@@ -210,11 +217,16 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Voltar'),
           ),
+          if (widget.onConsidering != null)
+            OutlinedButton(
+              onPressed: () => Navigator.pop(dialogContext, 'considering'),
+              child: const Text('Adicionar ao Considering'),
+            ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
+            onPressed: () => Navigator.pop(dialogContext, 'deck'),
             child: Text(
               widget.deck.count >= recommendedCommanderDeckSize
                   ? 'Escolher troca'
@@ -224,7 +236,13 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
         ],
       ),
     );
-    if (mounted && confirmed == true) Navigator.pop(context, card);
+    if (!mounted) return;
+    if (confirmed == 'considering') {
+      widget.onConsidering?.call(card);
+      Navigator.pop(context);
+    } else if (confirmed == 'deck') {
+      Navigator.pop(context, card);
+    }
   }
 
   @override

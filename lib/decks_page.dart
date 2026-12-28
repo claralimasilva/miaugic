@@ -318,13 +318,20 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
 
   Future<void> _improvements(LocalDeck deck) async {
     if (!_isCurrent(deck)) return;
+    MesaCardArt? considering;
     final card = await showDeckImprovements(
       context,
       deck,
       catalog: _catalog,
       preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+      onConsidering: (candidate) => considering = candidate,
     );
-    if (card == null || !_isCurrent(deck)) return;
+    if (!_isCurrent(deck)) return;
+    if (considering != null) {
+      await _addConsidering(deck, candidate: considering);
+      return;
+    }
+    if (card == null) return;
     await _change(deck, card, 1, requireMissing: true);
   }
 
@@ -336,6 +343,99 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (!mounted || card == null || _deck?.id != deck.id) return;
     await _change(deck, card, 1);
   }
+
+  Future<void> _addConsidering(LocalDeck deck, {MesaCardArt? candidate}) async {
+    final card =
+        candidate ??
+        await showDialog<MesaCardArt>(
+          context: context,
+          builder: (_) => _DeckCardSearch(catalog: _catalog),
+        );
+    if (card == null || !_isCurrent(deck)) return;
+    try {
+      final next = deck.addConsidering(card);
+      if (identical(next, deck)) {
+        _message('Carta já está no Considering.');
+        return;
+      }
+      await _replace(next);
+    } on FormatException catch (error) {
+      _message(error.message);
+    }
+  }
+
+  Future<void> _moveConsidering(LocalDeck deck, DeckCard row) async {
+    if (!_isCurrent(deck)) return;
+    try {
+      String? removeRowId;
+      if (deck.count >= recommendedCommanderDeckSize) {
+        removeRowId = await confirmDeckReplacement(
+          context,
+          deck,
+          row.card,
+          preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+        );
+        if (removeRowId == null || !_isCurrent(deck)) return;
+      }
+      await _replace(
+        moveConsideringToDeck(deck, row.id, removeRowId: removeRowId),
+      );
+    } on FormatException catch (error) {
+      _message(error.message);
+    }
+  }
+
+  Future<void> _removeConsidering(LocalDeck deck, DeckCard row) async {
+    if (!_isCurrent(deck)) return;
+    try {
+      await _replace(deck.removeConsidering(row.id));
+    } on FormatException catch (error) {
+      _message(error.message);
+    }
+  }
+
+  Widget _consideringSection(LocalDeck deck) => _listSection(
+    deck,
+    'considering',
+    'Considering (${deck.consideringCount})',
+    [
+      const Text('Cartas em avaliação, fora do deck ativo.'),
+      OutlinedButton.icon(
+        onPressed: _busy ? null : () => _addConsidering(deck),
+        icon: const Icon(Icons.search),
+        label: const Text('Adicionar ao Considering'),
+      ),
+      for (final row in _sortedRows(deck.considering))
+        Column(
+          key: ValueKey('considering-${row.id}'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ListTile(
+              title: Text(row.card.name),
+              subtitle: Text('${row.quantity} × ${row.card.typeLine ?? ''}'),
+            ),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _moveConsidering(deck, row),
+                  icon: const Icon(Icons.playlist_add),
+                  label: const Text('Mover para o deck'),
+                ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
+                  onPressed: _busy ? null : () => _removeConsidering(deck, row),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Remover do Considering'),
+                ),
+              ],
+            ),
+          ],
+        ),
+    ],
+  );
 
   Future<void> _changeReserve(LocalDeck deck, DeckCard row, int delta) async {
     if (_busy || _deck?.revision != deck.revision) return;
@@ -463,6 +563,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         commanderRowId: before.commanderRowId,
         cards: before.cards,
         sideboard: before.sideboard,
+        considering: before.considering,
       ),
     );
   }
@@ -1173,6 +1274,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             for (final row in _sortedRows(deck.sideboard))
               _row(deck, row, row.functionalRoles, reserve: true),
           ]),
+        _consideringSection(deck),
         if (deck.cards.isEmpty)
           const Text('Adicione cartas do catálogo para montar seu deck.'),
       ],
@@ -1370,6 +1472,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     deck.sideboard,
                     reserve: true,
                   ),
+                SliverToBoxAdapter(child: _consideringSection(deck)),
                 if (deck.cards.isEmpty)
                   const SliverToBoxAdapter(
                     child: Text(
@@ -2487,7 +2590,7 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
               maxLines: 8,
               decoration: const InputDecoration(
                 labelText: 'Cole a lista de cartas',
-                hintText: 'Commander\n1 Nome (ABC) 123\nDeck\n4 Nome da carta\nSideboard\n1 Outra carta',
+                hintText: 'Commander\n1 Nome (ABC) 123\nDeck\n4 Nome da carta\nSideboard\n1 Outra carta\nConsidering\n1 Carta em avaliação',
                 border: OutlineInputBorder(),
               ),
               onChanged: (_) => setState(() {
@@ -2525,6 +2628,8 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
                             ? ' • Comandante'
                             : row.line.sideboard
                             ? ' • Reserva'
+                            : row.line.considering
+                            ? ' • Considering'
                             : ''}',
                       ),
                       if (row.card case final card?)

@@ -83,11 +83,30 @@ void main() {
       'Commander\n1 Carta 1\n1 Carta 2',
       'Commander\n1 Carta 1\nDeck\n1 Carta 1',
       '1 Carta 1 (ABC) 3 *F*',
-      '1 Carta 1\nMaybeboard\n1 Carta 2',
+      '1 Carta 1\nCompanion\n1 Carta 2',
       '1 Carta 1 (ABC) 3\n1 Carta 2 (ABC) 3',
     ]) {
       expect(() => DeckImportList.parse(input), throwsFormatException);
     }
+  });
+
+  test('Considering and Maybeboard import separate candidates', () {
+    final input = DeckImportList.parse(
+      'Deck\n1 Carta 1\nConsidering\n2 Carta 1\nMaybeboard\n1 Carta 1',
+    );
+    expect(input.lines, hasLength(2));
+    expect(input.lines.last.considering, isTrue);
+    final review = DeckImportReview([
+      for (final line in input.lines) DeckImportResolved(line, sample(), null),
+    ]);
+    final deck = review.newDeck('Candidatas');
+    expect(deck.count, 1);
+    expect(deck.consideringCount, 3);
+    expect(deck.considering.single.id, isNot(deck.cards.single.id));
+    expect(
+      DeckLibrary.decode(DeckLibrary.encode([deck])).single.toJson(),
+      deck.toJson(),
+    );
   });
 
   test('100-card list resolves in two bounded batches, no ordering dependence and distinct sideboard', () async {

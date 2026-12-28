@@ -170,6 +170,55 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
     ),
   );
 
+  Widget _recentDrawer(int seat) {
+    final choices = mesaRecentUses(
+      _names[seat].text,
+      _roster,
+      widget.results,
+      widget.recent,
+    );
+    if (choices.isEmpty) return const SizedBox.shrink();
+    return ExpansionTile(
+      // Keep the drawer associated with this slot and the confirmed name,
+      // not with a different player when the text field changes.
+      key: ValueKey((
+        'mesa-session-recent',
+        seat,
+        mesaNameKey(_names[seat].text),
+      )),
+      initiallyExpanded: false,
+      tilePadding: EdgeInsets.zero,
+      title: Text('Decks anteriores (${choices.length})'),
+      leading: const Icon(Icons.history),
+      children: [
+        for (final recent in choices)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(recent.label),
+            subtitle: Text(
+              recent.use?.profile.art != null ||
+                      recent.use?.profile.partnerArt != null
+                  ? 'Usar comandantes desta partida'
+                  : 'Comandante de uma partida anterior',
+            ),
+            trailing: recent.use?.deck == null
+                ? null
+                : IconButton(
+                    tooltip: 'Escolher este deck salvo',
+                    icon: const Icon(Icons.style_outlined),
+                    onPressed: () =>
+                        _selectDeck(seat, recent: recent.use!.deck),
+                  ),
+            onTap:
+                recent.use?.profile.art != null ||
+                    recent.use?.profile.partnerArt != null
+                ? () => _selectRecent(seat, recent.use!)
+                : null,
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
@@ -235,36 +284,7 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
                   ),
               ],
             ),
-            for (final recent in mesaRecentUses(
-              _names[seat].text,
-              _roster,
-              widget.results,
-              widget.recent,
-            ))
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.history),
-                title: Text(recent.label),
-                subtitle: Text(
-                  recent.use?.profile.art != null ||
-                          recent.use?.profile.partnerArt != null
-                      ? 'Usar comandantes desta partida'
-                      : 'Comandante de uma partida anterior',
-                ),
-                trailing: recent.use?.deck == null
-                    ? null
-                    : IconButton(
-                        tooltip: 'Escolher este deck salvo',
-                        icon: const Icon(Icons.style_outlined),
-                        onPressed: () =>
-                            _selectDeck(seat, recent: recent.use!.deck),
-                      ),
-                onTap:
-                    recent.use?.profile.art != null ||
-                        recent.use?.profile.partnerArt != null
-                    ? () => _selectRecent(seat, recent.use!)
-                    : null,
-              ),
+            _recentDrawer(seat),
             TextButton.icon(
               onPressed: () => _selectDeck(seat),
               icon: const Icon(Icons.style_outlined),
