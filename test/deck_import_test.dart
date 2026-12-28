@@ -103,7 +103,10 @@ void main() {
     expect(deck.count, 1);
     expect(deck.consideringCount, 3);
     expect(deck.considering.single.id, isNot(deck.cards.single.id));
-    expect(DeckLibrary.decode(DeckLibrary.encode([deck])).single.toJson(), deck.toJson());
+    expect(
+      DeckLibrary.decode(DeckLibrary.encode([deck])).single.toJson(),
+      deck.toJson(),
+    );
   });
 
   test('100-card list resolves in two bounded batches, no ordering dependence and distinct sideboard', () async {

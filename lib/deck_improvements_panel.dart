@@ -32,8 +32,12 @@ Future<MesaCardArt?> showDeckImprovements(
   ValueChanged<MesaCardArt>? onConsidering,
 }) => showDialog<MesaCardArt>(
   context: context,
-  builder: (_) =>
-      _ImprovementDialog(deck: deck, catalog: catalog, preview: preview, onConsidering: onConsidering),
+  builder: (_) => _ImprovementDialog(
+    deck: deck,
+    catalog: catalog,
+    preview: preview,
+    onConsidering: onConsidering,
+  ),
 );
 
 class _ImprovementDialog extends StatefulWidget {

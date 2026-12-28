@@ -128,38 +128,59 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('Considering stays separate, persists, moves atomically and survives edits', () async {
-    final legacy = LocalDeck.create('Deck').changeCard(sample(), 1);
-    final candidate = anotherArt(oracleId: 'ab000000-0000-0000-0000-000000000002');
-    final deck = legacy.addConsidering(candidate).rename('Novo');
-    expect(deck.count, 1);
-    expect(deck.consideringCount, 1);
-    expect(deck.addConsidering(candidate), same(deck));
-    expect(jsonDecode(DeckLibrary.encode([legacy]))['schema'], 1);
-    expect(jsonDecode(DeckLibrary.encode([deck]))['schema'], 5);
-    await DeckLibrary.save([deck], expected: const []);
-    final restored = (await DeckLibrary.load()).single;
-    final moved = moveConsideringToDeck(restored, restored.considering.single.id);
-    expect(moved.count, 2);
-    expect(moved.considering, isEmpty);
-    expect(moved.revision, restored.revision + 1);
-    await DeckLibrary.save([moved], expected: [restored]);
-    expect((await DeckLibrary.load()).single.toJson(), moved.toJson());
-  });
+  test(
+    'Considering stays separate, persists, moves atomically and survives edits',
+    () async {
+      final legacy = LocalDeck.create('Deck').changeCard(sample(), 1);
+      final candidate = anotherArt(
+        oracleId: 'ab000000-0000-0000-0000-000000000002',
+      );
+      final deck = legacy.addConsidering(candidate).rename('Novo');
+      expect(deck.count, 1);
+      expect(deck.consideringCount, 1);
+      expect(deck.addConsidering(candidate), same(deck));
+      expect(jsonDecode(DeckLibrary.encode([legacy]))['schema'], 1);
+      expect(jsonDecode(DeckLibrary.encode([deck]))['schema'], 5);
+      await DeckLibrary.save([deck], expected: const []);
+      final restored = (await DeckLibrary.load()).single;
+      final moved = moveConsideringToDeck(
+        restored,
+        restored.considering.single.id,
+      );
+      expect(moved.count, 2);
+      expect(moved.considering, isEmpty);
+      expect(moved.revision, restored.revision + 1);
+      await DeckLibrary.save([moved], expected: [restored]);
+      expect((await DeckLibrary.load()).single.toJson(), moved.toJson());
+    },
+  );
 
-  test('a full deck requires replacing a main card before moving a candidate', () {
-    final deck = LocalDeck(
-      id: newDeckId(),
-      name: 'Cheio',
-      cards: [DeckCard(newDeckId(), sample(), 100)],
-    ).addConsidering(anotherArt(oracleId: 'ab000000-0000-0000-0000-000000000002'));
-    final candidate = deck.considering.single;
-    expect(() => moveConsideringToDeck(deck, candidate.id), throwsFormatException);
-    expect(deck.consideringCount, 1);
-    final next = moveConsideringToDeck(deck, candidate.id, removeRowId: deck.cards.single.id);
-    expect(next.count, 100);
-    expect(next.considering, isEmpty);
-  });
+  test(
+    'a full deck requires replacing a main card before moving a candidate',
+    () {
+      final deck =
+          LocalDeck(
+            id: newDeckId(),
+            name: 'Cheio',
+            cards: [DeckCard(newDeckId(), sample(), 100)],
+          ).addConsidering(
+            anotherArt(oracleId: 'ab000000-0000-0000-0000-000000000002'),
+          );
+      final candidate = deck.considering.single;
+      expect(
+        () => moveConsideringToDeck(deck, candidate.id),
+        throwsFormatException,
+      );
+      expect(deck.consideringCount, 1);
+      final next = moveConsideringToDeck(
+        deck,
+        candidate.id,
+        removeRowId: deck.cards.single.id,
+      );
+      expect(next.count, 100);
+      expect(next.considering, isEmpty);
+    },
+  );
 
   test(
     'stable UUID and revisions; card quantities and commander round trip',
@@ -230,42 +251,56 @@ void main() {
     },
   );
 
-  testWidgets('Considering search and move update persisted deck at phone width', (tester) async {
-    tester.view
-      ..devicePixelRatio = 1
-      ..physicalSize = const Size(390, 844);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final deck = LocalDeck.create('Deck Considering');
-    await DeckLibrary.save([deck], expected: const []);
-    final search = MesaArtSearch(
-      get: (_, _) async => http.Response(
-        jsonEncode({'object': 'list', 'data': [catalogRow(sample())]}),
-        200,
-        headers: const {'content-type': 'application/json; charset=utf-8'},
-      ),
-    );
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MiaugicDecksPage(search: search))));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(deck.name));
-    await tester.pumpAndSettle();
-    await _tapDeckControl(tester, deck.id, find.text('Adicionar ao Considering'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Carta de teste');
-    await tester.tap(find.text('Pesquisar'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Carta de teste'));
-    await tester.pumpAndSettle();
-    var saved = (await DeckLibrary.load()).single;
-    expect(saved.count, 0);
-    expect(saved.consideringCount, 1);
-    await _tapDeckControl(tester, deck.id, find.text('Mover para o deck'));
-    await tester.pumpAndSettle();
-    saved = (await DeckLibrary.load()).single;
-    expect(saved.count, 1);
-    expect(saved.considering, isEmpty);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'Considering search and move update persisted deck at phone width',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final deck = LocalDeck.create('Deck Considering');
+      await DeckLibrary.save([deck], expected: const []);
+      final search = MesaArtSearch(
+        get: (_, _) async => http.Response(
+          jsonEncode({
+            'object': 'list',
+            'data': [catalogRow(sample())],
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: MiaugicDecksPage(search: search)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(deck.name));
+      await tester.pumpAndSettle();
+      await _tapDeckControl(
+        tester,
+        deck.id,
+        find.text('Adicionar ao Considering'),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Carta de teste');
+      await tester.tap(find.text('Pesquisar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Carta de teste'));
+      await tester.pumpAndSettle();
+      var saved = (await DeckLibrary.load()).single;
+      expect(saved.count, 0);
+      expect(saved.consideringCount, 1);
+      await _tapDeckControl(tester, deck.id, find.text('Mover para o deck'));
+      await tester.pumpAndSettle();
+      saved = (await DeckLibrary.load()).single;
+      expect(saved.count, 1);
+      expect(saved.considering, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('delete deck confirms and preserves other decks on reopen', (
     tester,

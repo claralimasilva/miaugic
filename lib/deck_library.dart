@@ -167,7 +167,8 @@ class LocalDeck {
   final List<DeckCard> cards;
   final List<DeckCard> sideboard;
   final List<DeckCard> considering;
-  int get consideringCount => considering.fold(0, (sum, row) => sum + row.quantity);
+  int get consideringCount =>
+      considering.fold(0, (sum, row) => sum + row.quantity);
   int get sideboardCount =>
       sideboard.fold(0, (total, row) => total + row.quantity);
   int get count => cards.fold(0, (total, row) => total + row.quantity);
@@ -242,7 +243,7 @@ class LocalDeck {
       revision: revision + 1,
       cards: list,
       sideboard: sideboard,
-    considering: considering,
+      considering: considering,
       commanderRowId: list.any((row) => row.id == commanderRowId)
           ? commanderRowId
           : null,
@@ -439,7 +440,7 @@ class LocalDeck {
       commanderRowId: rowId,
       cards: cards,
       sideboard: sideboard,
-    considering: considering,
+      considering: considering,
     );
   }
 
@@ -490,7 +491,11 @@ class LocalDeck {
       if (keys.length != cards.length ||
           reserveKeys.length != sideboard.length ||
           candidateKeys.length != considering.length ||
-          {...ids, ...sideboard.map((row) => row.id), ...considering.map((row) => row.id)}.length !=
+          {
+                ...ids,
+                ...sideboard.map((row) => row.id),
+                ...considering.map((row) => row.id),
+              }.length !=
               cards.length + sideboard.length + considering.length ||
           ids.length != cards.length ||
           (commander != null && !ids.contains(commander))) {
@@ -503,7 +508,7 @@ class LocalDeck {
         commanderRowId: commander as String?,
         cards: cards,
         sideboard: sideboard,
-    considering: considering,
+        considering: considering,
       );
     }
     throw const FormatException('Deck inválido.');
@@ -573,7 +578,11 @@ class DeckLibrary {
     }
     if (jsonDecode(raw)
         case {'schema': final int schema, 'decks': final List rows}
-        when schema == 1 || schema == 2 || schema == 3 || schema == 4 || schema == 5) {
+        when schema == 1 ||
+            schema == 2 ||
+            schema == 3 ||
+            schema == 4 ||
+            schema == 5) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();
       if (schema != _schema(decks)) {

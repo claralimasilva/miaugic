@@ -148,7 +148,16 @@ class DeckImportList {
         setCode: setCode,
         collector: collector,
       );
-      final key = (_normalized(name), setCode, collector, sideboard ? 'sideboard' : considering ? 'considering' : 'deck');
+      final key = (
+        _normalized(name),
+        setCode,
+        collector,
+        sideboard
+            ? 'sideboard'
+            : considering
+            ? 'considering'
+            : 'deck',
+      );
       final old = rows[key];
       if (old != null) {
         if (old.commander || commander || old.quantity + qty > 999) {
@@ -209,7 +218,11 @@ class DeckImportReview {
     for (final row in rows) {
       final card = row.card!;
       final key = deckCatalogKey(card);
-      final section = row.line.considering ? considering : row.line.sideboard ? reserve : merged;
+      final section = row.line.considering
+          ? considering
+          : row.line.sideboard
+          ? reserve
+          : merged;
       final old = section[key];
       if (old != null) {
         // V1 cannot keep different printings with one Oracle identity.
@@ -245,7 +258,8 @@ class DeckImportReview {
       considering: considering.values.toList(),
       commanderRowId: commander,
     );
-    if (imported.count + imported.sideboardCount + imported.consideringCount != count) {
+    if (imported.count + imported.sideboardCount + imported.consideringCount !=
+        count) {
       throw const FormatException('Quantidade divergente.');
     }
     return LocalDeck.decode(imported.toJson());

@@ -345,10 +345,12 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   Future<void> _addConsidering(LocalDeck deck, {MesaCardArt? candidate}) async {
-    final card = candidate ?? await showDialog<MesaCardArt>(
-      context: context,
-      builder: (_) => _DeckCardSearch(catalog: _catalog),
-    );
+    final card =
+        candidate ??
+        await showDialog<MesaCardArt>(
+          context: context,
+          builder: (_) => _DeckCardSearch(catalog: _catalog),
+        );
     if (card == null || !_isCurrent(deck)) return;
     try {
       final next = deck.addConsidering(card);
@@ -375,7 +377,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         );
         if (removeRowId == null || !_isCurrent(deck)) return;
       }
-      await _replace(moveConsideringToDeck(deck, row.id, removeRowId: removeRowId));
+      await _replace(
+        moveConsideringToDeck(deck, row.id, removeRowId: removeRowId),
+      );
     } on FormatException catch (error) {
       _message(error.message);
     }

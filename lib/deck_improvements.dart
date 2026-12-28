@@ -127,7 +127,6 @@ List<DeckCard> replacementCards(LocalDeck deck, MesaCardArt incoming) => [
       row,
 ];
 
-
 LocalDeck moveConsideringToDeck(
   LocalDeck deck,
   String rowId, {
