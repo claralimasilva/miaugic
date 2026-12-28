@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -46,6 +47,33 @@ class DeckImportLine {
     setCode: setCode,
     collector: collector,
   );
+}
+
+/// Reads one local TXT without unbounded buffering or network access.
+Future<String> readDeckImportText(
+  String fileName,
+  Stream<List<int>> bytes,
+) async {
+  if (!fileName.toLowerCase().endsWith('.txt')) {
+    throw const FormatException('Selecione um arquivo .txt.');
+  }
+  // UTF-8 may need three bytes per UTF-16 code unit, plus a BOM.
+  const maxBytes = 64000 * 3 + 3;
+  final buffer = BytesBuilder(copy: false);
+  await for (final chunk in bytes) {
+    if (chunk.length > maxBytes - buffer.length) {
+      throw const FormatException('Arquivo TXT muito grande.');
+    }
+    buffer.add(chunk);
+  }
+  final String text;
+  try {
+    text = utf8.decode(buffer.takeBytes());
+  } on FormatException {
+    throw const FormatException('O arquivo TXT precisa estar em UTF-8.');
+  }
+  DeckImportList.parse(text);
+  return text;
 }
 
 class DeckImportList {

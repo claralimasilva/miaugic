@@ -65,6 +65,32 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('TXT import accepts UTF-8 BOM and preserves sections', () async {
+    const raw = 'Commander\n1 Árvore\nDeck\n2 Carta 2';
+    final encoded = utf8.encode('\ufeff$raw');
+    final text = await readDeckImportText(
+      'DECK.TXT',
+      Stream.value(encoded),
+    );
+    expect(DeckImportList.parse(text).count, 3);
+    expect(DeckImportList.parse(text).lines.first.name, 'Árvore');
+  });
+
+  test('TXT rejects invalid UTF-8, extension, size and parser limits', () async {
+    for (final (name, chunks) in [
+      ('deck.csv', [utf8.encode('1 Carta 1')]),
+      ('deck.txt', [[0xff, 0xfe]]),
+      ('deck.txt', [List<int>.filled(192004, 65)]),
+      ('deck.txt', [utf8.encode('Carta sem quantidade')]),
+      ('deck.txt', [utf8.encode(List.filled(501, '1 Carta 1').join('\n'))]),
+    ]) {
+      await expectLater(
+        readDeckImportText(name, Stream.fromIterable(chunks)),
+        throwsFormatException,
+      );
+    }
+  });
+
   test('paste parser preserves quantities and separates sections', () {
     final list = DeckImportList.parse(
       'Commander\n1 Carta 1 (SYN) 1\nDeck\n2x Carta 2\n3 Carta 2\nSideboard\n1 Carta 2',

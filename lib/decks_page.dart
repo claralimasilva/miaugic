@@ -1,3 +1,4 @@
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/rendering.dart' as rendering show ScrollCacheExtent;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -2672,6 +2673,47 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
   bool get _validName =>
       _name.text.trim().isNotEmpty && _name.text.trim().length <= 80;
 
+  Future<void> _pickTextFile() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          XTypeGroup(
+            label: 'Listas TXT',
+            extensions: ['txt'],
+            mimeTypes: ['text/plain'],
+          ),
+        ],
+      );
+      if (file == null || !mounted) return;
+      final text = await readDeckImportText(file.name, file.openRead());
+      if (!mounted) return;
+      setState(() {
+        _list.text = text;
+        _generation++;
+        _review = null;
+        _error = null;
+      });
+    } on FormatException catch (error) {
+      if (mounted) {
+        setState(() {
+          _review = null;
+          _error = error.message;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _review = null;
+          _error = 'Não foi possível abrir o arquivo TXT.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _consult() async {
     if (_busy) return;
     DeckImportList parsed;
@@ -2766,6 +2808,12 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
                 _review = null;
                 _error = null;
               }),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _pickTextFile,
+              icon: const Icon(Icons.attach_file),
+              label: const Text('Importar .txt'),
             ),
             const SizedBox(height: 8),
             const Text(
