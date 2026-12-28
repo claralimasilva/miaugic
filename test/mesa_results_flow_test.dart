@@ -3,6 +3,12 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:miaugic/main.dart';
+import 'package:miaugic/deck_library.dart';
+import 'package:miaugic/mesa_card_art.dart';
+import 'package:miaugic/mesa_results.dart';
+import 'package:miaugic/mesa_recent_uses.dart';
+import 'package:miaugic/mesa_seat_profiles.dart';
+import 'package:miaugic/mesa_session_record.dart';
 import 'package:miaugic/mesa_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -55,6 +61,100 @@ Map<String, String> _card(String name) => {
 };
 
 void main() {
+  testWidgets('edit winner deck in a saved match without changing outcome or other players', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final wrong = MesaCardArt.fromJson(_card('Comandante errado'))!;
+    final other = MesaCardArt.fromJson(_card('Outro comandante'))!;
+    final right = MesaCardArt.fromJson(_card('Comandante correto'))!;
+    var deck = LocalDeck.create('Deck correto').changeCard(right, 1);
+    deck = deck.chooseCommander(deck.cards.single.id);
+    final at = DateTime.utc(2026, 12, 27, 20);
+    final match = MesaMatchResult(
+      id: 'mesa-12',
+      playedAt: at,
+      playerNames: const ['Ana', 'Pedro'],
+      playerDecks: [wrong.name, other.name],
+      winnerSeat: 0,
+      session: MesaSessionReport.capture(
+        startedAt: at.subtract(const Duration(minutes: 30)),
+        endedAt: at,
+        places: const [1, 2],
+        newestFirst: const [],
+        historyTruncated: false,
+        endedEarly: false,
+      ),
+    );
+    final prior = [
+      MesaRecentUse(
+        matchId: match.id,
+        seat: 0,
+        profile: MesaSeatProfile(name: 'Ana', art: wrong, partnerArt: null, hasPartner: false),
+        deck: (id: 'deck-errado', label: 'Deck errado'),
+      ),
+      MesaRecentUse(
+        matchId: match.id,
+        seat: 1,
+        profile: MesaSeatProfile(name: 'Pedro', art: other, partnerArt: null, hasPartner: false),
+      ),
+    ];
+    SharedPreferences.setMockInitialValues({
+      _prefsKey: jsonEncode({
+        'table': {
+          'startingLife': 40,
+          'players': [
+            for (final life in [40, 40, 40, 40])
+              {'life': life, 'poison': 0, 'damage': <String, int>{}},
+          ],
+        },
+        'results': [match.toJson()],
+        'recentUses': prior.map((use) => use.toJson()).toList(),
+      }),
+    });
+    await DeckLibrary.save([deck], expected: const []);
+    await _show(tester);
+    final trophy = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byTooltip('Resultados das partidas'),
+    );
+    await _tap(tester, trophy);
+    final tile = find.widgetWithText(ListTile, 'Ana ganhou');
+    await _tap(tester, find.descendant(of: tile, matching: find.byTooltip('Editar resultado')));
+    await _tap(tester, find.byKey(const ValueKey('mesa-edit-result-select-0')));
+    await _tap(tester, find.text('Deck correto · Comandante correto'));
+    await _tap(tester, find.text('Salvar correção'));
+    expect(find.text('Ana ganhou'), findsOneWidget);
+    expect(find.textContaining('Deck: Deck correto'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final persisted = jsonDecode(prefs.getString(_prefsKey)!);
+    final saved = MesaMatchResult.tryFromJson((persisted['results'] as List).single)!;
+    expect(saved.id, match.id);
+    expect(saved.winnerSeat, match.winnerSeat);
+    expect(saved.playedAt, match.playedAt);
+    expect(saved.playerNames, match.playerNames);
+    expect(saved.session?.toJson(), match.session?.toJson());
+    expect(saved.playerDecks, [right.name, other.name]);
+    expect(saved.playerDeckChoices.first, (id: deck.id, label: deck.name));
+    final recents = (persisted['recentUses'] as List).map(MesaRecentUse.fromJson).nonNulls.toList();
+    expect(recents.singleWhere((use) => use.seat == 1).toJson(), prior[1].toJson());
+    final ana = mesaRecentUses('Ana', const ['Ana', 'Pedro'], [saved], recents).single;
+    expect(ana.label, 'Deck correto · Comandante correto');
+    expect(ana.use?.profile.art?.name, right.name);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await _show(tester);
+    await _tap(tester, trophy);
+    expect(find.text('Ana ganhou'), findsOneWidget);
+    expect(find.textContaining('Deck: Deck correto'), findsOneWidget);
+    await _tap(tester, find.text('Ana ganhou'));
+    expect(find.text('Deck correto · Comandante correto'), findsOneWidget);
+    expect(find.text('Outro comandante'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'portrait trophy from Regras confirms the survivor and preserves its commander snapshot',
     (tester) async {

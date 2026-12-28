@@ -93,7 +93,8 @@ List<({String label, MesaRecentUse? use})> mesaRecentUses(
         .firstOrNull;
     final commander = result.playerDecks[seat];
     final label = [
-      if (snapshot?.deck case final deck?) deck.label,
+      if ((snapshot?.deck ?? result.playerDeckChoices[seat]) case final deck?)
+        deck.label,
       if (commander != null) commander,
     ].join(' · ');
     if (label.isNotEmpty && seen.add(label.toLowerCase())) {

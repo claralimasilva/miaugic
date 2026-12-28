@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'deck_library.dart';
 import 'mesa_card_art.dart';
 import 'mesa_commander_sources.dart';
 import 'mesa_groups.dart';
@@ -217,6 +218,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   SharedPreferences? _preferences;
   bool _ready = false;
   bool _storageError = false;
+  bool _resultEditPending = false;
+  bool _resultEditUncertain = false;
+  bool _deferredPersist = false;
   Future<void> _writes = Future.value();
   late final AppLifecycleListener _lifecycle;
 
@@ -428,6 +432,11 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   void _persist() {
+    if (_resultEditUncertain) return;
+    if (_resultEditPending) {
+      _deferredPersist = true;
+      return;
+    }
     _pruneRecent();
     final snapshot = jsonEncode({
       'table': _table.toJson(),
@@ -782,6 +791,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       playedAt: endedAt,
       playerNames: names,
       playerDecks: commanders,
+      playerDeckChoices: [
+        for (var seat = 0; seat < names.length; seat++) _activeDecks[seat],
+      ],
       winnerSeat: winner,
       session: startedAt == null
           ? null
@@ -822,6 +834,167 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       _sessionEliminations.clear();
     });
     _persist();
+  }
+
+  Future<MesaMatchResult?> _editResult(MesaMatchResult result) async {
+    if (!mounted || _resultEditPending || _resultEditUncertain) return null;
+    List<LocalDeck> decks;
+    try {
+      decks = await DeckLibrary.load();
+    } catch (_) {
+      // Historical labels remain editable if the deck library is unavailable.
+      decks = const [];
+    }
+    if (!mounted || !_results.newestFirst.any((row) => identical(row, result))) {
+      return null;
+    }
+    MesaMatchResult? updated;
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => MesaResultEditDialog(
+        result: result,
+        decks: decks,
+        previousDeckLabels: {
+          for (final (seat, choice) in result.playerDeckChoices.indexed)
+            if (choice != null) seat: choice.label,
+          for (final use in _recent)
+            if (use.matchId == result.id && use.deck != null)
+              use.seat: use.deck!.label,
+        },
+        onSave: (changes) async {
+          updated = await _persistResultCorrection(result, changes);
+          return updated != null;
+        },
+      ),
+    );
+    return saved == true ? updated : null;
+  }
+
+  Future<MesaMatchResult?> _persistResultCorrection(
+    MesaMatchResult result,
+    Map<int, MesaResultEdit> edits,
+  ) async {
+    if (_resultEditPending || _resultEditUncertain || edits.isEmpty) return null;
+    _resultEditPending = true;
+    try {
+      await _writes;
+      if (!mounted ||
+          _storageError ||
+          !_results.newestFirst.any((row) => identical(row, result)) ||
+          edits.keys.any((seat) => seat < 0 || seat >= result.playerNames.length)) {
+        return null;
+      }
+      final corrected = result.correctDecks({
+        for (final entry in edits.entries)
+          entry.key: (
+            commander: entry.value.commander,
+            deck: entry.value.savedDeck == null
+                ? null
+                : (
+                    id: entry.value.savedDeck!.id,
+                    label: entry.value.savedDeck!.name,
+                  ),
+          ),
+      });
+      final revisedRecent = [
+        for (final entry in edits.entries)
+          MesaRecentUse(
+            matchId: result.id,
+            seat: entry.key,
+            profile: MesaSeatProfile(
+              name: result.playerNames[entry.key],
+              art: entry.value.savedDeck?.commander?.displayedArt,
+              partnerArt: null,
+              hasPartner: false,
+            ),
+            deck: corrected.playerDeckChoices[entry.key],
+          ),
+      ];
+      final prefs = _preferences ??= await SharedPreferences.getInstance();
+      await prefs.reload();
+      final before = prefs.getString(_storeKey);
+      if (before == null) return null;
+      final decoded = jsonDecode(before);
+      if (decoded is! Map<String, dynamic> ||
+          decoded['results'] is! List ||
+          (decoded['recentUses'] != null && decoded['recentUses'] is! List)) {
+        return null;
+      }
+      final rows = List<Object?>.of(decoded['results'] as List);
+      final indexes = [
+        for (final (index, row) in rows.indexed)
+          if (row is Map && row['id'] == result.id) index,
+      ];
+      if (indexes.length != 1 ||
+          jsonEncode(MesaMatchResult.tryFromJson(rows[indexes.single])?.toJson()) !=
+              jsonEncode(result.toJson())) {
+        return null;
+      }
+      final recent = List<Object?>.of(decoded['recentUses'] as List? ?? const []);
+      bool target(Object? row) =>
+          row is Map && row['matchId'] == result.id && edits.containsKey(row['seat']);
+
+      final diskTarget = recent.where(target).map(MesaRecentUse.fromJson).toList();
+      final currentTarget = _recent.where(
+        (row) => row.matchId == result.id && edits.containsKey(row.seat),
+      ).toList();
+      if (diskTarget.any((row) =>
+          row == null ||
+          mesaNameKey(row.profile.name) != mesaNameKey(result.playerNames[row.seat])) ||
+          diskTarget.map((row) => row!.seat).toSet().length != diskTarget.length ||
+          jsonEncode(diskTarget.map((row) => row!.toJson()).toList()) !=
+              jsonEncode(currentTarget.map((row) => row.toJson()).toList())) {
+        return null;
+      }
+      rows[indexes.single] = corrected.toJson();
+      // Edit the one stored snapshot rather than saving an intermediate
+      // result and a separate recent-use mirror.
+      decoded['results'] = rows;
+      decoded['recentUses'] = [
+        for (final row in recent)
+          if (!target(row)) row,
+        for (final row in revisedRecent) row.toJson(),
+      ];
+      final snapshot = jsonEncode(decoded);
+      try {
+        await prefs.setString(_storeKey, snapshot);
+      } catch (_) {
+        // A write error can occur after the underlying data changed; read back.
+      }
+      String? persisted;
+      try {
+        await prefs.reload();
+        persisted = prefs.getString(_storeKey);
+      } catch (_) {
+        _resultEditUncertain = true;
+      }
+      if (persisted != snapshot) {
+        if (persisted != before) _resultEditUncertain = true;
+        if (_resultEditUncertain && mounted) {
+          setState(() => _storageError = true);
+        }
+        return null;
+      }
+      if (!_results.replaceCorrected(result, corrected)) {
+        _resultEditUncertain = true;
+        if (mounted) setState(() => _storageError = true);
+        return null;
+      }
+      _recent
+        ..removeWhere((row) => row.matchId == result.id && edits.containsKey(row.seat))
+        ..addAll(revisedRecent);
+      if (mounted) setState(() => _storageError = false);
+      return corrected;
+    } catch (_) {
+      return null;
+    } finally {
+      _resultEditPending = false;
+      if (_deferredPersist && !_resultEditUncertain) {
+        _deferredPersist = false;
+        _persist();
+      }
+    }
   }
 
   Future<void> _deleteResult(MesaMatchResult result) async {
@@ -951,11 +1124,21 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               await _finishMatch();
               if (context.mounted) refresh(() {});
             },
-            onOpen: (result) => Navigator.of(context).push<void>(
-              MaterialPageRoute<void>(
-                builder: (_) => MesaSessionReportPage(result: result),
-              ),
-            ),
+            onOpen: (result) async {
+              await Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => MesaSessionReportPage(
+                    result: result,
+                    onEdit: _editResult,
+                  ),
+                ),
+              );
+              if (context.mounted) refresh(() {});
+            },
+            onEdit: (result) async {
+              await _editResult(result);
+              if (context.mounted) refresh(() {});
+            },
             onDelete: (result) async {
               await _deleteResult(result);
               if (context.mounted) refresh(() {});
@@ -2875,6 +3058,7 @@ class _ResultsSheet extends StatelessWidget {
     required this.onFinish,
     required this.onDelete,
     required this.onOpen,
+    required this.onEdit,
     this.onExport,
     this.onImport,
     this.onCloud,
@@ -2887,7 +3071,7 @@ class _ResultsSheet extends StatelessWidget {
   final int survivors;
   final String? winner, commander;
   final VoidCallback onFinish;
-  final ValueChanged<MesaMatchResult> onDelete, onOpen;
+  final ValueChanged<MesaMatchResult> onDelete, onOpen, onEdit;
   final VoidCallback? onExport, onImport, onCloud;
   final String? backupNotice;
 
@@ -2991,15 +3175,28 @@ class _ResultsSheet extends StatelessWidget {
                 _resultDate(entry.playedAt),
                 if (entry.winnerSeat != null)
                   'Comandante: ${entry.winnerDeck ?? 'Sem fundo escolhido'}',
+                if (entry.winnerSeat case final winnerSeat?)
+                  if (entry.playerDeckChoices[winnerSeat] case final choice?)
+                    'Deck: ${choice.label}',
                 'Jogadores: ${entry.playerNames.join(', ')}',
                 if (entry.session case final report?)
                   'Duração: ${mesaSessionTime(report.duration)}',
               ].join('\n'),
             ),
-            trailing: IconButton(
-              tooltip: 'Apagar resultado',
-              onPressed: () => onDelete(entry),
-              icon: const Icon(Icons.delete_outline),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Editar resultado',
+                  onPressed: () => onEdit(entry),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Apagar resultado',
+                  onPressed: () => onDelete(entry),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ],
             ),
           );
         },

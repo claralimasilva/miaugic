@@ -36,6 +36,18 @@ void main() {
     expect(local.newestFirst, hasLength(2));
   });
 
+  test('older backups cannot duplicate or revert a corrected deck', () {
+    final original = _match(2);
+    final corrected = original.correctDecks({
+      0: (commander: 'Comandante correto', deck: (id: 'deck-2', label: 'Deck 2')),
+    });
+    final local = MesaMatchResults()..record(corrected);
+    final restored = decodeMesaResultsBackup(utf8.encode(encodeMesaResultsBackup(local)));
+    expect(restored.single.toJson(), corrected.toJson());
+    expect(mergeMesaResultsBackup(local, [original]), (added: 0, duplicates: 1));
+    expect(local.newestFirst.single.toJson(), corrected.toJson());
+  });
+
   test('rejects malformed or foreign files', () {
     for (final input in [
       'not JSON',

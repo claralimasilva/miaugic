@@ -365,10 +365,177 @@ class _MesaSessionClockState extends State<MesaSessionClock> {
   );
 }
 
-class MesaSessionReportPage extends StatelessWidget {
-  const MesaSessionReportPage({super.key, required this.result});
+typedef MesaResultEdit = ({String? commander, LocalDeck? savedDeck});
+
+class MesaResultEditDialog extends StatefulWidget {
+  const MesaResultEditDialog({
+    super.key,
+    required this.result,
+    required this.decks,
+    required this.onSave,
+    required this.previousDeckLabels,
+  });
 
   final MesaMatchResult result;
+  final List<LocalDeck> decks;
+  final Future<bool> Function(Map<int, MesaResultEdit>) onSave;
+  final Map<int, String> previousDeckLabels;
+
+  @override
+  State<MesaResultEditDialog> createState() => _MesaResultEditDialogState();
+}
+
+class _MesaResultEditDialogState extends State<MesaResultEditDialog> {
+  late final _labels = [
+    for (final name in widget.result.playerDecks)
+      TextEditingController(text: name),
+  ];
+  final _changed = <int>{};
+  final _choices = <int, LocalDeck>{};
+  bool _saving = false;
+  bool _failed = false;
+
+  Future<void> _choose(int seat) async {
+    final deck = await showDialog<LocalDeck>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Escolher deck salvo'),
+        children: [
+          for (final deck in widget.decks)
+            if (deck.commander != null)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, deck),
+                child: Text('${deck.name} · ${deck.commander!.card.name}'),
+              ),
+        ],
+      ),
+    );
+    if (!mounted || deck == null) return;
+    setState(() {
+      _choices[seat] = deck;
+      _labels[seat].text = deck.commander!.card.name;
+      _changed.add(seat);
+    });
+  }
+
+  Future<void> _save() async {
+    if (_saving || _changed.isEmpty) return;
+    setState(() {
+      _saving = true;
+      _failed = false;
+    });
+    var saved = false;
+    try {
+      saved = await widget.onSave({
+        for (final seat in _changed)
+          seat: (
+            commander: normalizeMesaDeckName(_labels[seat].text),
+            savedDeck: _choices[seat],
+          ),
+      });
+    } catch (_) {
+      saved = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _failed = !saved;
+    });
+    if (saved) Navigator.pop(context, true);
+  }
+
+  @override
+  void dispose() {
+    for (final label in _labels) {
+      label.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: AlertDialog(
+      scrollable: true,
+      title: const Text('Editar resultado'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Corrija somente o deck ou comandante. O resultado da partida não será alterado.'),
+            for (final (seat, name) in widget.result.playerNames.indexed) ...[
+              const SizedBox(height: 12),
+              Text(name, style: Theme.of(context).textTheme.titleMedium),
+              TextField(
+                key: ValueKey('mesa-edit-result-deck-$seat'),
+                controller: _labels[seat],
+                enabled: !_saving,
+                maxLength: mesaDeckNameLimit,
+                decoration: const InputDecoration(
+                  labelText: 'Comandante ou nome do deck',
+                  counterText: '',
+                ),
+                onChanged: (_) => setState(() {
+                  _changed.add(seat);
+                  _choices.remove(seat);
+                }),
+              ),
+              if (_choices[seat] case final chosen?)
+                Text('Deck: ${chosen.name}')
+              else if (!_changed.contains(seat) &&
+                  widget.previousDeckLabels[seat] != null)
+                Text('Deck: ${widget.previousDeckLabels[seat]}'),
+              if (widget.decks.any((deck) => deck.commander != null))
+                TextButton.icon(
+                  key: ValueKey('mesa-edit-result-select-$seat'),
+                  onPressed: _saving ? null : () => _choose(seat),
+                  icon: const Icon(Icons.style_outlined),
+                  label: const Text('Escolher deck salvo'),
+                ),
+            ],
+            if (_saving) const LinearProgressIndicator(),
+            if (_failed)
+              const Text('Não foi possível confirmar a gravação. Reabra o histórico e confira o resultado.'),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _saving || _changed.isEmpty ? null : _save,
+          child: const Text('Salvar correção'),
+        ),
+      ],
+    ),
+  );
+}
+
+class MesaSessionReportPage extends StatefulWidget {
+  const MesaSessionReportPage({
+    super.key,
+    required this.result,
+    this.onEdit,
+  });
+
+  final MesaMatchResult result;
+  final Future<MesaMatchResult?> Function(MesaMatchResult)? onEdit;
+
+  @override
+  State<MesaSessionReportPage> createState() => _MesaSessionReportPageState();
+}
+
+class _MesaSessionReportPageState extends State<MesaSessionReportPage> {
+  late MesaMatchResult result = widget.result;
+
+  Future<void> _edit() async {
+    final updated = await widget.onEdit?.call(result);
+    if (mounted && updated != null) setState(() => result = updated);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -384,7 +551,17 @@ class MesaSessionReportPage extends StatelessWidget {
     });
     final winner = result.winnerName;
     return Scaffold(
-      appBar: AppBar(title: const Text('Relatório da partida')),
+      appBar: AppBar(
+        title: const Text('Relatório da partida'),
+        actions: [
+          if (widget.onEdit != null)
+            IconButton(
+              tooltip: 'Editar resultado',
+              onPressed: _edit,
+              icon: const Icon(Icons.edit_outlined),
+            ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -414,7 +591,7 @@ class MesaSessionReportPage extends StatelessWidget {
               ),
               title: Text(_participant(seat)),
               subtitle: Text(
-                result.playerDecks[seat] ?? 'Sem comandante registrado',
+                result.deckDisplay(seat) ?? 'Sem comandante registrado',
               ),
             ),
           if (report != null) ...[

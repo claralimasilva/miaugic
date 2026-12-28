@@ -37,16 +37,35 @@ List<MesaMatchResult> decodeMesaResultsBackup(List<int> bytes) {
 String _identity(MesaMatchResult result) =>
     jsonEncode(result.toJson()..remove('id'));
 
+String _immutableIdentity(MesaMatchResult result) => jsonEncode(
+  result.toJson()
+    ..remove('id')
+    ..remove('playerDecks')
+    ..remove('playerDeckChoices')
+    ..remove('deckCorrected'),
+);
+
 ({int added, int duplicates}) mergeMesaResultsBackup(
   MesaMatchResults local,
   List<MesaMatchResult> incoming,
 ) {
   final existing = local.newestFirst;
   final identities = existing.map(_identity).toSet();
-  final additions = [
-    for (final result in incoming)
-      if (identities.add(_identity(result))) result,
-  ];
+  final corrected = existing
+      .where((result) => result.deckCorrected)
+      .map(_immutableIdentity)
+      .toSet();
+  final immutable = existing.map(_immutableIdentity).toSet();
+  final additions = <MesaMatchResult>[];
+  for (final result in incoming) {
+    final key = _immutableIdentity(result);
+    if (corrected.contains(key) ||
+        (result.deckCorrected && immutable.contains(key)) ||
+        !identities.add(_identity(result))) continue;
+    additions.add(result);
+    immutable.add(key);
+    if (result.deckCorrected) corrected.add(key);
+  }
   if (existing.length + additions.length > MesaMatchResults.limit) {
     // Never let the archive's normal trimming rule silently remove a match.
     throw StateError(
@@ -67,6 +86,8 @@ String _identity(MesaMatchResult result) =>
         playedAt: result.playedAt,
         playerNames: result.playerNames,
         playerDecks: result.playerDecks,
+        playerDeckChoices: result.playerDeckChoices,
+        deckCorrected: result.deckCorrected,
         winnerSeat: result.winnerSeat,
         session: result.session,
       ),
