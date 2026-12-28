@@ -90,6 +90,7 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   final _updater = MiaugicAppUpdater();
   final _updateCheck = GlobalKey<MiaugicUpdateCheckState>();
   final _mesa = GlobalKey<MiaugicMesaPageState>();
+  final _decks = GlobalKey<MiaugicDecksPageState>();
   bool _immersiveRequested = false;
   bool _immersiveSent = false;
   bool _keepScreenOnRequested = false;
@@ -230,6 +231,10 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
             children: [
               MiaugicCardsPage(
                 active: !fullTable && _tab == _cardsTab,
+                onUseInDeck: (card) async {
+                  final page = _decks.currentState;
+                  if (page != null) await page.useSearchedCard(card);
+                },
                 search: widget.cardSearch,
                 open: widget.openCardLink,
                 priceScope: () => _mesa.currentState?.ligaMagicAccountScope,
@@ -263,6 +268,7 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
               ),
               MiaugicRulesPage(onOpenOfficialRules: _openSource),
               MiaugicDecksPage(
+                key: _decks,
                 search: widget.cardSearch,
                 open: widget.openCardLink,
                 authorizePrices: () async {

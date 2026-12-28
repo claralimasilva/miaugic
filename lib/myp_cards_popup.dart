@@ -32,7 +32,7 @@ class MypCardProduct {
   }
 }
 
-MypCardProduct? _confirmedProduct(MesaCardArt card) {
+MypCardProduct? confirmedMypCardProduct(MesaCardArt card) {
   final parts = card.source.pathSegments;
   if (parts.length >= 4 &&
       parts[0] == 'card' &&
@@ -85,7 +85,7 @@ class _MypCardsPopup extends StatefulWidget {
 }
 
 class _MypCardsPopupState extends State<_MypCardsPopup> {
-  late MypCardProduct? _product = _confirmedProduct(widget.card);
+  late MypCardProduct? _product = confirmedMypCardProduct(widget.card);
   bool _editing = false;
   bool _manualProduct = false;
   String? _inputError;

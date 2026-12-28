@@ -9,6 +9,7 @@ import 'card_functional_roles.dart';
 import 'deck_analysis.dart';
 import 'deck_analysis_panel.dart';
 import 'deck_library.dart';
+import 'deck_card_stack.dart';
 import 'deck_import.dart';
 import 'deck_improvements.dart';
 import 'deck_improvements_panel.dart';
@@ -40,12 +41,13 @@ class MiaugicDecksPage extends StatefulWidget {
 
 enum _DeckMenuAction { importDeck, removeRows, renameDeck, deleteDeck }
 
-class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
+class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   List<LocalDeck> _decks = const [];
   String? _selected;
   bool _busy = true;
   bool _loadFailed = false;
   bool _grid = false;
+  bool _stack = false;
   int _rows = 3;
   int _columns = 3;
   bool _densityLoaded = false;
@@ -81,7 +83,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         if (parts != null && parts.length == 3) {
           final rows = int.tryParse(parts[1]);
           final columns = int.tryParse(parts[2]);
-          if ((parts.first == 'grid' || parts.first == 'list') &&
+          if ((parts.first == 'grid' || parts.first == 'list' || parts.first == 'stack') &&
               rows != null &&
               rows >= 2 &&
               rows <= 6 &&
@@ -89,6 +91,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
               columns >= 1 &&
               columns <= 5) {
             _grid = parts.first == 'grid';
+            _stack = parts.first == 'stack';
             _rows = rows;
             _columns = columns;
           }
@@ -103,12 +106,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
-  Future<void> _setDensity({bool? grid, int? rows, int? columns}) async {
+  Future<void> _setDensity({bool? grid, bool? stack, int? rows, int? columns}) async {
     if (!_densityLoaded || _savingDensity) return;
-    final nextGrid = grid ?? _grid;
+    final nextGrid = stack == true ? false : grid ?? _grid;
+    final nextStack = grid != null ? false : stack ?? _stack;
     final nextRows = rows ?? _rows;
     final nextColumns = columns ?? _columns;
-    if (nextGrid == _grid && nextRows == _rows && nextColumns == _columns) {
+    if (nextGrid == _grid && nextStack == _stack && nextRows == _rows && nextColumns == _columns) {
       return;
     }
     setState(() => _savingDensity = true);
@@ -116,12 +120,13 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       final prefs = await SharedPreferences.getInstance();
       final saved = await prefs.setString(
         _densityKey,
-        '${nextGrid ? 'grid' : 'list'}:$nextRows:$nextColumns',
+        '${nextStack ? 'stack' : nextGrid ? 'grid' : 'list'}:$nextRows:$nextColumns',
       );
       if (!saved) throw StateError('View preference not saved');
       if (mounted) {
         setState(() {
           _grid = nextGrid;
+          _stack = nextStack;
           _rows = nextRows;
           _columns = nextColumns;
         });
@@ -343,15 +348,114 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   Future<void> _add(LocalDeck deck) async {
-    final card = await showDialog<MesaCardArt>(
+    final cards = await showDialog<List<MesaCardArt>>(
       context: context,
       builder: (_) => _DeckCardSearch(
         catalog: _catalog,
         openLiga: widget.open == null ? null : _openLigaCard,
+        multiple: true,
       ),
     );
-    if (!mounted || card == null || _deck?.id != deck.id) return;
-    await _change(deck, card, 1);
+    if (cards == null || !_isCurrent(deck)) return;
+    await _applyCardSelection(deck, cards);
+  }
+
+  // One final CAS save only: if any replacement is cancelled, none of the
+  // selected additions need to be undone or partially re-imported.
+  bool _stillStored(LocalDeck deck) =>
+      mounted && !_busy && !_loadFailed &&
+      _decks.any((item) => item.id == deck.id && item.revision == deck.revision);
+
+  Future<void> _applyCardSelection(
+    LocalDeck deck,
+    List<MesaCardArt> cards, {
+    bool replace = false,
+  }) async {
+    if (!_stillStored(deck) || cards.isEmpty || cards.length > 100) return;
+    var next = deck;
+    try {
+      for (final card in cards) {
+        String? removeRowId;
+        if (replace || next.count >= recommendedCommanderDeckSize) {
+          removeRowId = await confirmDeckReplacement(
+            context,
+            next,
+            card,
+            preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+            openLiga: widget.open == null ? null : _openLigaCard,
+          );
+          if (removeRowId == null || !_stillStored(deck)) return;
+        }
+        next = applyDeckCardAddition(next, card, removeRowId: removeRowId);
+      }
+      if (_stillStored(deck)) await _replace(next);
+    } on FormatException catch (error) {
+      _message(error.message);
+    }
+  }
+
+  /// Entry point from the separate Cartas tab. No second network search:
+  /// the user selects an exact deck and operation for the known card.
+  Future<void> useSearchedCard(MesaCardArt card) async {
+    if (_busy || _loadFailed || !mounted) return;
+    if (_decks.isEmpty) {
+      _message('Crie um deck em Meus decks primeiro.');
+      return;
+    }
+    final target = await showDialog<LocalDeck>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Usar ${card.name} em qual deck?'),
+        content: SizedBox(
+          width: 400,
+          height: 300,
+          child: ListView(
+            children: [
+              for (final deck in _decks)
+                ListTile(
+                  title: Text(deck.name),
+                  subtitle: Text('${deck.count} cartas'),
+                  onTap: () => Navigator.pop(dialogContext, deck),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancelar'),
+          ),
+        ],
+      ),
+    );
+    if (target == null || !_stillStored(target)) return;
+    bool replace = target.count >= recommendedCommanderDeckSize;
+    if (!replace) {
+      final action = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(target.name),
+          content: Text(card.name),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Trocar carta'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Adicionar'),
+            ),
+          ],
+        ),
+      );
+      if (action == null || !_stillStored(target)) return;
+      replace = action;
+    }
+    await _applyCardSelection(target, [card], replace: replace);
   }
 
   Future<void> _addConsidering(LocalDeck deck, {MesaCardArt? candidate}) async {
@@ -984,6 +1088,14 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         );
                       },
                     ),
+                    if (open != null && confirmedMypCardProduct(row.card) != null)
+                      TextButton(
+                        onPressed: locked ? null : () async {
+                          final product = confirmedMypCardProduct(row.card);
+                          if (product != null) await open(product.page);
+                        },
+                        child: const Text('Ver no MYP Cards'),
+                      ),
                     const Text(
                       'O link abre a carta original pelo nome; escolha a edição no site. '
                       'Consulte cada fonte quando quiser. Nenhum preço é estimado aqui.',
@@ -1238,7 +1350,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     ];
     if (_grid) return _gridView(deck, heading);
     return ListView(
-      key: PageStorageKey<String>('deck-list-${deck.id}'),
+      key: PageStorageKey<String>('deck-${_stack ? 'stack' : 'list'}-${deck.id}'),
       padding: const EdgeInsets.all(16),
       children: [
         ...heading,
@@ -1256,8 +1368,11 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             _category(deck, category, rolesByRow),
         if (deck.sideboard.isNotEmpty)
           _listSection(deck, 'reserve', 'Reserva (${deck.sideboardCount})', [
-            for (final row in _sortedRows(deck.sideboard))
-              _row(deck, row, row.functionalRoles, reserve: true),
+            if (_stack)
+              _stackGroup(deck, _sortedRows(deck.sideboard), reserve: true)
+            else
+              for (final row in _sortedRows(deck.sideboard))
+                _row(deck, row, row.functionalRoles, reserve: true),
           ]),
         _consideringSection(deck),
         if (deck.cards.isEmpty)
@@ -1399,13 +1514,18 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             children: [
               ChoiceChip(
                 label: const Text('Lista por nome'),
-                selected: !_grid,
+                selected: !_grid && !_stack,
                 onSelected: enabled ? (_) => _setDensity(grid: false) : null,
               ),
               ChoiceChip(
                 label: const Text('Grade de cartas'),
                 selected: _grid,
                 onSelected: enabled ? (_) => _setDensity(grid: true) : null,
+              ),
+              ChoiceChip(
+                label: const Text('Pilha de cartas'),
+                selected: _stack,
+                onSelected: enabled ? (_) => _setDensity(stack: true) : null,
               ),
             ],
           ),
@@ -1837,6 +1957,20 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     ],
   );
 
+  Widget _stackGroup(LocalDeck deck, List<DeckCard> rows, {bool reserve = false}) =>
+      Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: 300,
+          child: DeckCardStack(
+            rows: rows,
+            enabled: !_busy,
+            preview: (row) => _deckArtPreview(row.displayedArt, widget.artPreviewBuilder),
+            onOpen: (row) => _cardDetails(deck, row, reserve: reserve),
+          ),
+        ),
+      );
+
   Widget _category(
     LocalDeck deck,
     FavoriteCardType category,
@@ -1851,7 +1985,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         .toList();
     final count = rows.fold<int>(0, (total, row) => total + row.quantity);
     return _listSection(deck, category.name, '${category.label} ($count)', [
-      for (final row in _sortedRows(rows)) _row(deck, row, rolesByRow[row.id]),
+      if (_stack)
+        _stackGroup(deck, _sortedRows(rows))
+      else
+        for (final row in _sortedRows(rows)) _row(deck, row, rolesByRow[row.id]),
     ]);
   }
 }
@@ -2546,19 +2683,34 @@ class _DeckNameDialogState extends State<_DeckNameDialog> {
 }
 
 class _DeckCardSearch extends StatefulWidget {
-  const _DeckCardSearch({required this.catalog, this.openLiga});
+  const _DeckCardSearch({required this.catalog, this.openLiga, this.multiple = false});
   final MesaArtSearch catalog;
   final Future<void> Function(MesaCardArt)? openLiga;
+  final bool multiple;
   @override
   State<_DeckCardSearch> createState() => _DeckCardSearchState();
 }
 
 class _DeckCardSearchState extends State<_DeckCardSearch> {
+  void _toggle(MesaCardArt card) {
+    final key = deckCatalogKey(card);
+    setState(() {
+      if (_selected[key]?.source == card.source) {
+        _selected.remove(key);
+      } else if (_selected.length < 100 || _selected.containsKey(key)) {
+        _selected[key] = card;
+      } else {
+        _error = 'Selecione até 100 cartas por vez.';
+      }
+    });
+  }
+
   final _query = TextEditingController();
   bool _busy = false;
   String? _error;
   bool _searched = false;
   List<MesaCardArt> _cards = const [];
+  final _selected = <String, MesaCardArt>{};
   @override
   void dispose() {
     _query.dispose();
@@ -2595,7 +2747,7 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Buscar carta'),
+    title: Text(widget.multiple ? 'Buscar e selecionar cartas' : 'Buscar carta'),
     scrollable: true,
     content: SizedBox(
       width: 500,
@@ -2613,6 +2765,24 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
             onPressed: _busy ? null : _search,
             child: const Text('Pesquisar'),
           ),
+          if (widget.multiple && _selected.isNotEmpty) ...[
+            Text('${_selected.length} cartas selecionadas'),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 112),
+              child: SingleChildScrollView(
+                child: Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final entry in _selected.entries)
+                      InputChip(
+                        label: Text(entry.value.name),
+                        onDeleted: _busy ? null : () => setState(() => _selected.remove(entry.key)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           if (_busy) const LinearProgressIndicator(),
           if (_error != null) Text(_error!),
           if (_searched && !_busy && _error == null && _cards.isEmpty)
@@ -2623,6 +2793,12 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
               children: [
                 for (final card in _cards)
                   ListTile(
+                    leading: widget.multiple
+                        ? Checkbox(
+                            value: _selected[deckCatalogKey(card)]?.source == card.source,
+                            onChanged: _busy ? null : (_) => _toggle(card),
+                          )
+                        : null,
                     title: Text(card.name),
                     subtitle: Text(
                       [
@@ -2637,7 +2813,13 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
                             icon: const Icon(Icons.local_offer_outlined),
                             onPressed: () => widget.openLiga!(card),
                           ),
-                    onTap: _busy ? null : () => Navigator.pop(context, card),
+                    onTap: _busy ? null : () {
+                      if (widget.multiple) {
+                        _toggle(card);
+                      } else {
+                        Navigator.pop(context, card);
+                      }
+                    },
                   ),
               ],
             ),
@@ -2650,6 +2832,12 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
         onPressed: () => Navigator.pop(context),
         child: const Text('Cancelar'),
       ),
+      if (widget.multiple)
+        FilledButton(
+          key: const Key('deck-add-selection-confirm'),
+          onPressed: _selected.isEmpty || _busy ? null : () => Navigator.pop(context, List<MesaCardArt>.unmodifiable(_selected.values)),
+          child: Text('Adicionar ${_selected.length}'),
+        ),
     ],
   );
 }

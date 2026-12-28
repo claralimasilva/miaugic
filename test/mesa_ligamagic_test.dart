@@ -137,6 +137,7 @@ void main() {
       );
       await tester.tap(find.text('Ver na LigaMagic'));
       expect(links.single.host, 'www.ligamagic.com.br');
+      expect(links.single.queryParameters['show'], '1');
       expect(quotes, 0);
     });
   }
