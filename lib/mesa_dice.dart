@@ -189,7 +189,10 @@ class _MesaDiceDialogState extends State<MesaDiceDialog>
   double _faceHeight(BuildContext context, double preferred) {
     final available = MediaQuery.sizeOf(context).width - 128;
     final ratio = _die == 100 ? 2.0 : 1.0;
-    return math.min(preferred, available / ratio).clamp(32.0, preferred).toDouble();
+    return math
+        .min(preferred, available / ratio)
+        .clamp(32.0, preferred)
+        .toDouble();
   }
 
   Widget _resultFace(int value, double height) {
@@ -302,7 +305,10 @@ class _MesaDiceDialogState extends State<MesaDiceDialog>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _resultFace(value, resultHeight),
-                        Text('$value', style: Theme.of(context).textTheme.titleLarge),
+                        Text(
+                          '$value',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
                       ],
                     ),
                   ),
