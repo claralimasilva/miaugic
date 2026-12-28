@@ -213,7 +213,12 @@ class CardTokenReference {
     final tokens = <String, CardTokenReference>{};
     for (final item in raw) {
       if (item is! Map) return null;
-      if (item['component'] != 'token') continue;
+      final component = item['component'];
+      if (component is! String ||
+          !(const {'token', 'meld_part', 'meld_result', 'combo_piece'}).contains(component)) {
+        return null;
+      }
+      if (component != 'token') continue;
       final token = fromJson(item);
       if (token == null) return null;
       final old = tokens[token.id];
@@ -370,7 +375,8 @@ class MesaCardArt {
   MesaCardArt withCatalogAnalysis(MesaCardArt confirmed) {
     if (oracleId == null && confirmed.oracleId == null &&
         source == confirmed.source && catalogName == confirmed.catalogName &&
-        tokenReferences != null && confirmed.tokenReferences != null) {
+        tokenReferences != null && confirmed.tokenReferences != null &&
+        _sameTokenPrinting(confirmed)) {
       return withTokenDetails({
         for (final token in confirmed.tokenReferences!) token.id: token,
       });
@@ -401,7 +407,7 @@ class MesaCardArt {
     final identity = old?.colorIdentity ?? fresh?.colorIdentity;
     final freshTokens = confirmed.tokenReferences;
     final oldTokens = tokenReferences;
-    final tokens = !exactPrinting || freshTokens == null
+    final tokens = !_sameTokenPrinting(confirmed) || freshTokens == null
         ? oldTokens
         : oldTokens == null
         ? freshTokens
@@ -448,6 +454,20 @@ class MesaCardArt {
     tokenReferences: tokenReferences,
   );
 
+  // A same-set/collector route alone is insufficient across languages.
+  // Require the full canonical source path and a verified image UUID.
+  bool _sameTokenPrinting(MesaCardArt confirmed) {
+    final left = _catalogImage(image.toString(), 'art_crop');
+    final right = _catalogImage(confirmed.image.toString(), 'art_crop');
+    if (left == null || right == null ||
+        left.pathSegments.last != right.pathSegments.last) return false;
+    final oldRoute = source.pathSegments;
+    final newRoute = confirmed.source.pathSegments;
+    return oldRoute.length >= 4 &&
+        oldRoute.length == newRoute.length &&
+        oldRoute.indexed.every((entry) => entry.$2 == newRoute[entry.$1]);
+  }
+
   static List<CardTokenReference> _mergeTokenDetails(
     List<CardTokenReference> old,
     List<CardTokenReference> fresh,
@@ -455,7 +475,9 @@ class MesaCardArt {
     final map = {for (final token in fresh) token.id: token};
     final next = [
       for (final token in old)
-        if (!token.hasDetails && map[token.id]?.hasDetails == true)
+        if (!token.hasDetails && map[token.id]?.hasDetails == true &&
+            map[token.id]!.name == token.name &&
+            map[token.id]!.type == token.type)
           map[token.id]!
         else
           token,

@@ -86,4 +86,48 @@ void main() {
     expect(calls, 1);
   });
 
+  test('invalid token component and mixed component snapshots stay unknown', () {
+    expect(card([{'id': tokenId}]).tokenReferences, isNull);
+    expect(card([{'component': 1}]).tokenReferences, isNull);
+    expect(card([relation(tokenId), {'component': 'unexpected'}]).tokenReferences, isNull);
+    expect(card([relation(tokenId, component: 'combo_piece')]).tokenReferences, isEmpty);
+    expect(card([relation(tokenId), {...relation(tokenId), 'name': 'Outro'}]).tokenReferences, isNull);
+  });
+
+  test('exact token relation cannot cross language or printing identity', () {
+    final legacy = sample();
+    final confirmed = card([relation(tokenId)]);
+    expect(legacy.withCatalogAnalysis(confirmed).tokenReferences!.single.id, tokenId);
+    final differentImage = MesaCardArt.fromJson({
+      ...confirmed.toJson(),
+      'image': 'https://cards.scryfall.io/art_crop/front/a/b/$otherId.jpg',
+    })!;
+    expect(legacy.withCatalogAnalysis(differentImage).tokenReferences, isNull);
+    final differentLanguage = MesaCardArt.fromJson({
+      ...confirmed.toJson(),
+      'source': 'https://scryfall.com/card/abc/1/pt/carta',
+    })!;
+    expect(legacy.withCatalogAnalysis(differentLanguage).tokenReferences, isNull);
+  });
+
+  test('collection cooldown waits once locally without bypassing provider limit', () async {
+    var calls = 0;
+    var now = DateTime.utc(2026, 12, 28);
+    final catalog = DeckImportCatalog(
+      now: () => now,
+      delay: (duration) async { now = now.add(duration); },
+      post: (uri, headers, body) async {
+        calls++;
+        if (calls == 1) {
+          return http.Response('{"object":"list","data":[],"not_found":[]}', 200);
+        }
+        return http.Response('', 429, headers: {'retry-after': '120'});
+      },
+    );
+    expect(await catalog.tokenDetails([tokenId]), isEmpty);
+    await expectLater(catalog.tokenDetails([tokenId]), throwsFormatException);
+    await expectLater(catalog.tokenDetails([tokenId]), throwsFormatException);
+    expect(calls, 2);
+  });
+
 }

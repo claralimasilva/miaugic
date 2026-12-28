@@ -313,6 +313,7 @@ class DeckImportCatalog {
   final DateTime Function() _now;
   final Future<void> Function(Duration) _delay;
   DateTime? _retryAfter;
+  DateTime? _nextCollectionAt;
   bool _busy = false;
   bool _rateBlocked = false;
 
@@ -428,7 +429,8 @@ class DeckImportCatalog {
     try {
       await _delay(const Duration(milliseconds: 550));
       if (stillCurrent?.call() == false) return const {};
-      if (_rateBlocked || (_retryAfter?.isAfter(_now()) ?? false)) {
+      if (_rateBlocked || (_retryAfter?.isAfter(_now()) ?? false) ||
+          (_nextCollectionAt?.isAfter(_now()) ?? false)) {
         throw const FormatException('Aguarde antes de consultar novamente.');
       }
       final response = await _post(
@@ -475,6 +477,7 @@ class DeckImportCatalog {
       return result;
     } finally {
       _busy = false;
+      _nextCollectionAt = _now().add(const Duration(milliseconds: 550));
     }
   }
 
@@ -482,7 +485,8 @@ class DeckImportCatalog {
     DeckImportList input, {
     bool Function()? stillCurrent,
   }) async {
-    if (_busy || _rateBlocked || (_retryAfter?.isAfter(_now()) ?? false)) {
+    if (_busy || _rateBlocked || (_retryAfter?.isAfter(_now()) ?? false) ||
+        (_nextCollectionAt?.isAfter(_now()) ?? false)) {
       throw const FormatException('Aguarde antes de consultar novamente.');
     }
     _busy = true;
@@ -588,10 +592,7 @@ class DeckImportCatalog {
       return DeckImportReview(result);
     } finally {
       _busy = false;
-      final next = _now().add(const Duration(milliseconds: 550));
-      if (_retryAfter == null || _retryAfter!.isBefore(next)) {
-        _retryAfter = next;
-      }
+      _nextCollectionAt = _now().add(const Duration(milliseconds: 550));
     }
   }
 
