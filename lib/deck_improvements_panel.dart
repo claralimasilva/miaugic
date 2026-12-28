@@ -443,7 +443,8 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
               onPressed: () => Navigator.pop(dialogContext, 'considering'),
               child: const Text('Guardar para avaliar'),
             ),
-          if (widget.onReplace != null && replacementCards(widget.deck, card).isNotEmpty)
+          if (widget.onReplace != null &&
+              replacementCards(widget.deck, card).isNotEmpty)
             OutlinedButton(
               onPressed: () => Navigator.pop(dialogContext, 'replace'),
               child: const Text('Escolher troca'),
@@ -692,7 +693,8 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                             ),
                         ],
                       ],
-                      if (widget.copyEdhrec != null || widget.openEdhrec != null) ...[
+                      if (widget.copyEdhrec != null ||
+                          widget.openEdhrec != null) ...[
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
@@ -711,7 +713,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                               ),
                           ],
                         ),
-                        const Text('Informe o comandante e cole a lista principal manualmente. O aplicativo não envia o deck ao EDHREC.'),
+                        const Text(
+                          'Informe o comandante e cole a lista principal manualmente. O aplicativo não envia o deck ao EDHREC.',
+                        ),
                       ],
                       if (_busy) const LinearProgressIndicator(),
                       if (_error != null) Text(_error!),

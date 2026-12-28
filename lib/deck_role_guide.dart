@@ -53,14 +53,19 @@ Future<void> showDeckRoleGuide(BuildContext context) => showDialog<void>(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(deckAnalysisRoleLabel(role), style: Theme.of(dialogContext).textTheme.titleSmall),
+                Text(
+                  deckAnalysisRoleLabel(role),
+                  style: Theme.of(dialogContext).textTheme.titleSmall,
+                ),
                 Text(deckRoleRuleDescriptions[role]!),
                 if (!cardFunctionalRoleKeys.contains(role))
                   const Text('Apenas exibição automática.'),
               ],
             ),
           ),
-        const Text('Estas são aproximações por texto, não prova de sinergia nem validação da legalidade do deck.'),
+        const Text(
+          'Estas são aproximações por texto, não prova de sinergia nem validação da legalidade do deck.',
+        ),
       ],
     ),
     actions: [

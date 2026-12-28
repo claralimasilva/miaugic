@@ -365,9 +365,17 @@ void main() {
     expect(grown.commanderRowId, full.commanderRowId);
     expect(grown.sideboard.single.toJson(), full.sideboard.single.toJson());
     final draft = _fixture(mainCopies: 98);
-    final exactly = applyDeckCardAddition(draft, candidate, requireMissing: true);
+    final exactly = applyDeckCardAddition(
+      draft,
+      candidate,
+      requireMissing: true,
+    );
     expect(exactly.count, 100);
-    expect(DeckLibrary.decode(DeckLibrary.encode([draft, grown])).map((d) => d.count), [99, 101]);
+    expect(
+      DeckLibrary.decode(DeckLibrary.encode([draft, grown]))
+          .map((d) => d.count),
+      [99, 101],
+    );
     expect(
       () => applyDeckCardAddition(
         full,
@@ -416,15 +424,24 @@ void main() {
     expect(full.cards.last.quantity, 99);
   });
 
-  testWidgets('Commander size warning is advisory for 99 and 101 cards', (tester) async {
+  testWidgets('Commander size warning is advisory for 99 and 101 cards', (
+    tester,
+  ) async {
     for (final count in [99, 100, 101]) {
       final deck = _fixture(mainCopies: count - 1);
-      await tester.pumpWidget(MaterialApp(
-        key: ValueKey(count),
-        home: Scaffold(body: SingleChildScrollView(child: DeckAnalysisPanel(deck: deck))),
-      ));
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(count),
+          home: Scaffold(
+            body: SingleChildScrollView(child: DeckAnalysisPanel(deck: deck)),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('deck-commander-size-warning')), count == 100 ? findsNothing : findsOneWidget);
+      expect(
+        find.byKey(const Key('deck-commander-size-warning')),
+        count == 100 ? findsNothing : findsOneWidget,
+      );
     }
   });
 

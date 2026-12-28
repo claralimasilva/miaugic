@@ -672,11 +672,15 @@ class MesaArtSearch {
   MesaArtSearch({
     Future<http.Response> Function(Uri, Map<String, String>)? get,
     DateTime Function()? now,
+    Future<void> Function(Duration)? delay,
   }) : _get = get ?? _fetch,
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _delay = delay ?? ((duration) => Future<void>.delayed(duration));
 
   final Future<http.Response> Function(Uri, Map<String, String>) _get;
   final DateTime Function() _now;
+  final Future<void> Function(Duration) _delay;
+  static const _searchInterval = Duration(milliseconds: 550);
   final _cache = <String, ({DateTime at, List<MesaCardArt> cards})>{};
   Future<List<MesaCardArt>>? _pending;
   bool _improvementPending = false;
@@ -754,7 +758,7 @@ class MesaArtSearch {
     }
     if (_pending != null ||
         _improvementPending ||
-        (_nextRequest?.isAfter(now) ?? false)) {
+        (_nextRequest?.difference(now) ?? Duration.zero) > _searchInterval) {
       return const [];
     }
     final future = _autocomplete(name, stillCurrent: stillCurrent);
@@ -774,10 +778,33 @@ class MesaArtSearch {
     }
   }
 
+  Uri _portugueseSearch(
+    String name, {
+    bool catalog = true,
+  }) => Uri.https('api.scryfall.com', '/cards/search', {
+    'q': '"$name" lang:pt${catalog ? '' : ' (is:commander OR t:planeswalker)'}',
+    'unique': 'cards',
+    'include_multilingual': 'true',
+  });
+
   Future<List<String>> _autocomplete(
     String name, {
     bool Function()? stillCurrent,
   }) async {
+    final deadline = _nextRequest;
+    final delay = deadline?.difference(_now()) ?? Duration.zero;
+    if (delay > _searchInterval) return const [];
+    if (delay > Duration.zero) {
+      await _delay(delay);
+      if (stillCurrent?.call() == false ||
+          _pending != null ||
+          _improvementPending ||
+          (_nextRequest != deadline &&
+              (_nextRequest?.isAfter(_now()) ?? false))) {
+        return const [];
+      }
+    }
+    _nextRequest = _now().add(_searchInterval);
     final uri = Uri.https('api.scryfall.com', '/cards/autocomplete', {
       'q': name,
     });
@@ -805,14 +832,15 @@ class MesaArtSearch {
             .take(5),
       );
       final key = name.toLowerCase();
-      if (name.runes.length < 4 ||
+      if ((name.runes.length < 4 && english.isNotEmpty) ||
           english.any((match) => match.toLowerCase().startsWith(key)) ||
           name.contains(RegExp(r'["\\]')) ||
           stillCurrent?.call() == false) {
         return english;
       }
-      // Autocomplete uses English names; check one exact printed PT name.
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      // Autocomplete may miss Portuguese names. The official search API
+      // supports a quoted name in a specified printed language.
+      await _delay(_searchInterval);
       if (stillCurrent?.call() == false ||
           _pending != null ||
           _improvementPending ||
@@ -820,20 +848,22 @@ class MesaArtSearch {
         return english;
       }
       try {
+        _nextRequest = _now().add(_searchInterval);
         final portuguese = await _search(
-          Uri.https('api.scryfall.com', '/cards/search', {
-            'q': '!"$name" lang:pt',
-            'unique': 'cards',
-          }),
+          _portugueseSearch(name),
           exactName: name,
+          requiredLanguage: 'pt',
           timeout: const Duration(seconds: 5),
         );
-        final exact = <String, String>{
+        final translated = <String, String>{
           for (final card in portuguese)
-            if (card.name.toLowerCase() == key) card.catalogName: card.name,
+            if (card.name.toLowerCase().contains(key))
+              card.catalogName: card.name,
         };
-        if (exact.length == 1 && stillCurrent?.call() != false) {
-          return List<String>.unmodifiable([exact.values.single]);
+        if (translated.isNotEmpty && stillCurrent?.call() != false) {
+          return List<String>.unmodifiable(
+            [...translated.values, ...english].toSet().take(5),
+          );
         }
       } catch (_) {
         // Preserve normal suggestions if the localized catalog is unavailable.
@@ -924,49 +954,84 @@ class MesaArtSearch {
       if (_pendingKey == key) return pending;
       throw const MesaArtSearchProblem('Já há uma busca em andamento.');
     }
-    if (_nextRequest case final next? when now.isBefore(next)) {
-      final wait = math.max(
-        1,
-        (next.difference(now).inMilliseconds / 1000).ceil(),
-      );
-      throw MesaArtSearchProblem('Aguarde $wait s antes de buscar novamente.');
-    }
-
-    final catalogName = catalog
-        ? _localizedNames[name.toLowerCase()]?.canonical ?? name
-        : name;
-    final safeName = catalogName.replaceAll(RegExp(r'["\\]'), ' ');
-    final uri = Uri.https('api.scryfall.com', '/cards/search', {
-      'q': catalog
-          ? 'name:"$safeName" (lang:pt OR lang:en)'
-          : 'name:"$name" (is:commander OR t:planeswalker) lang:any',
-      'unique': printingOracleId == null ? 'cards' : 'prints',
-    });
-    _nextRequest = now.add(const Duration(milliseconds: 150));
+    // Reserve this manual operation while waiting for an in-flight suggestion.
+    // Its response can set a longer Retry-After; never use a stale deadline.
+    final suggestion = _suggesting.values.firstOrNull;
     final future = () async {
+      if (suggestion != null) {
+        try {
+          await suggestion;
+        } catch (_) {
+          // The suggestion's cooldown (including 429) is checked below.
+        }
+      }
+      final requestNow = _now();
+      final waitUntil = _nextRequest;
+      final initialWait = waitUntil != null && requestNow.isBefore(waitUntil)
+          ? waitUntil.difference(requestNow)
+          : Duration.zero;
+      if (initialWait > _searchInterval) {
+        final wait = math.max(1, (initialWait.inMilliseconds / 1000).ceil());
+        throw MesaArtSearchProblem(
+          'Aguarde $wait s antes de buscar novamente.',
+        );
+      }
+
+      final catalogName = catalog
+          ? _localizedNames[name.toLowerCase()]?.canonical ?? name
+          : name;
+      final safeName = catalogName.replaceAll(RegExp(r'["\\]'), ' ');
+      final uri = Uri.https('api.scryfall.com', '/cards/search', {
+        'q': catalog
+            ? 'name:"$safeName" (lang:pt OR lang:en)'
+            : 'name:"$name" (is:commander OR t:planeswalker) lang:any',
+        'unique': printingOracleId == null ? 'cards' : 'prints',
+        if (catalog) 'include_multilingual': 'true',
+      });
+      // A clicked Portuguese suggestion may follow a recent search. Wait only
+      // for the normal short interval, not a server Retry-After.
+      if (initialWait > Duration.zero) {
+        await _delay(initialWait);
+        if (_nextRequest != waitUntil &&
+            (_nextRequest?.isAfter(_now()) ?? false)) {
+          throw const MesaArtSearchProblem(
+            'Aguarde antes de buscar novamente.',
+          );
+        }
+      }
+      _nextRequest = _now().add(_searchInterval);
       final first = await _search(
         uri,
         exactName: catalog ? name : null,
         retainOracle: retainOracle,
         printingOracleId: printingOracleId,
       );
-      if (printingOracleId != null ||
-          !catalog ||
-          first.isNotEmpty ||
-          catalogName != name) {
-        return first;
-      }
+      if (printingOracleId != null || first.isNotEmpty) return first;
 
-      // A manual miss can be retried once with the Portuguese-only syntax.
-      // Keep the Scryfall interval and never bypass an active Retry-After.
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      // One bounded Portuguese lookup, including multilingual printings.
+      // Never send another request after a rate limit or network error.
+      await _delay(_searchInterval);
       if (_nextRequest?.isAfter(_now()) ?? false) return first;
-      final portuguese = Uri.https('api.scryfall.com', '/cards/search', {
-        'q': 'name:"$safeName" lang:pt',
-        'unique': 'cards',
-      });
-      _nextRequest = _now().add(const Duration(milliseconds: 150));
-      return _search(portuguese, exactName: name, retainOracle: retainOracle);
+      _nextRequest = _now().add(_searchInterval);
+      final translated = await _search(
+        _portugueseSearch(name, catalog: catalog),
+        exactName: catalog ? name : null,
+        retainOracle: retainOracle,
+        requiredLanguage: 'pt',
+      );
+      if (translated.isNotEmpty || !catalog) return translated;
+
+      // A fuzzy named match is a manual search candidate, not an import
+      // confirmation or a printing match. It is never auto-added.
+      await _delay(_searchInterval);
+      if (_nextRequest?.isAfter(_now()) ?? false) return translated;
+      _nextRequest = _now().add(_searchInterval);
+      return _search(
+        Uri.https('api.scryfall.com', '/cards/named', {'fuzzy': name}),
+        exactName: name,
+        retainOracle: retainOracle,
+        namedCandidate: true,
+      );
     }();
     _pending = future;
     _pendingKey = key;
@@ -1041,7 +1106,7 @@ class MesaArtSearch {
       'unique': 'cards',
       'order': 'edhrec',
     });
-    _nextRequest = now.add(const Duration(milliseconds: 150));
+    _nextRequest = now.add(_searchInterval);
     Set<String> words(MesaCardArt card) {
       final meta = card.oracleMetadata;
       final text = [meta?.text ?? '', ...?meta?.faces].join(' ').toLowerCase();
@@ -1156,7 +1221,7 @@ class MesaArtSearch {
       'page': '$page',
     });
     _improvementPending = true;
-    _nextRequest = now.add(const Duration(milliseconds: 150));
+    _nextRequest = now.add(_searchInterval);
     try {
       final response = await _get(uri, const {
         'User-Agent': 'Miaugic/0.1 (Magic life counter; github.com/claralimasilva/miaugic)',
@@ -1259,6 +1324,8 @@ class MesaArtSearch {
     String? exactName,
     bool retainOracle = false,
     String? printingOracleId,
+    String? requiredLanguage,
+    bool namedCandidate = false,
     Duration timeout = const Duration(seconds: 12),
   }) async {
     final response = await _get(uri, const {
@@ -1279,70 +1346,86 @@ class MesaArtSearch {
         'Não foi possível consultar o Scryfall.',
       );
     }
+    if (response.bodyBytes.length > 2 * 1024 * 1024) {
+      throw const MesaArtSearchProblem('Resposta do catálogo muito grande.');
+    }
     final json = jsonDecode(utf8.decode(response.bodyBytes));
-    if (json case {'object': 'list', 'data': final List rows}) {
-      final result = <MesaCardArt>[];
-      final exact = <MesaCardArt>[];
-      final editions = <Uri>{};
-      final match = exactName?.toLowerCase();
-      for (final row in rows) {
-        if (row is! Map || row['scryfall_uri'] is! String) continue;
-        if (printingOracleId != null &&
-            _catalogUuid(row['oracle_id']) != printingOracleId) {
-          continue;
+    final List rows;
+    if (json is Map &&
+        !namedCandidate &&
+        json['object'] == 'list' &&
+        json['data'] is List) {
+      rows = json['data'] as List;
+    } else if (json is Map &&
+        namedCandidate &&
+        json['object'] == 'card' &&
+        _catalogUuid(json['oracle_id']) != null) {
+      rows = [json];
+    } else {
+      throw const MesaArtSearchProblem('Resposta inválida do Scryfall.');
+    }
+
+    final result = <MesaCardArt>[];
+    final exact = <MesaCardArt>[];
+    final editions = <Uri>{};
+    final match = exactName?.toLowerCase();
+    for (final row in rows) {
+      if (row is! Map || row['scryfall_uri'] is! String) continue;
+      if (requiredLanguage != null && row['lang'] != requiredLanguage) continue;
+      if (printingOracleId != null &&
+          _catalogUuid(row['oracle_id']) != printingOracleId) {
+        continue;
+      }
+      final faces = row['card_faces'];
+      final parts = row['image_uris'] is Map
+          ? <Object?>[row]
+          : faces is List
+          ? faces
+          : const [];
+      for (final part in parts) {
+        if (part is! Map || part['image_uris'] is! Map) continue;
+        final art = MesaCardArt.fromJson({
+          'name': row['lang'] == 'pt'
+              ? part['printed_name'] ??
+                    row['printed_name'] ??
+                    part['name'] ??
+                    row['name']
+              : part['name'] ?? row['name'],
+          'artist': part['artist'] ?? row['artist'],
+          'image': (part['image_uris'] as Map)['art_crop'],
+          if (exactName != null) ...{
+            'cardThumbnail': (part['image_uris'] as Map)['small'],
+            'cardPreview': (part['image_uris'] as Map)['normal'],
+          },
+          'source': row['scryfall_uri'],
+          'catalogName': row['name'],
+          if (exactName != null) 'editionName': row['set_name'],
+          if (exactName != null) 'oracleId': row['oracle_id'],
+          if (exactName != null) 'typeLine': row['type_line'],
+          if (retainOracle) 'oracleMetadata': row,
+          if (exactName != null) 'analysisMetadata': row,
+          if (retainOracle)
+            'commanderFacts': CardCommanderFacts.fromCatalog(row)?.toJson(),
+          'tokenReferences': CardTokenReference.catalogJson(row),
+        });
+        if (art == null) continue;
+        if (match != null && row['lang'] == 'pt') {
+          _rememberLocalizedName(art.name, art.catalogName);
         }
-        final faces = row['card_faces'];
-        final parts = row['image_uris'] is Map
-            ? <Object?>[row]
-            : faces is List
-            ? faces
-            : const [];
-        for (final part in parts) {
-          if (part is! Map || part['image_uris'] is! Map) continue;
-          final art = MesaCardArt.fromJson({
-            'name': row['lang'] == 'pt'
-                ? part['printed_name'] ??
-                      row['printed_name'] ??
-                      part['name'] ??
-                      row['name']
-                : part['name'] ?? row['name'],
-            'artist': part['artist'] ?? row['artist'],
-            'image': (part['image_uris'] as Map)['art_crop'],
-            if (exactName != null) ...{
-              'cardThumbnail': (part['image_uris'] as Map)['small'],
-              'cardPreview': (part['image_uris'] as Map)['normal'],
-            },
-            'source': row['scryfall_uri'],
-            'catalogName': row['name'],
-            if (exactName != null) 'editionName': row['set_name'],
-            if (exactName != null) 'oracleId': row['oracle_id'],
-            if (exactName != null) 'typeLine': row['type_line'],
-            if (retainOracle) 'oracleMetadata': row,
-            if (exactName != null) 'analysisMetadata': row,
-            if (retainOracle)
-              'commanderFacts': CardCommanderFacts.fromCatalog(row)?.toJson(),
-            'tokenReferences': CardTokenReference.catalogJson(row),
-          });
-          if (art == null) continue;
-          if (match != null && row['lang'] == 'pt') {
-            _rememberLocalizedName(art.name, art.catalogName);
-          }
-          if (match == null) {
+        if (match == null) {
+          result.add(art);
+          if (result.length == 8) return List.unmodifiable(result);
+        } else if (editions.add(art.source)) {
+          if (art.name.toLowerCase() == match ||
+              art.catalogName.toLowerCase() == match) {
+            exact.add(art);
+          } else if (result.length < 8) {
             result.add(art);
-            if (result.length == 8) return List.unmodifiable(result);
-          } else if (editions.add(art.source)) {
-            if (art.name.toLowerCase() == match ||
-                art.catalogName.toLowerCase() == match) {
-              exact.add(art);
-            } else if (result.length < 8) {
-              result.add(art);
-            }
           }
         }
       }
-      return List.unmodifiable([...exact, ...result].take(8));
     }
-    throw const MesaArtSearchProblem('Resposta inválida do Scryfall.');
+    return List.unmodifiable([...exact, ...result].take(8));
   }
 }
 

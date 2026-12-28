@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:miau_sdk/miau_sdk.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_update.dart';
@@ -11,6 +10,7 @@ import 'cards_page.dart';
 import 'decks_page.dart';
 import 'mesa_card_art.dart';
 import 'mesa_page.dart';
+import 'miaugic_theme.dart';
 import 'rules_page.dart';
 
 final _officialRules = Uri.https('magic.wizards.com', '/en/rules');
@@ -42,8 +42,8 @@ class _MiaugicAppState extends State<MiaugicApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Miaugic',
     debugShowCheckedModeBanner: false,
-    theme: miauTheme(Brightness.light, palette: MiauPalette.original),
-    darkTheme: miauTheme(Brightness.dark, palette: MiauPalette.original),
+    theme: miaugicTheme(Brightness.light),
+    darkTheme: miaugicTheme(Brightness.dark),
     themeMode: _mode,
     supportedLocales: const [Locale('pt', 'BR'), Locale('en')],
     locale: const Locale('pt', 'BR'),

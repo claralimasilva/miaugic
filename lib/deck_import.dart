@@ -259,11 +259,7 @@ void _markImportConflicts(List<DeckImportResolved> result) {
         rows.fold<int>(0, (sum, row) => sum + row.line.quantity) > 999) {
       for (final index in indexes) {
         final row = result[index];
-        result[index] = DeckImportResolved(
-          row.line,
-          row.card,
-          _importConflict,
-        );
+        result[index] = DeckImportResolved(row.line, row.card, _importConflict);
       }
     }
   }
@@ -288,12 +284,15 @@ class DeckImportReview {
   /// Explicit resolution may choose another printing or a corrected name.
   /// The original quantity and section always remain unchanged.
   DeckImportReview chooseCandidate(int index, MesaCardArt candidate) {
-    if (index < 0 || index >= rows.length ||
-        rows[index].card != null || candidate.oracleId == null) {
+    if (index < 0 ||
+        index >= rows.length ||
+        rows[index].card != null ||
+        candidate.oracleId == null) {
       throw const FormatException('Seleção inválida.');
     }
     final path = candidate.source.pathSegments;
-    if (path.length < 4 || path[0] != 'card' ||
+    if (path.length < 4 ||
+        path[0] != 'card' ||
         !RegExp(r'^[a-z0-9]{2,8}$').hasMatch(path[1]) ||
         !RegExp(r'^[a-zA-Z0-9]{1,20}$').hasMatch(path[2])) {
       throw const FormatException('Edição não confirmada.');
@@ -308,8 +307,9 @@ class DeckImportReview {
   /// and confirmed. Never omit an unresolved commander implicitly.
   DeckImportReview? get resolvedOnly {
     if (complete || unresolved.any((row) => row.line.commander)) return null;
-    final confirmed = rows.where((row) =>
-        row.card != null && row.problem == null).toList();
+    final confirmed = rows
+        .where((row) => row.card != null && row.problem == null)
+        .toList();
     if (!confirmed.any((row) => !row.line.sideboard && !row.line.considering)) {
       return null;
     }
@@ -618,8 +618,7 @@ class DeckImportCatalog {
     // the full merged list below, including commander and edition conflicts.
     final reusable = <int, DeckImportResolved>{
       for (final row in previous?.rows ?? const <DeckImportResolved>[])
-        if (row.card != null && row.problem == null)
-          row.line.lineNumber: row,
+        if (row.card != null && row.problem == null) row.line.lineNumber: row,
     };
     final confirmed = <int, DeckImportResolved>{};
     final result = <DeckImportResolved>[];
@@ -627,7 +626,8 @@ class DeckImportCatalog {
     for (final line in input.lines) {
       final key = _identifierKey(line.identifier);
       final old = reusable[line.lineNumber];
-      if (old != null && _identifierKey(old.line.identifier) == key &&
+      if (old != null &&
+          _identifierKey(old.line.identifier) == key &&
           _normalized(old.line.name) == _normalized(line.name) &&
           old.line.commander == line.commander &&
           old.line.sideboard == line.sideboard &&
@@ -775,8 +775,11 @@ class DeckImportCatalog {
           for (final line in input.lines)
             DeckImportResolved(
               line,
-              confirmed[line.lineNumber]?.card ?? resolved[_identifierKey(line.identifier)]?.card,
-              confirmed.containsKey(line.lineNumber) ? null : resolved[_identifierKey(line.identifier)]?.problem,
+              confirmed[line.lineNumber]?.card ??
+                  resolved[_identifierKey(line.identifier)]?.card,
+              confirmed.containsKey(line.lineNumber)
+                  ? null
+                  : resolved[_identifierKey(line.identifier)]?.problem,
             ),
         ]);
       _markImportConflicts(result);
