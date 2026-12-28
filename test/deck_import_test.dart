@@ -358,56 +358,66 @@ void main() {
     },
   );
 
-  test('localized unresolved item never discards other confirmed rows', () async {
-    final requests = <String>[];
-    final catalog = DeckImportCatalog(
-      delay: (_) async {},
-      post: (_, _, body) async {
-        requests.add('collection');
-        return reply([
-          fakeCard('Carta 1', 1),
-          fakeCard('Gisa, Glorious Resurrector', 2),
-          fakeCard("Witch's Cottage", 3),
-        ]);
-      },
-      getNamed: (uri, _) async {
-        requests.add(uri.queryParameters['exact']!);
-        return http.Response.bytes(
-          utf8.encode(jsonEncode({
-            ...fakeCard('Gisa, Glorious Resurrector', 2),
-            'printed_name': 'Gisa, Ressuscitadora Gloriosa',
-          })),
-          200,
-        );
-      },
-    );
-    final review = await catalog.resolve(DeckImportList.parse(
-      '1 Carta 1\n1 Gisa, Ressuscitadora Gloriosa\n1 Witch’s Cottage',
-    ));
-    expect(requests, ['collection', 'Gisa, Ressuscitadora Gloriosa']);
-    expect(review.complete, isTrue);
-    expect(review.newDeck('Localizado').count, 3);
-  });
+  test(
+    'localized unresolved item never discards other confirmed rows',
+    () async {
+      final requests = <String>[];
+      final catalog = DeckImportCatalog(
+        delay: (_) async {},
+        post: (_, _, body) async {
+          requests.add('collection');
+          return reply([
+            fakeCard('Carta 1', 1),
+            fakeCard('Gisa, Glorious Resurrector', 2),
+            fakeCard("Witch's Cottage", 3),
+          ]);
+        },
+        getNamed: (uri, _) async {
+          requests.add(uri.queryParameters['exact']!);
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                ...fakeCard('Gisa, Glorious Resurrector', 2),
+                'printed_name': 'Gisa, Ressuscitadora Gloriosa',
+              }),
+            ),
+            200,
+          );
+        },
+      );
+      final review = await catalog.resolve(
+        DeckImportList.parse(
+          '1 Carta 1\n1 Gisa, Ressuscitadora Gloriosa\n1 Witch’s Cottage',
+        ),
+      );
+      expect(requests, ['collection', 'Gisa, Ressuscitadora Gloriosa']);
+      expect(review.complete, isTrue);
+      expect(review.newDeck('Localizado').count, 3);
+    },
+  );
 
-  test('collection coalesces aliases and omits not_found without losing matches', () async {
-    final review = await DeckImportCatalog(
-      post: (_, _, _) async => http.Response.bytes(
-        utf8.encode(jsonEncode({
-          'object': 'list',
-          'data': [
-            {...fakeCard('Carta 1', 1), 'printed_name': 'Carta Um'},
-            fakeCard('Carta 2', 2),
-          ],
-        })),
-        200,
-      ),
-    ).resolve(DeckImportList.parse(
-      '1 Carta 1\n1 Carta Um\n1 Carta 2',
-    ));
-    expect(review.complete, isTrue);
-    expect(review.newDeck('Alias').count, 3);
-    expect(review.newDeck('Alias').cards.length, 2);
-  });
+  test(
+    'collection coalesces aliases and omits not_found without losing matches',
+    () async {
+      final review = await DeckImportCatalog(
+        post: (_, _, _) async => http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'object': 'list',
+              'data': [
+                {...fakeCard('Carta 1', 1), 'printed_name': 'Carta Um'},
+                fakeCard('Carta 2', 2),
+              ],
+            }),
+          ),
+          200,
+        ),
+      ).resolve(DeckImportList.parse('1 Carta 1\n1 Carta Um\n1 Carta 2'));
+      expect(review.complete, isTrue);
+      expect(review.newDeck('Alias').count, 3);
+      expect(review.newDeck('Alias').cards.length, 2);
+    },
+  );
 
   test('retry only unresolved names and retain successful batch', () async {
     var now = DateTime.utc(2026, 12, 27);
@@ -421,7 +431,9 @@ void main() {
         if (calls == 1) {
           return reply([resolveFake(items.first)], missing: [items.last]);
         }
-        expect(items, [{'name': 'Carta 2'}]);
+        expect(items, [
+          {'name': 'Carta 2'},
+        ]);
         return reply([resolveFake(items.single)]);
       },
     );
@@ -435,35 +447,38 @@ void main() {
     expect(calls, 2);
   });
 
-  test('bounded named fallback visits sixth unresolved row on next consult', () async {
-    var now = DateTime.utc(2026, 12, 27);
-    final attempts = <String>[];
-    final catalog = DeckImportCatalog(
-      now: () => now,
-      delay: (_) async {},
-      post: (_, _, body) async => reply([], missing: identifiers(body)),
-      getNamed: (uri, _) async {
-        final name = uri.queryParameters['exact']!;
-        attempts.add(name);
-        if (name != 'Carta 6') return http.Response('', 404);
-        return http.Response.bytes(
-          utf8.encode(jsonEncode(fakeCard(name, 6))),
-          200,
-        );
-      },
-    );
-    final input = DeckImportList.parse(
-      [for (var i = 1; i <= 6; i++) '1 Carta $i'].join('\n'),
-    );
-    final first = await catalog.resolve(input);
-    expect(attempts, [for (var i = 1; i <= 5; i++) 'Carta $i']);
-    expect(first.complete, isFalse);
-    now = now.add(const Duration(seconds: 1));
-    final second = await catalog.resolve(input, previous: first);
-    expect(attempts, [for (var i = 1; i <= 6; i++) 'Carta $i']);
-    expect(second.rows.last.card?.name, 'Carta 6');
-    expect(second.complete, isFalse);
-  });
+  test(
+    'bounded named fallback visits sixth unresolved row on next consult',
+    () async {
+      var now = DateTime.utc(2026, 12, 27);
+      final attempts = <String>[];
+      final catalog = DeckImportCatalog(
+        now: () => now,
+        delay: (_) async {},
+        post: (_, _, body) async => reply([], missing: identifiers(body)),
+        getNamed: (uri, _) async {
+          final name = uri.queryParameters['exact']!;
+          attempts.add(name);
+          if (name != 'Carta 6') return http.Response('', 404);
+          return http.Response.bytes(
+            utf8.encode(jsonEncode(fakeCard(name, 6))),
+            200,
+          );
+        },
+      );
+      final input = DeckImportList.parse(
+        [for (var i = 1; i <= 6; i++) '1 Carta $i'].join('\n'),
+      );
+      final first = await catalog.resolve(input);
+      expect(attempts, [for (var i = 1; i <= 5; i++) 'Carta $i']);
+      expect(first.complete, isFalse);
+      now = now.add(const Duration(seconds: 1));
+      final second = await catalog.resolve(input, previous: first);
+      expect(attempts, [for (var i = 1; i <= 6; i++) 'Carta $i']);
+      expect(second.rows.last.card?.name, 'Carta 6');
+      expect(second.complete, isFalse);
+    },
+  );
 
   test('fallback cannot accept a different unconfirmed name', () async {
     final catalog = DeckImportCatalog(

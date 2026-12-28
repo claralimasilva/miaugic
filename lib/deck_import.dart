@@ -8,8 +8,11 @@ import 'card_commander_facts.dart';
 import 'deck_library.dart';
 import 'mesa_card_art.dart';
 
-String _normalized(String value) =>
-    value.trim().replaceAll('’', "'").replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+String _normalized(String value) => value
+    .trim()
+    .replaceAll('’', "'")
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .toLowerCase();
 
 class DeckImportLine {
   const DeckImportLine({
@@ -667,11 +670,14 @@ class DeckImportCatalog {
               break;
             }
             final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-            final matched = _matchBatch([row.line], {
-              'object': 'list',
-              'data': [decoded],
-              'not_found': <Object>[],
-            }).single;
+            final matched = _matchBatch(
+              [row.line],
+              {
+                'object': 'list',
+                'data': [decoded],
+                'not_found': <Object>[],
+              },
+            ).single;
             if (matched.card != null) result[index] = matched;
           } catch (_) {
             if (stillCurrent?.call() == false) {
