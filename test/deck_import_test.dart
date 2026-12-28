@@ -435,6 +435,36 @@ void main() {
     expect(calls, 2);
   });
 
+  test('bounded named fallback visits sixth unresolved row on next consult', () async {
+    var now = DateTime.utc(2026, 12, 27);
+    final attempts = <String>[];
+    final catalog = DeckImportCatalog(
+      now: () => now,
+      delay: (_) async {},
+      post: (_, _, body) async => reply([], missing: identifiers(body)),
+      getNamed: (uri, _) async {
+        final name = uri.queryParameters['exact']!;
+        attempts.add(name);
+        if (name != 'Carta 6') return http.Response('', 404);
+        return http.Response.bytes(
+          utf8.encode(jsonEncode(fakeCard(name, 6))),
+          200,
+        );
+      },
+    );
+    final input = DeckImportList.parse(
+      [for (var i = 1; i <= 6; i++) '1 Carta $i'].join('\n'),
+    );
+    final first = await catalog.resolve(input);
+    expect(attempts, [for (var i = 1; i <= 5; i++) 'Carta $i']);
+    expect(first.complete, isFalse);
+    now = now.add(const Duration(seconds: 1));
+    final second = await catalog.resolve(input, previous: first);
+    expect(attempts, [for (var i = 1; i <= 6; i++) 'Carta $i']);
+    expect(second.rows.last.card?.name, 'Carta 6');
+    expect(second.complete, isFalse);
+  });
+
   test('fallback cannot accept a different unconfirmed name', () async {
     final catalog = DeckImportCatalog(
       delay: (_) async {},

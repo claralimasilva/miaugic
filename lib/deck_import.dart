@@ -227,9 +227,13 @@ class DeckImportResolved {
 }
 
 class DeckImportReview {
-  DeckImportReview(List<DeckImportResolved> rows)
-    : rows = List.unmodifiable(rows);
+  DeckImportReview(
+    List<DeckImportResolved> rows, {
+    Set<String> namedAttempted = const {},
+  }) : rows = List.unmodifiable(rows),
+       _namedAttempted = Set.unmodifiable(namedAttempted);
   final List<DeckImportResolved> rows;
+  final Set<String> _namedAttempted;
   bool get complete =>
       rows.isNotEmpty &&
       rows.every((row) => row.card != null && row.problem == null);
@@ -553,6 +557,7 @@ class DeckImportCatalog {
     }
     final pending = unique.values.toList();
     var interrupted = false;
+    final namedAttempted = <String>{...?previous?._namedAttempted};
     try {
       for (var offset = 0; offset < pending.length; offset += 75) {
         if (offset != 0) await _delay(const Duration(milliseconds: 550));
@@ -612,16 +617,30 @@ class DeckImportCatalog {
       // accept it only if the returned printed or canonical name proves it.
       final getNamed = _getNamed;
       if (!interrupted && getNamed != null) {
+        final eligibleKeys = {
+          for (final row in result)
+            if (row.card == null && row.line.collector == null)
+              _identifierKey(row.line.identifier),
+        };
+        namedAttempted.retainAll(eligibleKeys);
+        // Complete one pass over unresolved names before revisiting any.
+        // A permanent 404 on the first five cannot starve later names.
+        if (namedAttempted.containsAll(eligibleKeys)) {
+          namedAttempted.clear();
+        }
         var attempts = 0;
         for (var index = 0; index < result.length && attempts < 5; index++) {
           final row = result[index];
           if (row.card != null || row.line.collector != null) continue;
+          final key = _identifierKey(row.line.identifier);
+          if (namedAttempted.contains(key)) continue;
           attempts++;
           await _delay(const Duration(milliseconds: 550));
           if (stillCurrent?.call() == false) {
             throw const FormatException('Consulta encerrada.');
           }
           try {
+            namedAttempted.add(key);
             final response = await getNamed(
               Uri.https('api.scryfall.com', '/cards/named', {
                 'exact': row.line.name,
@@ -704,7 +723,7 @@ class DeckImportCatalog {
           }
         }
       }
-      return DeckImportReview(result);
+      return DeckImportReview(result, namedAttempted: namedAttempted);
     } finally {
       _busy = false;
       _nextCollectionAt = _now().add(const Duration(milliseconds: 550));
