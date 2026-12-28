@@ -310,7 +310,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       } catch (_) {
         error = 'Não foi possível reconhecer a foto. Digite o nome da carta.';
       }
-      if (!current() || (captured == null && error == null)) return;
+      if (!mounted || !current() || (captured == null && error == null)) return;
       final candidates = cardNameCandidates(captured ?? const []);
       final query = await showDialog<String>(
         context: context,

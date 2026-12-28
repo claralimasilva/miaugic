@@ -876,8 +876,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     MesaMatchResult result,
     Map<int, MesaResultEdit> edits,
   ) async {
-    if (_resultEditPending || _resultEditUncertain || edits.isEmpty)
+    if (_resultEditPending || _resultEditUncertain || edits.isEmpty) {
       return null;
+    }
     _resultEditPending = true;
     try {
       await _writes;
@@ -1212,8 +1213,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                           );
                           if (merged.added > 0 ||
                               merged.corrected > 0 ||
-                              _storageError)
+                              _storageError) {
                             _persist();
+                          }
                           await _writes;
                           if (_storageError) {
                             return 'Não consegui salvar no celular. A cópia na nuvem continua disponível.';

@@ -70,9 +70,9 @@ class DeckImprovementCache {
   final _entries = <String, _ImprovementSnapshot>{};
   final _pending = <String, Future<MesaImprovementPage>>{};
 
-  _ImprovementSnapshot? read(String id) => _entries[id];
+  _ImprovementSnapshot? _read(String id) => _entries[id];
 
-  void write(String id, _ImprovementSnapshot snapshot) {
+  void _write(String id, _ImprovementSnapshot snapshot) {
     _entries.remove(id);
     _entries[id] = snapshot;
     if (_entries.length > 8) _entries.remove(_entries.keys.first);
@@ -151,7 +151,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
   void initState() {
     super.initState();
     _commander = widget.deck.commander?.card;
-    final cached = widget.cache?.read(widget.deck.id);
+    final cached = widget.cache?._read(widget.deck.id);
     final sameDeck = cached?.fingerprint == _fingerprint;
     if (cached != null && sameDeck && cached.commander != null) {
       _commander = cached.commander;
@@ -188,7 +188,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     // A very long manually paginated result remains visible in this dialog,
     // but do not retain it indefinitely across decks.
     final retain = _loaded.length <= 1000;
-    widget.cache?.write(
+    widget.cache?._write(
       widget.deck.id,
       _ImprovementSnapshot(
         fingerprint: _fingerprint,

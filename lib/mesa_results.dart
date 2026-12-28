@@ -37,8 +37,9 @@ MesaResultDeckChoice? _readDeckChoice(Object? raw) {
   if (raw is! Map ||
       raw['id'] is! String ||
       !_validResultId.hasMatch(raw['id'] as String) ||
-      raw['label'] is! String)
+      raw['label'] is! String) {
     return null;
+  }
   final label = normalizeMesaDeckName(raw['label'] as String);
   return label == null ? null : (id: raw['id'] as String, label: label);
 }
@@ -275,8 +276,9 @@ class MesaMatchResults {
         corrected.playerNames.length != expected.playerNames.length ||
         corrected.playerNames.indexed.any(
           (entry) => entry.$2 != expected.playerNames[entry.$1],
-        ))
+        )) {
       return false;
+    }
     _items[index] = corrected;
     return true;
   }
