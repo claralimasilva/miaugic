@@ -107,7 +107,7 @@ void main() {
       '0 Carta 1',
       '1000 Carta 1',
       'Commander\n2 Carta 1',
-      'Commander\n1 Carta 1\n1 Carta 2',
+      'Commander\n1 Carta 1\n1 Carta 2\n1 Carta 3',
       'Commander\n1 Carta 1\nDeck\n1 Carta 1',
       '1 Carta 1 (ABC) 3 *F*',
       '1 Carta 1\nCompanion\n1 Carta 2',

@@ -93,8 +93,17 @@ class DeckRecommendationPlan {
   /// no safe filter for that role. Do not invent a search query for it.
   final Map<String, DeckFunctionCoverage> functions;
 
-  List<String>? get commanderColors =>
-      commander?.analysisMetadata?.colorIdentity;
+  List<String>? get commanderColors {
+    final primary = commander?.analysisMetadata?.colorIdentity;
+    if (deck.partnerRowId == null) return primary;
+    final partner = deck.commanders.where((row) => row.id == deck.partnerRowId)
+        .firstOrNull?.card.analysisMetadata?.colorIdentity;
+    if (primary == null || partner == null) return null;
+    return List.unmodifiable([
+      for (final color in ['W', 'U', 'B', 'R', 'G'])
+        if (primary.contains(color) || partner.contains(color)) color,
+    ]);
+  }
 
   bool get canSearch =>
       commander?.oracleId != null &&
@@ -217,11 +226,11 @@ DeckRecommendationPlan planDeckRecommendations(
   DeckFunctionCoverage coverage(bool? Function(DeckCard) evidence) =>
       DeckFunctionCoverage(
         main: _count(
-          deck.cards.where((entry) => entry.id != deck.commanderRowId),
+          deck.cards.where((entry) => !deck.commanderRowIds.contains(entry.id)),
           evidence,
         ),
         commander: _count(
-          deck.cards.where((entry) => entry.id == deck.commanderRowId),
+          deck.cards.where((entry) => deck.commanderRowIds.contains(entry.id)),
           evidence,
         ),
         reserve: _count(deck.sideboard, evidence),
@@ -239,10 +248,19 @@ DeckRecommendationPlan planDeckRecommendations(
   };
   final filtered = <DeckRecommendationCue>[];
   if (commander != null && row != null) {
-    final commanderRoles = rolesByRow[row] ?? estimatedRoles(commander);
-    for (final cue in commanderImprovementCues(commander)) {
+    final leaderCards = [
+      commander,
+      for (final leader in deck.commanders)
+        if (leader.id != row.id) leader.card,
+    ];
+    final commanderRoles = {
+      ...?(rolesByRow[row] ?? estimatedRoles(commander)),
+      for (final leader in deck.commanders)
+        if (leader.id != row.id) ...?rolesByRow[leader],
+    };
+    for (final cue in {for (final leader in leaderCards) ...commanderImprovementCues(leader)}) {
       final role = cue.role;
-      final provided = role != null && commanderRoles?.contains(role) == true;
+      final provided = role != null && commanderRoles.contains(role);
       filtered.add(
         DeckRecommendationCue(
           cue: cue,

@@ -1,0 +1,85 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:miaugic/deck_backup.dart';
+import 'package:miaugic/deck_commander_rules.dart';
+import 'package:miaugic/deck_import.dart';
+import 'package:miaugic/deck_library.dart';
+import 'package:miaugic/deck_analysis.dart';
+import 'package:miaugic/mesa_card_art.dart';
+
+MesaCardArt card(int index, String name, String type, String oracle, String keyword,
+    {String color = 'U', bool verified = true}) => MesaCardArt.fromJson({
+  'name': name,
+  'artist': 'Synthetic artist',
+  'image': 'https://cards.scryfall.io/art_crop/front/a/b/ab000000-0000-0000-0000-00000000000${index}.jpg',
+  'source': 'https://scryfall.com/card/syn/$index/card',
+  'oracleId': '00000000-0000-0000-0000-00000000000${index}',
+  'typeLine': type,
+  'oracleMetadata': {'oracle_text': oracle},
+  'analysisMetadata': {'cmc': 2, 'colors': [color], 'color_identity': [color]},
+  if (verified) 'commanderFacts': {'paperLegal': true, 'keywords': [keyword]},
+})!;
+
+void main() {
+  const legendary = 'Legendary Creature — Human';
+  final first = card(1, 'Primeiro', legendary, 'Partner', 'Partner');
+  final second = card(2, 'Segundo', legendary, 'Partner', 'Partner', color: 'R');
+
+  LocalDeck makePair() {
+    var deck = LocalDeck.create('Parceiros').changeCard(first, 1).changeCard(second, 1);
+    deck = deck.chooseCommander(deck.cards.first.id);
+    return deck.choosePartner(deck.cards.last.id);
+  }
+
+  test('pair is separate and color analysis aggregates exact commanders', () {
+    final pair = makePair();
+    expect(pair.count, 2);
+    expect(pair.commanders.map((row) => row.card.name), ['Primeiro', 'Segundo']);
+    expect(pair.commanderColorIdentity, ['U', 'R']);
+    expect(analyzeDeck(pair).commander.total, 2);
+    expect(analyzeDeck(pair).main.total, 0);
+    expect(pair.rename('Outro').partnerRowId, pair.partnerRowId);
+    expect(() => pair.removeRows({pair.partnerRowId!}), throwsFormatException);
+    expect(() => pair.changeCard(second, 1), throwsFormatException);
+    final serialized = DeckLibrary.encode([pair]);
+    expect(jsonDecode(serialized)['schema'], 7);
+    final restored = DeckLibrary.decode(serialized).single;
+    expect(restored.commanderRowIds, pair.commanderRowIds);
+    expect(restored.removeCommander(restored.commanderRowId!).commander?.card.name, 'Segundo');
+  });
+
+  test('legacy singular still round trips and incompatible pairs rejected', () {
+    final one = LocalDeck.create('Antigo').changeCard(first, 1);
+    final legacy = one.chooseCommander(one.cards.first.id);
+    expect(jsonDecode(DeckLibrary.encode([legacy]))['schema'], 1);
+    expect(DeckLibrary.decode(DeckLibrary.encode([legacy])).single.partnerRowId, isNull);
+    final unknown = card(3, 'Desconhecido', legendary, 'Partner', 'Partner', verified: false);
+    expect(validCommanderPair(first, unknown), isFalse);
+    final background = card(4, 'História', 'Legendary Enchantment — Background', '', 'None');
+    final adventurer = card(5, 'Aventureiro', legendary, 'Choose a Background', 'Choose a Background');
+    expect(validCommanderPair(first, background), isFalse);
+    expect(validCommanderPair(adventurer, background), isTrue);
+    final namedA = card(6, 'A', legendary, 'Partner with B', 'Partner');
+    final namedB = card(7, 'B', legendary, 'Partner with A', 'Partner');
+    expect(validCommanderPair(namedA, namedB), isTrue);
+    expect(validCommanderPair(namedA, first), isFalse);
+  });
+
+  test('TXT list and native JSON preserve boards and commander pair', () async {
+    var pair = makePair();
+    pair = pair.addConsidering(first).setNote(pair.commanderRowId!, 'Não perder');
+    final text = encodeDeckList(pair);
+    final rows = DeckImportList.parse(text).lines;
+    expect(rows.where((row) => row.commander).length, 2);
+    expect(rows.where((row) => row.considering).length, 1);
+    final backup = encodeDeckBackup([pair]);
+    final restored = await readDeckBackup('backup.json', Stream.value(utf8.encode(backup)));
+    expect(DeckLibrary.encode(restored), DeckLibrary.encode([pair]));
+    expect(restored.single.commander!.note, 'Não perder');
+    await expectLater(readDeckBackup('backup.json', Stream.value([0xff])),
+        throwsFormatException);
+    await expectLater(readDeckBackup('backup.json', Stream.value(utf8.encode('{"decks":[]}'))),
+        throwsFormatException);
+  });
+}

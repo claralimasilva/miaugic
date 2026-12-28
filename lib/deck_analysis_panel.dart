@@ -187,7 +187,7 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
       _Scope.reserve => result.reserve,
     };
     final theme = Theme.of(context);
-    final identity = _deck.commander?.card.analysisMetadata?.colorIdentity;
+    final identity = _deck.commanderColorIdentity;
     const identityLabels = {
       'W': 'Branco',
       'U': 'Azul',
@@ -216,8 +216,9 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
         ),
         if (_deck.commander != null)
           Text(
-            'Identidade de cor do comandante: '
-            '$identityLabel',
+            _deck.commanders.length == 1
+                ? 'Identidade de cor do comandante: $identityLabel'
+                : 'Identidade de cor dos comandantes: $identityLabel',
           ),
         if (missing > 0) ...[
           Text('$missing cartas distintas ainda têm dados incompletos.'),

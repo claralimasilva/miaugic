@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'card_commander_facts.dart';
 import 'mesa_ligamagic.dart';
 
 const mesaArtNotice =
@@ -192,8 +193,9 @@ class MesaCardArt {
     this.cardThumbnail,
     this.cardPreview,
     this.oracleMetadata,
-    this.analysisMetadata,
-  );
+    this.analysisMetadata, {
+    this.commanderFacts,
+  });
 
   static MesaCardArt? fromJson(Object? value) {
     if (value case {
@@ -236,6 +238,7 @@ class MesaCardArt {
           _catalogImage(row['cardPreview'], 'normal'),
           CardOracleMetadata.fromJson(row['oracleMetadata'], typeLine: type),
           CardAnalysisMetadata.fromJson(row['analysisMetadata']),
+          commanderFacts: CardCommanderFacts.fromJson(row['commanderFacts']),
         );
       }
     }
@@ -248,6 +251,7 @@ class MesaCardArt {
   final Uri? cardThumbnail, cardPreview;
   final CardOracleMetadata? oracleMetadata;
   final CardAnalysisMetadata? analysisMetadata;
+  final CardCommanderFacts? commanderFacts;
 
   Map<String, Object> toJson() => {
     'name': name,
@@ -265,6 +269,7 @@ class MesaCardArt {
       'oracleMetadata': metadata.toJson(),
     if (analysisMetadata case final metadata?)
       'analysisMetadata': metadata.toJson(),
+    if (commanderFacts case final facts?) 'commanderFacts': facts.toJson(),
   };
 
   bool get needsAnalysisMetadata =>
@@ -299,7 +304,10 @@ class MesaCardArt {
     final mana = old?.manaValue ?? fresh?.manaValue;
     final colors = old?.colors ?? fresh?.colors;
     final identity = old?.colorIdentity ?? fresh?.colorIdentity;
-    if (type == typeLine &&
+    final facts = commanderFacts ?? confirmed.commanderFacts;
+    final oracle = oracleMetadata ?? (type == confirmed.typeLine ? confirmed.oracleMetadata : null);
+    if (facts == commanderFacts && oracle == oracleMetadata &&
+        type == typeLine &&
         mana == old?.manaValue &&
         colors == old?.colors &&
         identity == old?.colorIdentity) {
@@ -316,10 +324,11 @@ class MesaCardArt {
       type,
       cardThumbnail,
       cardPreview,
-      oracleMetadata,
+      oracle,
       mana == null && colors == null && identity == null
           ? null
           : CardAnalysisMetadata._(mana, colors, identity),
+      commanderFacts: facts,
     );
   }
 
@@ -337,6 +346,7 @@ class MesaCardArt {
     cardPreview,
     metadata,
     analysisMetadata,
+    commanderFacts: commanderFacts,
   );
 }
 
@@ -886,6 +896,7 @@ class MesaArtSearch {
               'typeLine': row['type_line'],
               'oracleMetadata': row,
               'analysisMetadata': row,
+              'commanderFacts': CardCommanderFacts.fromCatalog(row)?.toJson(),
             });
             if (card == null) continue;
             final prices = row['prices'];
@@ -977,6 +988,8 @@ class MesaArtSearch {
             if (exactName != null) 'typeLine': row['type_line'],
             if (retainOracle) 'oracleMetadata': row,
             if (exactName != null) 'analysisMetadata': row,
+            if (retainOracle)
+              'commanderFacts': CardCommanderFacts.fromCatalog(row)?.toJson(),
           });
           if (art == null) continue;
           if (match != null && row['lang'] == 'pt') {

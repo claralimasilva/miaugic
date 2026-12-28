@@ -39,6 +39,7 @@ String _recommendationFingerprint(LocalDeck deck) {
   ];
   return jsonEncode([
     deck.commanderRowId,
+    deck.partnerRowId,
     deck.cards.map(row).toList(),
     deck.sideboard.map(row).toList(),
   ]);

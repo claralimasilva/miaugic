@@ -1,4 +1,5 @@
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' as rendering show ScrollCacheExtent;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +9,7 @@ import 'card_image_clipboard.dart';
 import 'card_functional_roles.dart';
 import 'deck_analysis.dart';
 import 'deck_analysis_panel.dart';
+import 'deck_backup.dart';
 import 'deck_library.dart';
 import 'deck_import.dart';
 import 'deck_improvements.dart';
@@ -38,7 +40,7 @@ class MiaugicDecksPage extends StatefulWidget {
   State<MiaugicDecksPage> createState() => _MiaugicDecksPageState();
 }
 
-enum _DeckMenuAction { importDeck, removeRows, renameDeck, deleteDeck }
+enum _DeckMenuAction { importDeck, removeRows, renameDeck, deleteDeck, exportTxt, exportJson, importJson }
 
 class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   List<LocalDeck> _decks = const [];
@@ -219,6 +221,94 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     await _commit([..._decks, deck], select: deck.id);
   }
 
+  Future<void> _exportDecks({LocalDeck? txt}) async {
+    if (_busy || _loadFailed || (txt != null && !_isCurrent(txt))) return;
+    setState(() => _busy = true);
+    try {
+      final local = await DeckLibrary.load();
+      if (DeckLibrary.encode(local) != DeckLibrary.encode(_decks)) {
+        throw const FormatException('A biblioteca mudou. Recarregue antes de exportar.');
+      }
+      if (!mounted) return;
+      final content = txt == null ? encodeDeckBackup(local) : encodeDeckList(txt);
+      final saved = await const MethodChannel('com.clara.miaugic/results_backup')
+          .invokeMethod<bool>(txt == null ? 'createDeckJson' : 'createDeckTxt', content);
+      if (saved == true) _message('Arquivo salvo.');
+    } on FormatException catch (error) {
+      _message(error.message);
+    } catch (_) {
+      _message('Não foi possível salvar o arquivo.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _restoreDecks() async {
+    if (_busy || _loadFailed) return;
+    final before = DeckLibrary.encode(_decks);
+    List<LocalDeck>? imported;
+    setState(() => _busy = true);
+    try {
+      final file = await openFile(acceptedTypeGroups: const [
+        XTypeGroup(label: 'Backup JSON', extensions: ['json'], mimeTypes: ['application/json']),
+      ]);
+      if (file == null || !mounted) return;
+      imported = await readDeckBackup(file.name, file.openRead());
+    } on FormatException catch (error) {
+      _message(error.message);
+    } catch (_) {
+      _message('Não foi possível abrir o backup.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    final restored = imported;
+    if (!mounted || restored == null || _busy || _loadFailed ||
+        before != DeckLibrary.encode(_decks)) return;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Restaurar backup de decks?'),
+        content: Text('Substituir os ${_decks.length} decks locais pelos '
+            '${restored.length} decks deste arquivo? Exporte o backup atual se quiser preservá-lo. '
+            'As partidas e outros dados não serão alterados.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Restaurar')),
+        ],
+      ),
+    );
+    if (approved == true && mounted && !_busy && !_loadFailed &&
+        before == DeckLibrary.encode(_decks)) {
+      await _commit(restored);
+    }
+  }
+
+  Future<void> _chooseSecondCommander(LocalDeck deck, DeckCard row) async {
+    if (!_isCurrent(deck)) return;
+    try {
+      var next = deck;
+      final primary = deck.commander;
+      if (primary == null || primary.quantity != 1 || row.quantity != 1) {
+        throw const FormatException('Escolha dois comandantes com uma cópia de cada.');
+      }
+      if (primary.card.commanderFacts == null || row.card.commanderFacts == null ||
+          primary.card.oracleMetadata == null || row.card.oracleMetadata == null) {
+        final confirmed = await _importCatalog.completeAnalysis(
+          deck, stillCurrent: () => _isCurrent(deck),
+          targetCommanderRows: {primary.id, row.id},
+        );
+        if (!_isCurrent(deck)) return;
+        next = deck.withAnalysisMetadata(confirmed);
+      }
+      final selected = next.choosePartner(row.id);
+      if (!identical(selected, deck) && _isCurrent(deck)) await _replace(selected);
+    } on FormatException catch (error) {
+      _message(error.message);
+    } catch (_) {
+      _message('Não foi possível confirmar a combinação de comandantes.');
+    }
+  }
+
   Future<void> _rename(LocalDeck deck) async {
     final name = await _askName('Renomear deck', deck.name);
     if (!mounted || _busy || name == null || _deck?.revision != deck.revision) {
@@ -288,10 +378,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (!_isCurrent(deck)) return;
     try {
       if (delta < 0) {
-        final commander = deck.commander;
-        if (commander != null &&
-            commander.key == deckCatalogKey(card) &&
-            commander.quantity == 1) {
+        if (deck.commanders.any((commander) =>
+            commander.key == deckCatalogKey(card) && commander.quantity == 1)) {
           _message('Tire a carta da função de comandante antes de removê-la.');
           return;
         }
@@ -494,7 +582,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   bool _canRemove(LocalDeck deck, DeckCard row) =>
-      deck.commanderRowId != row.id;
+      !deck.commanderRowIds.contains(row.id);
 
   Future<void> _chooseRowsToRemove(LocalDeck deck) async {
     if (!_isCurrent(deck)) return;
@@ -581,6 +669,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         name: before.name,
         revision: after.revision + 1,
         commanderRowId: before.commanderRowId,
+        partnerRowId: before.partnerRowId,
         cards: before.cards,
         sideboard: before.sideboard,
         considering: before.considering,
@@ -873,19 +962,20 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                                 ? null
                                 : () => edit(
                                     () => _replace(
-                                      live.chooseCommander(
-                                        live.commanderRowId == row.id
-                                            ? null
-                                            : row.id,
-                                      ),
+                                      live.commanderRowIds.contains(row.id)
+                                          ? live.removeCommander(row.id)
+                                          : live.chooseCommander(row.id),
                                     ),
                                   ),
                             child: Text(
-                              live.commanderRowId == row.id
+                              live.commanderRowIds.contains(row.id)
                                   ? 'Tirar comandante'
                                   : 'Definir comandante',
                             ),
                           ),
+                        if (!reserve && live.commander != null && !live.commanderRowIds.contains(row.id))
+                          TextButton(onPressed: locked ? null : () => edit(() => _chooseSecondCommander(live, row)),
+                            child: const Text('Definir segundo comandante')),
                         TextButton.icon(
                           onPressed: locked
                               ? null
@@ -1089,15 +1179,20 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   onPressed: _busy
                       ? null
                       : () => _replace(
-                          deck.chooseCommander(
-                            deck.commanderRowId == row.id ? null : row.id,
-                          ),
+                          deck.commanderRowIds.contains(row.id)
+                              ? deck.removeCommander(row.id)
+                              : deck.chooseCommander(row.id),
                         ),
                   child: Text(
-                    deck.commanderRowId == row.id
+                    deck.commanderRowIds.contains(row.id)
                         ? 'Tirar comandante'
                         : 'Definir comandante',
                   ),
+                ),
+              if (!reserve && deck.commander != null && !deck.commanderRowIds.contains(row.id))
+                TextButton(
+                  onPressed: _busy ? null : () => _chooseSecondCommander(deck, row),
+                  child: const Text('Definir segundo comandante'),
                 ),
             ],
           ),
@@ -1163,6 +1258,10 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             icon: const Icon(Icons.content_paste),
             label: const Text('Importar lista de deck'),
           ),
+          OutlinedButton.icon(onPressed: _busy ? null : _restoreDecks,
+            icon: const Icon(Icons.restore), label: const Text('Restaurar backup JSON')),
+          OutlinedButton.icon(onPressed: _busy || _decks.isEmpty ? null : () => _exportDecks(),
+            icon: const Icon(Icons.file_download), label: const Text('Exportar backup JSON')),
           if (_decks.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
@@ -1197,7 +1296,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         ],
       );
     }
-    final commander = deck.commander;
+    final commanders = deck.commanders;
     final rolesByRow = {
       for (final row in deck.cards) row.id: row.functionalRoles,
     };
@@ -1242,15 +1341,15 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       padding: const EdgeInsets.all(16),
       children: [
         ...heading,
-        if (commander != null) ...[
+        if (commanders.isNotEmpty) ...[
           const SizedBox(height: 12),
-          Text('Comandante', style: Theme.of(context).textTheme.titleLarge),
-          _row(deck, commander, rolesByRow[commander.id]),
+          Text(commanders.length == 1 ? 'Comandante' : 'Comandantes', style: Theme.of(context).textTheme.titleLarge),
+          for (final row in commanders) _row(deck, row, rolesByRow[row.id]),
         ],
         for (final category in FavoriteCardType.values)
           if (deck.cards.any(
             (row) =>
-                row.id != deck.commanderRowId &&
+                !deck.commanderRowIds.contains(row.id) &&
                 FavoriteCardType.of(row.card) == category,
           ))
             _category(deck, category, rolesByRow),
@@ -1308,6 +1407,15 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           case _DeckMenuAction.importDeck:
             await _import();
             return;
+          case _DeckMenuAction.exportTxt:
+            await _exportDecks(txt: deck);
+            return;
+          case _DeckMenuAction.exportJson:
+            await _exportDecks();
+            return;
+          case _DeckMenuAction.importJson:
+            await _restoreDecks();
+            return;
           case _DeckMenuAction.removeRows:
             await _chooseRowsToRemove(deck);
             return;
@@ -1325,6 +1433,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           Icons.content_paste,
           'Importar novo deck',
         ),
+        item(_DeckMenuAction.exportTxt, Icons.file_download, 'Exportar lista TXT'),
+        item(_DeckMenuAction.exportJson, Icons.save_outlined, 'Exportar backup JSON'),
+        item(_DeckMenuAction.importJson, Icons.restore, 'Restaurar backup JSON'),
         item(
           _DeckMenuAction.removeRows,
           Icons.delete_outline,
@@ -1560,7 +1671,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         final entries = deck.cards
             .where(
               (row) =>
-                  row.id != deck.commanderRowId &&
+                  !deck.commanderRowIds.contains(row.id) &&
                   FavoriteCardType.of(row.card) == category,
             )
             .toList();
@@ -1569,7 +1680,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         return group('${category.label} ($count)', category.name, entries);
       }
 
-      final commander = deck.commander;
+      final commanders = deck.commanders;
       return CustomScrollView(
         key: PageStorageKey<String>('deck-grid-${deck.id}'),
         scrollCacheExtent: const rendering.ScrollCacheExtent.pixels(0),
@@ -1591,10 +1702,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             sliver: SliverMainAxisGroup(
               slivers: [
-                if (commander != null)
-                  ...group('Comandante', 'commander', [
-                    commander,
-                  ], commander: true),
+                if (commanders.isNotEmpty)
+                  ...group(commanders.length == 1 ? 'Comandante' : 'Comandantes', 'commander', commanders, commander: true),
                 for (final category in FavoriteCardType.values)
                   ...categoryGroup(category),
                 if (deck.sideboard.isNotEmpty)
@@ -1845,7 +1954,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     final rows = deck.cards
         .where(
           (row) =>
-              row.id != deck.commanderRowId &&
+              !deck.commanderRowIds.contains(row.id) &&
               FavoriteCardType.of(row.card) == category,
         )
         .toList();
@@ -1909,7 +2018,7 @@ class _DeckRemoveSelectionState extends State<_DeckRemoveSelection> {
           itemCount: entries.length,
           itemBuilder: (_, index) {
             final (row, reserve) = entries[index];
-            final commander = row.id == widget.deck.commanderRowId;
+            final commander = widget.deck.commanderRowIds.contains(row.id);
             return CheckboxListTile(
               key: ValueKey('deck-remove-row-${row.id}'),
               title: Text(row.card.name),

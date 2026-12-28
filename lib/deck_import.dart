@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'card_commander_facts.dart';
 import 'deck_library.dart';
 import 'mesa_card_art.dart';
 
@@ -159,9 +160,9 @@ class DeckImportList {
       final commander = section == 'commander';
       final sideboard = section == 'sideboard';
       final considering = section == 'considering';
-      if (commander && (qty != 1 || ++commanderRows != 1)) {
+      if (commander && (qty != 1 || ++commanderRows > 2)) {
         throw error(
-          'O gerenciador atual aceita apenas um comandante com quantidade 1.',
+          'Use até dois comandantes compatíveis com uma cópia de cada.',
         );
       }
       total += qty;
@@ -243,6 +244,7 @@ class DeckImportReview {
     final reserve = <String, DeckCard>{};
     final considering = <String, DeckCard>{};
     String? commander;
+    String? partner;
     for (final row in rows) {
       final card = row.card!;
       final key = deckCatalogKey(card);
@@ -255,7 +257,7 @@ class DeckImportReview {
       if (old != null) {
         // V1 cannot keep different printings with one Oracle identity.
         if (deckPrintingKey(old.card) != deckPrintingKey(card) ||
-            old.id == commander ||
+            old.id == commander || old.id == partner ||
             row.line.commander ||
             old.quantity + row.line.quantity > 999) {
           throw const FormatException(
@@ -270,10 +272,13 @@ class DeckImportReview {
       } else {
         final id = newDeckId();
         if (row.line.commander) {
-          if (commander != null) {
-            throw const FormatException('Há mais de um comandante.');
+          if (commander == null) {
+            commander = id;
+          } else if (partner == null) {
+            partner = id;
+          } else {
+            throw const FormatException('Há mais de dois comandantes.');
           }
-          commander = id;
         }
         section[key] = DeckCard(id, card, row.line.quantity);
       }
@@ -285,6 +290,7 @@ class DeckImportReview {
       sideboard: reserve.values.toList(),
       considering: considering.values.toList(),
       commanderRowId: commander,
+      partnerRowId: partner,
     );
     if (imported.count + imported.sideboardCount + imported.consideringCount !=
         count) {
@@ -361,11 +367,14 @@ class DeckImportCatalog {
   Future<Map<String, MesaCardArt>> completeAnalysis(
     LocalDeck deck, {
     bool Function()? stillCurrent,
+    Set<String>? targetCommanderRows,
   }) async {
     final selected = <String, DeckImportLine>{};
     final rowKeys = <String, String>{};
     for (final row in [...deck.cards, ...deck.sideboard]) {
-      if (!row.card.needsAnalysisMetadata) continue;
+      if (targetCommanderRows == null
+          ? !row.card.needsAnalysisMetadata
+          : !targetCommanderRows.contains(row.id)) continue;
       final path = row.card.source.pathSegments;
       if (path.length < 4 ||
           path[0] != 'card' ||
@@ -635,6 +644,7 @@ class DeckImportCatalog {
       'cardPreview': image['normal'],
       'oracleMetadata': row,
       'analysisMetadata': row,
+      'commanderFacts': CardCommanderFacts.fromCatalog(row)?.toJson(),
     });
     if (card == null ||
         card.oracleId == null ||

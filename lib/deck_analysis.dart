@@ -170,7 +170,7 @@ DeckAnalysis analyzeDeck(LocalDeck deck) {
     for (final row in deck.cards)
       DeckAnalysisEntry(
         row,
-        row.id == deck.commanderRowId
+        deck.commanderRowIds.contains(row.id)
             ? DeckAnalysisArea.commander
             : DeckAnalysisArea.main,
       ),
