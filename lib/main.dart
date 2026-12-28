@@ -81,6 +81,8 @@ class _MiaugicHome extends StatefulWidget {
   State<_MiaugicHome> createState() => _MiaugicHomeState();
 }
 
+enum _MesaOrientation { automatic, full, normal }
+
 class _MiaugicHomeState extends State<_MiaugicHome> {
   static const _cardsTab = 0;
   static const _mesaTab = 1;
@@ -91,6 +93,7 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   final _updateCheck = GlobalKey<MiaugicUpdateCheckState>();
   final _mesa = GlobalKey<MiaugicMesaPageState>();
   final _decks = GlobalKey<MiaugicDecksPageState>();
+  _MesaOrientation _mesaOrientation = _MesaOrientation.automatic;
   bool _immersiveRequested = false;
   bool _immersiveSent = false;
   bool _keepScreenOnRequested = false;
@@ -126,8 +129,47 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
     }
   }
 
+  bool get _mobile =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  // Explicit table mode owns only this screen's orientation. Leaving Mesão
+  // or disposing the home restores the app's original unrestricted policy.
+  Future<void> _requestOrientation(_MesaOrientation mode) async {
+    try {
+      await SystemChrome.setPreferredOrientations(switch (mode) {
+        _MesaOrientation.automatic => const <DeviceOrientation>[],
+        _MesaOrientation.full => const [
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ],
+        _MesaOrientation.normal => const [DeviceOrientation.portraitUp],
+      });
+    } on PlatformException catch (error) {
+      // Some Android 16 devices ignore orientation requests. The screen
+      // remains usable in the actual viewport, with an explicit exit.
+      debugPrint('Não foi possível alterar a orientação: ${error.code}');
+    } on MissingPluginException {
+      // Non-native test hosts may lack the orientation service.
+    }
+  }
+
+  void _setMesaOrientation(_MesaOrientation mode) {
+    if (!_mobile || _mesaOrientation == mode) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _mesaOrientation = mode;
+      _tab = _mesaTab;
+    });
+    unawaited(_requestOrientation(mode));
+  }
+
   @override
   void dispose() {
+    if (_mesaOrientation != _MesaOrientation.automatic) {
+      unawaited(_requestOrientation(_MesaOrientation.automatic));
+    }
     if (_immersiveSent) unawaited(_setMesaWindow('setImmersive', false));
     if (_keepScreenOnSent) unawaited(_setMesaWindow('setKeepScreenOn', false));
     super.dispose();
@@ -136,7 +178,15 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   void _select(int target) {
     if (_tab == target) return;
     FocusScope.of(context).unfocus();
-    setState(() => _tab = target);
+    final restoreOrientation =
+        target != _mesaTab && _mesaOrientation != _MesaOrientation.automatic;
+    setState(() {
+      _tab = target;
+      if (restoreOrientation) _mesaOrientation = _MesaOrientation.automatic;
+    });
+    if (restoreOrientation) {
+      unawaited(_requestOrientation(_MesaOrientation.automatic));
+    }
   }
 
   Future<void> _openSource() async {
@@ -156,12 +206,11 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final mobile =
-        !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS);
-    final fullTable =
-        mobile && MediaQuery.orientationOf(context) == Orientation.landscape;
+    final mobile = _mobile;
+    final fullTable = mobile &&
+        (_mesaOrientation == _MesaOrientation.full ||
+            (_mesaOrientation == _MesaOrientation.automatic &&
+                MediaQuery.orientationOf(context) == Orientation.landscape));
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       final homeIsVisible = ModalRoute.isCurrentOf(context) ?? true;
       _syncKeepScreenOn(homeIsVisible && (fullTable || _tab == _mesaTab));
@@ -172,9 +221,14 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
       );
     }
     return PopScope(
-      canPop: _tab == _mesaTab || fullTable,
+      canPop: !fullTable && _tab == _mesaTab,
       onPopInvokedWithResult: (popped, result) {
-        if (!popped && _tab != _mesaTab) _select(_mesaTab);
+        if (popped) return;
+        if (fullTable) {
+          _setMesaOrientation(_MesaOrientation.normal);
+        } else if (_tab != _mesaTab) {
+          _select(_mesaTab);
+        }
       },
       child: MiaugicUpdateCheck(
         key: _updateCheck,
@@ -265,6 +319,12 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
                 resultsInParent: true,
                 onOpenRules: () => _select(_rulesTab),
                 fullTable: fullTable,
+                onEnterFullTable: mobile
+                    ? () => _setMesaOrientation(_MesaOrientation.full)
+                    : null,
+                onExitFullTable: mobile
+                    ? () => _setMesaOrientation(_MesaOrientation.normal)
+                    : null,
               ),
               MiaugicRulesPage(onOpenOfficialRules: _openSource),
               MiaugicDecksPage(

@@ -45,6 +45,7 @@ enum _TableAction {
   session,
   groups,
   dice,
+  normalScreen,
 }
 
 class MiaugicMesaPage extends StatefulWidget {
@@ -54,12 +55,16 @@ class MiaugicMesaPage extends StatefulWidget {
     this.fullTable = false,
     this.resultsInParent = false,
     this.artSearch,
+    this.onEnterFullTable,
+    this.onExitFullTable,
   });
 
   final VoidCallback onOpenRules;
   final bool fullTable;
   final bool resultsInParent;
   final MesaArtSearch? artSearch;
+  final VoidCallback? onEnterFullTable;
+  final VoidCallback? onExitFullTable;
 
   @override
   State<MiaugicMesaPage> createState() => MiaugicMesaPageState();
@@ -2123,9 +2128,17 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   unawaited(_openGroups());
                 case _TableAction.dice:
                   unawaited(_openDice());
+                case _TableAction.normalScreen:
+                  _stopLifeHold();
+                  widget.onExitFullTable?.call();
               }
             },
             itemBuilder: (context) => [
+              if (widget.onExitFullTable != null)
+                const PopupMenuItem(
+                  value: _TableAction.normalScreen,
+                  child: Text('Voltar para tela normal'),
+                ),
               PopupMenuItem(
                 value: _TableAction.session,
                 child: _sessionActive
@@ -2246,6 +2259,17 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                           onPressed: _ready ? _openDice : null,
                           icon: const Icon(Icons.casino_outlined),
                         ),
+                        if (widget.onEnterFullTable != null)
+                          IconButton(
+                            tooltip: 'Tela cheia horizontal',
+                            onPressed: _ready
+                                ? () {
+                                    _stopLifeHold();
+                                    widget.onEnterFullTable?.call();
+                                  }
+                                : null,
+                            icon: const Icon(Icons.screen_rotation_outlined),
+                          ),
                         IconButton(
                           tooltip: 'Consultar regras',
                           onPressed: widget.onOpenRules,
