@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/card_favorites.dart';
+import 'package:miaugic/cards_page.dart';
 import 'package:miaugic/deck_card_stack.dart';
 import 'package:miaugic/deck_library.dart';
 import 'package:miaugic/decks_page.dart';
@@ -75,10 +77,10 @@ void main() {
     }, get: (uri, _) async {
       requests++;
       final card = (uri.queryParameters['q'] ?? '').contains('Alpha') ? a : b;
-      return http.Response(jsonEncode({
+      return http.Response.bytes(utf8.encode(jsonEncode({
         'object': 'list',
         'data': [responseRow(card)],
-      }), 200);
+      })), 200);
     });
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: MiaugicDecksPage(
@@ -137,5 +139,39 @@ void main() {
     final saved = await DeckLibrary.load();
     expect(saved.first.count, 0);
     expect(saved.last.cards.single.card.name, 'Alpha');
+  });
+  testWidgets('known card retains Oracle text for decks but new favorite stays compact', (tester) async {
+    final card = fixture('Alpha', 1);
+    MesaCardArt? captured;
+    final catalog = MesaArtSearch(get: (_, _) async => http.Response.bytes(
+      utf8.encode(jsonEncode({
+        'object': 'list',
+        'data': [{...responseRow(card), 'oracle_text': 'Draw a card.'}],
+      })),
+      200,
+    ));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: MiaugicCardsPage(
+        search: catalog,
+        open: (_) async => true,
+        onUseInDeck: (card) async {
+          captured = card;
+        },
+      )),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Alpha');
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    final favorite = find.byTooltip('Favoritar carta');
+    await tester.ensureVisible(favorite);
+    await tester.tap(favorite);
+    await tester.pumpAndSettle();
+    expect((await CardFavorites.load()).single.oracleMetadata, isNull);
+    final use = find.text('Usar no deck');
+    await tester.ensureVisible(use);
+    await tester.tap(use);
+    await tester.pumpAndSettle();
+    expect(captured?.oracleMetadata, isNotNull);
   });
 }

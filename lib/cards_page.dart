@@ -203,10 +203,20 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       _favoriteMessage('Remova um favorito antes de salvar outra carta.');
       return;
     }
+    // Cartas can retain Oracle text in memory for adding directly to a deck.
+    // Keep new favorites as compact as the previous favorite contract; do not
+    // rewrite or strip any already stored favorite.
+    final favorite = exists
+        ? null
+        : MesaCardArt.fromJson(card.toJson()..remove('oracleMetadata'));
+    if (!exists && favorite == null) {
+      _favoriteMessage('Não foi possível salvar este favorito.');
+      return;
+    }
     final next = [
       for (final item in _favorites)
         if (favoriteCardKey(item) != key) item,
-      if (!exists) card,
+      if (favorite != null) favorite,
     ];
     setState(() => _favoriteBusy = true);
     try {

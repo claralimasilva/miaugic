@@ -36,7 +36,7 @@ class MiaugicDecksPage extends StatefulWidget {
   final Widget Function(MesaCardArt)? artPreviewBuilder;
   final ImageProvider<Object> Function(MesaCardArt)? artImageProvider;
   @override
-  State<MiaugicDecksPage> createState() => _MiaugicDecksPageState();
+  State<MiaugicDecksPage> createState() => MiaugicDecksPageState();
 }
 
 enum _DeckMenuAction { importDeck, removeRows, renameDeck, deleteDeck }
