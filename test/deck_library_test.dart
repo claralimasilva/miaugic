@@ -355,11 +355,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(deck.name));
       await tester.pumpAndSettle();
-      await _tapDeckControl(
-        tester,
-        deck.id,
-        find.text('Guardar para avaliar'),
-      );
+      await _tapDeckControl(tester, deck.id, find.text('Guardar para avaliar'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'Carta de teste');
       await tester.tap(find.text('Pesquisar'));
@@ -380,7 +376,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(opened, hasLength(2));
       expect(opened.last.queryParameters['card'], 'Carta de teste');
-      await _tapDeckControl(tester, deck.id, find.text('Mover para o deck'), delta: -160);
+      await _tapDeckControl(
+        tester,
+        deck.id,
+        find.text('Mover para o deck'),
+        delta: -160,
+      );
       await tester.pumpAndSettle();
       saved = (await DeckLibrary.load()).single;
       expect(saved.count, 1);
@@ -389,7 +390,9 @@ void main() {
     },
   );
 
-  testWidgets('deck actions are compact and overflow stays accessible', (tester) async {
+  testWidgets('deck actions are compact and overflow stays accessible', (
+    tester,
+  ) async {
     tester.view
       ..devicePixelRatio = 1
       ..physicalSize = const Size(320, 844);
@@ -399,7 +402,8 @@ void main() {
     await DeckLibrary.save([deck], expected: const []);
     Widget app(double scale) => MaterialApp(
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
         child: child!,
       ),
       home: const Scaffold(body: MiaugicDecksPage()),
@@ -411,8 +415,14 @@ void main() {
     final analysis = find.byKey(const Key('deck-analysis-open'));
     final improvements = find.byKey(const Key('deck-improvements-open'));
     expect(find.text('Adicionar carta').hitTestable(), findsOneWidget);
-    expect(tester.getTopLeft(analysis).dy, closeTo(tester.getTopLeft(improvements).dy, 1));
-    expect(tester.getTopLeft(analysis).dx, lessThan(tester.getTopLeft(improvements).dx));
+    expect(
+      tester.getTopLeft(analysis).dy,
+      closeTo(tester.getTopLeft(improvements).dy, 1),
+    );
+    expect(
+      tester.getTopLeft(analysis).dx,
+      lessThan(tester.getTopLeft(improvements).dx),
+    );
     expect(find.text('Importar novo deck'), findsNothing);
     expect(find.text('Renomear deck'), findsNothing);
     await tester.tap(find.byKey(const Key('deck-actions-menu')));
@@ -431,13 +441,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(analysis, findsOneWidget);
     expect(improvements, findsOneWidget);
-    expect(tester.getTopLeft(improvements).dy, greaterThan(tester.getTopLeft(analysis).dy));
-    expect(find.byKey(const Key('deck-actions-menu')).hitTestable(), findsOneWidget);
+    expect(
+      tester.getTopLeft(improvements).dy,
+      greaterThan(tester.getTopLeft(analysis).dy),
+    );
+    expect(
+      find.byKey(const Key('deck-actions-menu')).hitTestable(),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     expect((await DeckLibrary.load()).single.toJson(), deck.toJson());
   });
 
-  testWidgets('grid hugs card art and reuses its cached image on reopen', (tester) async {
+  testWidgets('grid hugs card art and reuses its cached image on reopen', (
+    tester,
+  ) async {
     tester.view
       ..devicePixelRatio = 1
       ..physicalSize = const Size(390, 844);
@@ -449,13 +467,19 @@ void main() {
     final deck = LocalDeck.create('Deck com arte').changeCard(sample(), 1);
     await DeckLibrary.save([deck], expected: const []);
     final provider = _ControlledArtProvider();
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: MiaugicDecksPage(
-          artPreviewBuilder: (_) => Image(image: provider, fit: BoxFit.contain, gaplessPlayback: true),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MiaugicDecksPage(
+            artPreviewBuilder: (_) => Image(
+              image: provider,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+            ),
+          ),
         ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text(deck.name));
     await tester.pumpAndSettle();
@@ -464,9 +488,14 @@ void main() {
     final art = find.descendant(of: tile, matching: find.byType(AspectRatio));
     final title = find.descendant(of: tile, matching: find.text(sample().name));
     Future<void> reveal(Finder target, {double delta = 160}) async {
-      await tester.scrollUntilVisible(target, delta, scrollable: find.byType(Scrollable).first);
+      await tester.scrollUntilVisible(
+        target,
+        delta,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
     }
+
     await reveal(tile);
     expect(provider.loads, 1);
     provider.complete(Colors.pink);
@@ -499,7 +528,14 @@ void main() {
     final rows = find.byKey(const Key('deck-grid-rows'));
     await reveal(rows, delta: -160);
     expect(tester.widget<DropdownButton<int>>(rows).value, 2);
-    expect(tester.widget<DropdownButton<int>>(find.byKey(const Key('deck-grid-columns'))).value, 2);
+    expect(
+      tester
+          .widget<DropdownButton<int>>(
+            find.byKey(const Key('deck-grid-columns')),
+          )
+          .value,
+      2,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -2109,7 +2145,12 @@ void main() {
       (await DeckLibrary.load()).single.commander?.card.name,
       'Carta de teste',
     );
-    await _tapDeckMenuItem(tester, created.id, find.text('Renomear deck'), delta: -160);
+    await _tapDeckMenuItem(
+      tester,
+      created.id,
+      find.text('Renomear deck'),
+      delta: -160,
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Deck revisado');
     await tester.pump();

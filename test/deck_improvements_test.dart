@@ -537,7 +537,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls, 1);
       expect(price, findsNothing);
-      expect(find.text('1 sugestões das 1 páginas consultadas.'), findsOneWidget);
+      expect(
+        find.text('1 sugestões das 1 páginas consultadas.'),
+        findsOneWidget,
+      );
       await togglePrice();
       expect(tester.widget<TextField>(price).controller!.text, '0,50');
       expect(

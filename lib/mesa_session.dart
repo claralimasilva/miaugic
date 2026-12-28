@@ -464,7 +464,9 @@ class _MesaResultEditDialogState extends State<MesaResultEditDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Corrija somente o deck ou comandante. O resultado da partida não será alterado.'),
+            const Text(
+              'Corrija somente o deck ou comandante. O resultado da partida não será alterado.',
+            ),
             for (final (seat, name) in widget.result.playerNames.indexed) ...[
               const SizedBox(height: 12),
               Text(name, style: Theme.of(context).textTheme.titleMedium),
@@ -497,7 +499,9 @@ class _MesaResultEditDialogState extends State<MesaResultEditDialog> {
             ],
             if (_saving) const LinearProgressIndicator(),
             if (_failed)
-              const Text('Não foi possível confirmar a gravação. Reabra o histórico e confira o resultado.'),
+              const Text(
+                'Não foi possível confirmar a gravação. Reabra o histórico e confira o resultado.',
+              ),
           ],
         ),
       ),
@@ -516,11 +520,7 @@ class _MesaResultEditDialogState extends State<MesaResultEditDialog> {
 }
 
 class MesaSessionReportPage extends StatefulWidget {
-  const MesaSessionReportPage({
-    super.key,
-    required this.result,
-    this.onEdit,
-  });
+  const MesaSessionReportPage({super.key, required this.result, this.onEdit});
 
   final MesaMatchResult result;
   final Future<MesaMatchResult?> Function(MesaMatchResult)? onEdit;

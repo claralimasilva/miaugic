@@ -176,9 +176,10 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
   @override
   Widget build(BuildContext context) {
     final result = analyzeDeck(_deck);
-    final missing = [..._deck.cards, ..._deck.sideboard]
-        .where((row) => row.card.needsAnalysisMetadata)
-        .length;
+    final missing = [
+      ..._deck.cards,
+      ..._deck.sideboard,
+    ].where((row) => row.card.needsAnalysisMetadata).length;
     final summary = switch (_scope) {
       _Scope.active => result.active,
       _Scope.main => result.main,
@@ -186,8 +187,7 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
       _Scope.reserve => result.reserve,
     };
     final theme = Theme.of(context);
-    final identity =
-        _deck.commander?.card.analysisMetadata?.colorIdentity;
+    final identity = _deck.commander?.card.analysisMetadata?.colorIdentity;
     const identityLabels = {
       'W': 'Branco',
       'U': 'Azul',

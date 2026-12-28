@@ -21,6 +21,13 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/miaugic_clipboard_paths" />
         </provider>
+        <provider
+            android:name=".CardScannerProvider"
+            android:authorities="${applicationId}.cardscanner"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/miaugic_scanner_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -45,12 +45,13 @@ String _immutableIdentity(MesaMatchResult result) => jsonEncode(
 
 String _origin(MesaMatchResult result) => result.backupOriginId ?? result.id;
 
-Set<int> _differentDeckSeats(MesaMatchResult previous, MesaMatchResult next) => {
-  for (var seat = 0; seat < previous.playerNames.length; seat++)
-    if (previous.playerDecks[seat] != next.playerDecks[seat] ||
-        previous.playerDeckChoices[seat] != next.playerDeckChoices[seat])
-      seat,
-};
+Set<int> _differentDeckSeats(MesaMatchResult previous, MesaMatchResult next) =>
+    {
+      for (var seat = 0; seat < previous.playerNames.length; seat++)
+        if (previous.playerDecks[seat] != next.playerDecks[seat] ||
+            previous.playerDeckChoices[seat] != next.playerDeckChoices[seat])
+          seat,
+    };
 
 typedef MesaBackupMerge = ({
   int added,
@@ -91,11 +92,13 @@ MesaBackupMerge mergeMesaResultsBackup(
       // Old imports predate the source-ID field. Only a unique local alias
       // can be reconciled by its immutable fingerprint, never an unrelated
       // locally recorded match. Multiple candidates require a decision.
-      final aliases = sameFacts.where(
-        (candidate) =>
-            candidate.id.startsWith('importado-') &&
-            candidate.backupOriginId == null,
-      ).toList();
+      final aliases = sameFacts
+          .where(
+            (candidate) =>
+                candidate.id.startsWith('importado-') &&
+                candidate.backupOriginId == null,
+          )
+          .toList();
       if (aliases.isNotEmpty) {
         if (sameFacts.length != 1 || aliases.length != 1) {
           conflicts++;
@@ -178,5 +181,10 @@ MesaBackupMerge mergeMesaResultsBackup(
       if (seats.isNotEmpty) onCorrected?.call(result.id, seats);
     }
   }
-  return (added: added, duplicates: duplicates, corrected: corrected, conflicts: conflicts);
+  return (
+    added: added,
+    duplicates: duplicates,
+    corrected: corrected,
+    conflicts: conflicts,
+  );
 }

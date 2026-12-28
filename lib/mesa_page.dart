@@ -845,7 +845,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       // Historical labels remain editable if the deck library is unavailable.
       decks = const [];
     }
-    if (!mounted || !_results.newestFirst.any((row) => identical(row, result))) {
+    if (!mounted ||
+        !_results.newestFirst.any((row) => identical(row, result))) {
       return null;
     }
     MesaMatchResult? updated;
@@ -875,14 +876,17 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     MesaMatchResult result,
     Map<int, MesaResultEdit> edits,
   ) async {
-    if (_resultEditPending || _resultEditUncertain || edits.isEmpty) return null;
+    if (_resultEditPending || _resultEditUncertain || edits.isEmpty)
+      return null;
     _resultEditPending = true;
     try {
       await _writes;
       if (!mounted ||
           _storageError ||
           !_results.newestFirst.any((row) => identical(row, result)) ||
-          edits.keys.any((seat) => seat < 0 || seat >= result.playerNames.length)) {
+          edits.keys.any(
+            (seat) => seat < 0 || seat >= result.playerNames.length,
+          )) {
         return null;
       }
       final corrected = result.correctDecks({
@@ -927,22 +931,37 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           if (row is Map && row['id'] == result.id) index,
       ];
       if (indexes.length != 1 ||
-          jsonEncode(MesaMatchResult.tryFromJson(rows[indexes.single])?.toJson()) !=
+          jsonEncode(
+                MesaMatchResult.tryFromJson(rows[indexes.single])?.toJson(),
+              ) !=
               jsonEncode(result.toJson())) {
         return null;
       }
-      final recent = List<Object?>.of(decoded['recentUses'] as List? ?? const []);
+      final recent = List<Object?>.of(
+        decoded['recentUses'] as List? ?? const [],
+      );
       bool target(Object? row) =>
-          row is Map && row['matchId'] == result.id && edits.containsKey(row['seat']);
+          row is Map &&
+          row['matchId'] == result.id &&
+          edits.containsKey(row['seat']);
 
-      final diskTarget = recent.where(target).map(MesaRecentUse.fromJson).toList();
-      final currentTarget = _recent.where(
-        (row) => row.matchId == result.id && edits.containsKey(row.seat),
-      ).toList();
-      if (diskTarget.any((row) =>
-          row == null ||
-          mesaNameKey(row.profile.name) != mesaNameKey(result.playerNames[row.seat])) ||
-          diskTarget.map((row) => row!.seat).toSet().length != diskTarget.length ||
+      final diskTarget = recent
+          .where(target)
+          .map(MesaRecentUse.fromJson)
+          .toList();
+      final currentTarget = _recent
+          .where(
+            (row) => row.matchId == result.id && edits.containsKey(row.seat),
+          )
+          .toList();
+      if (diskTarget.any(
+            (row) =>
+                row == null ||
+                mesaNameKey(row.profile.name) !=
+                    mesaNameKey(result.playerNames[row.seat]),
+          ) ||
+          diskTarget.map((row) => row!.seat).toSet().length !=
+              diskTarget.length ||
           jsonEncode(diskTarget.map((row) => row!.toJson()).toList()) !=
               jsonEncode(currentTarget.map((row) => row.toJson()).toList())) {
         return null;
@@ -982,7 +1001,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         return null;
       }
       _recent
-        ..removeWhere((row) => row.matchId == result.id && edits.containsKey(row.seat))
+        ..removeWhere(
+          (row) => row.matchId == result.id && edits.containsKey(row.seat),
+        )
         ..addAll(revisedRecent);
       if (mounted) setState(() => _storageError = false);
       return corrected;
@@ -1038,7 +1059,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     // Backups carry deck labels/IDs, not verified artwork snapshots. Remove
     // only an outdated mirror for the corrected participants. The corrected
     // record still provides its deck/commander names to recent suggestions.
-    _recent.removeWhere((use) => use.matchId == matchId && seats.contains(use.seat));
+    _recent.removeWhere(
+      (use) => use.matchId == matchId && seats.contains(use.seat),
+    );
   }
 
   String _correctionNotice(MesaBackupMerge merged) => [
@@ -1189,7 +1212,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                           );
                           if (merged.added > 0 ||
                               merged.corrected > 0 ||
-                              _storageError) _persist();
+                              _storageError)
+                            _persist();
                           await _writes;
                           if (_storageError) {
                             return 'Não consegui salvar no celular. A cópia na nuvem continua disponível.';

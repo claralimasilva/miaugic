@@ -345,9 +345,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
     final card = await showDialog<MesaCardArt>(
       context: context,
       builder: (_) => _DeckCardSearch(
-            catalog: _catalog,
-            openLiga: widget.open == null ? null : _openLigaCard,
-          ),
+        catalog: _catalog,
+        openLiga: widget.open == null ? null : _openLigaCard,
+      ),
     );
     if (!mounted || card == null || _deck?.id != deck.id) return;
     await _change(deck, card, 1);
@@ -1266,7 +1266,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   Widget _deckMenu(LocalDeck deck) {
-    final hasRemovable = deck.cards.any((row) => _canRemove(deck, row)) ||
+    final hasRemovable =
+        deck.cards.any((row) => _canRemove(deck, row)) ||
         deck.sideboard.isNotEmpty;
     PopupMenuItem<_DeckMenuAction> item(
       _DeckMenuAction value,
@@ -1392,54 +1393,56 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            ChoiceChip(
-              label: const Text('Lista por nome'),
-              selected: !_grid,
-              onSelected: enabled ? (_) => _setDensity(grid: false) : null,
-            ),
-            ChoiceChip(
-              label: const Text('Grade de cartas'),
-              selected: _grid,
-              onSelected: enabled ? (_) => _setDensity(grid: true) : null,
-            ),
-          ],
-        ),
-        if (_grid)
-          Wrap(
-            spacing: 16,
+            spacing: 8,
             runSpacing: 4,
             children: [
-              DropdownButton<int>(
-                key: const Key('deck-grid-rows'),
-                value: _rows,
-                onChanged: enabled ? (value) => _setDensity(rows: value) : null,
-                items: [
-                  for (var value = 2; value <= 6; value++)
-                    DropdownMenuItem(
-                      value: value,
-                      child: Text('$value linhas'),
-                    ),
-                ],
+              ChoiceChip(
+                label: const Text('Lista por nome'),
+                selected: !_grid,
+                onSelected: enabled ? (_) => _setDensity(grid: false) : null,
               ),
-              DropdownButton<int>(
-                key: const Key('deck-grid-columns'),
-                value: _columns,
-                onChanged: enabled
-                    ? (value) => _setDensity(columns: value)
-                    : null,
-                items: [
-                  for (var value = 1; value <= 5; value++)
-                    DropdownMenuItem(
-                      value: value,
-                      child: Text('$value colunas'),
-                    ),
-                ],
+              ChoiceChip(
+                label: const Text('Grade de cartas'),
+                selected: _grid,
+                onSelected: enabled ? (_) => _setDensity(grid: true) : null,
               ),
             ],
           ),
+          if (_grid)
+            Wrap(
+              spacing: 16,
+              runSpacing: 4,
+              children: [
+                DropdownButton<int>(
+                  key: const Key('deck-grid-rows'),
+                  value: _rows,
+                  onChanged: enabled
+                      ? (value) => _setDensity(rows: value)
+                      : null,
+                  items: [
+                    for (var value = 2; value <= 6; value++)
+                      DropdownMenuItem(
+                        value: value,
+                        child: Text('$value linhas'),
+                      ),
+                  ],
+                ),
+                DropdownButton<int>(
+                  key: const Key('deck-grid-columns'),
+                  value: _columns,
+                  onChanged: enabled
+                      ? (value) => _setDensity(columns: value)
+                      : null,
+                  items: [
+                    for (var value = 1; value <= 5; value++)
+                      DropdownMenuItem(
+                        value: value,
+                        child: Text('$value colunas'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
         ],
       ),
     );

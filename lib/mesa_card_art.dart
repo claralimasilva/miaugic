@@ -157,14 +157,15 @@ class CardAnalysisMetadata {
     // Double-faced cards can omit top-level colors. For transform and
     // modal DFCs use the documented characteristics of the front face.
     final faces = value['card_faces'];
-    final front = (value['layout'] == 'transform' ||
-            value['layout'] == 'modal_dfc') &&
-        faces is List &&
-        faces.isNotEmpty &&
-        faces.first is Map
+    final front =
+        (value['layout'] == 'transform' || value['layout'] == 'modal_dfc') &&
+            faces is List &&
+            faces.isNotEmpty &&
+            faces.first is Map
         ? faces.first as Map
         : null;
-    final colors = _readColors(value['colors']) ??
+    final colors =
+        _readColors(value['colors']) ??
         (front == null ? null : _readColors(front['colors']));
     final identity = _readColors(value['color_identity']);
     if (mana == null && colors == null && identity == null) return null;
@@ -280,7 +281,8 @@ class MesaCardArt {
     }
     final oldPath = source.pathSegments;
     final newPath = confirmed.source.pathSegments;
-    final exactPrinting = oldPath.length >= 3 &&
+    final exactPrinting =
+        oldPath.length >= 3 &&
         newPath.length >= 3 &&
         oldPath[0] == 'card' &&
         newPath[0] == 'card' &&

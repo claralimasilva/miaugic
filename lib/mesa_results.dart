@@ -37,7 +37,8 @@ MesaResultDeckChoice? _readDeckChoice(Object? raw) {
   if (raw is! Map ||
       raw['id'] is! String ||
       !_validResultId.hasMatch(raw['id'] as String) ||
-      raw['label'] is! String) return null;
+      raw['label'] is! String)
+    return null;
   final label = normalizeMesaDeckName(raw['label'] as String);
   return label == null ? null : (id: raw['id'] as String, label: label);
 }
@@ -77,7 +78,8 @@ class MesaMatchResult {
                        'label': playerDeckChoices[seat]!.label,
                      },
              )
-           else null,
+           else
+             null,
        ]) {
     if (!_validResultId.hasMatch(id) ||
         (backupOriginId != null && !_validResultId.hasMatch(backupOriginId!))) {
@@ -174,7 +176,10 @@ class MesaMatchResult {
     if (playerDeckChoices.any((deck) => deck != null))
       'playerDeckChoices': [
         for (final choice in playerDeckChoices)
-          if (choice == null) null else {'id': choice.id, 'label': choice.label},
+          if (choice == null)
+            null
+          else
+            {'id': choice.id, 'label': choice.label},
       ],
     if (deckCorrected) 'deckCorrected': true,
     if (backupOriginId != null) 'backupOriginId': backupOriginId,
@@ -218,7 +223,8 @@ class MesaMatchResult {
             ? choices.take(names.length).map(_readDeckChoice).toList()
             : null,
         deckCorrected: raw['deckCorrected'] == true,
-        backupOriginId: raw['backupOriginId'] is String &&
+        backupOriginId:
+            raw['backupOriginId'] is String &&
                 _validResultId.hasMatch(raw['backupOriginId'] as String)
             ? raw['backupOriginId'] as String
             : null,
@@ -269,7 +275,8 @@ class MesaMatchResults {
         corrected.playerNames.length != expected.playerNames.length ||
         corrected.playerNames.indexed.any(
           (entry) => entry.$2 != expected.playerNames[entry.$1],
-        )) return false;
+        ))
+      return false;
     _items[index] = corrected;
     return true;
   }

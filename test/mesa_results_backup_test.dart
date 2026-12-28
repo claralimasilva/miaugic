@@ -27,36 +27,60 @@ void main() {
   test('same sequence in two installs does not overwrite either match', () {
     final local = MesaMatchResults()..record(_match(1));
     final incoming = [_match(2)];
-    expect(mergeMesaResultsBackup(local, incoming), (added: 1, duplicates: 0, corrected: 0, conflicts: 0));
+    expect(mergeMesaResultsBackup(local, incoming), (
+      added: 1,
+      duplicates: 0,
+      corrected: 0,
+      conflicts: 0,
+    ));
     expect(local.newestFirst.map((entry) => entry.id), [
       'importado-1',
       'mesa-1',
     ]);
-    expect(mergeMesaResultsBackup(local, incoming), (added: 0, duplicates: 1, corrected: 0, conflicts: 0));
+    expect(mergeMesaResultsBackup(local, incoming), (
+      added: 0,
+      duplicates: 1,
+      corrected: 0,
+      conflicts: 0,
+    ));
     expect(local.newestFirst, hasLength(2));
   });
 
   test('older backups cannot duplicate or revert a corrected deck', () {
     final original = _match(2);
     final corrected = original.correctDecks({
-      0: (commander: 'Comandante correto', deck: (id: 'deck-2', label: 'Deck 2')),
+      0: (
+        commander: 'Comandante correto',
+        deck: (id: 'deck-2', label: 'Deck 2'),
+      ),
     });
     final local = MesaMatchResults()..record(corrected);
-    final restored = decodeMesaResultsBackup(utf8.encode(encodeMesaResultsBackup(local)));
+    final restored = decodeMesaResultsBackup(
+      utf8.encode(encodeMesaResultsBackup(local)),
+    );
     expect(restored.single.toJson(), corrected.toJson());
-    expect(mergeMesaResultsBackup(local, [original]), (added: 0, duplicates: 1, corrected: 0, conflicts: 0));
+    expect(mergeMesaResultsBackup(local, [original]), (
+      added: 0,
+      duplicates: 1,
+      corrected: 0,
+      conflicts: 0,
+    ));
     expect(local.newestFirst.single.toJson(), corrected.toJson());
   });
 
   test('incoming correction replaces exact uncorrected match and invalidates only changed seat', () {
     final original = _match(2);
     final corrected = original.correctDecks({
-      0: (commander: 'Comandante correto', deck: (id: 'deck-2', label: 'Deck 2')),
+      0: (
+        commander: 'Comandante correto',
+        deck: (id: 'deck-2', label: 'Deck 2'),
+      ),
     });
     final local = MesaMatchResults()..record(original);
     final affected = <(String, Set<int>)>[];
-    final merged = mergeMesaResultsBackup(local, [corrected],
-      onCorrected: (id, seats) => affected.add((id, seats)));
+    final merged = mergeMesaResultsBackup(local, [
+      corrected,
+    ], onCorrected: (id, seats) => affected.add((id, seats)));
     expect(merged, (added: 0, duplicates: 0, corrected: 1, conflicts: 0));
     expect(affected, hasLength(1));
     expect(affected.single.$1, original.id);
@@ -89,16 +113,23 @@ void main() {
     expect(reopened.newestFirst, hasLength(1));
   });
 
-  test('distinct original IDs with identical immutable facts remain distinct', () {
-    final first = _match(2, id: 'mesa-1').correctDecks({
-      0: (commander: 'Corrigido', deck: null),
-    });
-    final second = _match(2, id: 'mesa-2');
-    final local = MesaMatchResults()..record(first);
-    expect(mergeMesaResultsBackup(local, [second]).added, 1);
-    expect(local.newestFirst, hasLength(2));
-    expect(local.newestFirst.any((result) => result.backupOriginId == 'mesa-2'), isTrue);
-  });
+  test(
+    'distinct original IDs with identical immutable facts remain distinct',
+    () {
+      final first = _match(
+        2,
+        id: 'mesa-1',
+      ).correctDecks({0: (commander: 'Corrigido', deck: null)});
+      final second = _match(2, id: 'mesa-2');
+      final local = MesaMatchResults()..record(first);
+      expect(mergeMesaResultsBackup(local, [second]).added, 1);
+      expect(local.newestFirst, hasLength(2));
+      expect(
+        local.newestFirst.any((result) => result.backupOriginId == 'mesa-2'),
+        isTrue,
+      );
+    },
+  );
 
   test('legacy imported alias can reconcile uniquely but ambiguous aliases conflict', () {
     final original = _match(2, id: 'mesa-9');

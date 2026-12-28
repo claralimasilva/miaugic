@@ -156,7 +156,10 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     if (cached != null && sameDeck && cached.commander != null) {
       _commander = cached.commander;
     }
-    _plan = planDeckRecommendations(widget.deck, confirmedCommander: _commander);
+    _plan = planDeckRecommendations(
+      widget.deck,
+      confirmedCommander: _commander,
+    );
     if (cached != null) {
       _selection = cached.selection;
       if (_selection != 'recommended' &&
@@ -306,7 +309,12 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
         page: next,
         refresh: refresh,
       );
-      final key = jsonEncode([widget.deck.id, _fingerprint, query.cacheKey, next]);
+      final key = jsonEncode([
+        widget.deck.id,
+        _fingerprint,
+        query.cacheKey,
+        next,
+      ]);
       final page = await (widget.cache?.fetch(key, request) ?? request());
       if (!mounted) return;
       setState(() {
@@ -537,7 +545,11 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                                 ? null
                                 : () => _fetch(restart: true, refresh: true),
                             icon: const Icon(Icons.refresh),
-                            label: Text(_searched ? 'Atualizar recomendações' : 'Buscar melhorias'),
+                            label: Text(
+                              _searched
+                                  ? 'Atualizar recomendações'
+                                  : 'Buscar melhorias',
+                            ),
                           ),
                           if (_searched)
                             Text(
