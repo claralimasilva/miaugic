@@ -803,7 +803,9 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
 
   Future<void> _editRoles(LocalDeck deck, DeckCard row) async {
     if (!_isCurrent(deck)) return;
-    final selected = <String>{...?row.functionalRoles};
+    final selected = <String>{
+      ...?row.functionalRoles?.where(cardFunctionalRoleKeys.contains),
+    };
     final result = await showDialog<({List<String>? roles})>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -813,8 +815,8 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Salve funções manuais, mesmo sem nenhuma selecionada, ou restaure a classificação automática.'),
-              for (final role in cardDisplayRoleKeys)
+              const Text('Salve funções manuais, mesmo sem nenhuma selecionada, ou restaure a classificação automática. As funções novas de exibição são exclusivamente automáticas.'),
+              for (final role in cardFunctionalRoleKeys)
                 CheckboxListTile(
                   key: ValueKey('deck-edit-role-$role'),
                   title: Text(deckAnalysisRoleLabel(role)),
@@ -841,7 +843,7 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
             ),
             FilledButton(
               key: const Key('deck-roles-save'),
-              onPressed: () => Navigator.pop(dialogContext, (roles: cardDisplayRoleKeys.where(selected.contains).toList())),
+              onPressed: () => Navigator.pop(dialogContext, (roles: cardFunctionalRoleKeys.where(selected.contains).toList())),
               child: const Text('Salvar funções'),
             ),
           ],

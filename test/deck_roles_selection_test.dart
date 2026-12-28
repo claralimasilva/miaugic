@@ -9,7 +9,7 @@ import 'package:miaugic/mesa_card_art.dart';
 
 String _id(int n) => 'ab000000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
 
-Map<String, Object?> _raw(int n, {String type = 'Creature — Cat', List<String> colors = const ['U']}) => {
+Map<String, Object?> _raw(int n, {String type = 'Creature — Cat', List<String> colors = const ['U'], String oracle = 'Draw a card.'}) => {
   'object': 'card',
   'id': _id(n),
   'oracle_id': _id(n),
@@ -18,7 +18,7 @@ Map<String, Object?> _raw(int n, {String type = 'Creature — Cat', List<String>
   'artist': 'Artista sintético',
   'set_name': 'Edição fictícia',
   'type_line': type,
-  'oracle_text': 'Draw a card.',
+  'oracle_text': oracle,
   'scryfall_uri': 'https://scryfall.com/card/syn/$n/carta',
   'image_uris': {
     'art_crop': 'https://cards.scryfall.io/art_crop/front/a/b/${_id(n)}.jpg',
@@ -31,8 +31,8 @@ Map<String, Object?> _raw(int n, {String type = 'Creature — Cat', List<String>
   'games': ['paper'],
 };
 
-MesaCardArt _art(int n) {
-  final raw = _raw(n);
+MesaCardArt _art(int n, {String oracle = 'Draw a card.'}) {
+  final raw = _raw(n, oracle: oracle);
   return MesaCardArt.fromJson({
     'name': raw['name'],
     'artist': raw['artist'],
@@ -66,6 +66,21 @@ void main() {
     expect(edited.setManualRoles(row.id, null).cards.single.functionalRoles, contains('draw'));
     expect(() => deck.setManualRoles(row.id, ['unknown']), throwsFormatException);
     expect(() => DeckCard.decode({...row.toJson(), 'manualRoles': null}), throwsFormatException);
+  });
+
+  test('derived display-only roles cannot become persisted manual roles', () {
+    final row = DeckCard(newDeckId(), _art(1, oracle: 'Flying\nDraw a card.'), 1);
+    final deck = LocalDeck(id: newDeckId(), name: 'Deck', cards: [row]);
+    expect(row.functionalRoles, containsAll(['draw', 'evasion']));
+    expect(analyzeDeck(deck).active.roleCount('evasion'), 1);
+    expect(() => deck.setManualRoles(row.id, ['evasion']), throwsFormatException);
+    expect(() => DeckCard.decode({...row.toJson(), 'manualRoles': ['evasion']}), throwsFormatException);
+    final forged = DeckCard(row.id, row.card, 1, manualRoles: const ['evasion']);
+    expect(() => DeckLibrary.encode([LocalDeck(id: deck.id, name: deck.name, cards: [forged])]), throwsFormatException);
+    final manual = deck.setManualRoles(row.id, []);
+    expect(manual.cards.single.functionalRoles, isEmpty);
+    final restored = manual.setManualRoles(row.id, null);
+    expect(restored.cards.single.functionalRoles, containsAll(['draw', 'evasion']));
   });
 
   test('explicit one-copy and full removal protect commander and preserve other areas', () {

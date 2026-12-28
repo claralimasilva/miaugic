@@ -50,11 +50,11 @@ class DeckCard {
 
   static List<String> validateManualRoles(Object? value) {
     if (value is! List ||
-        value.any((role) => role is! String || !cardDisplayRoleKeys.contains(role)) ||
+        value.any((role) => role is! String || !cardFunctionalRoleKeys.contains(role)) ||
         value.toSet().length != value.length) {
       throw const FormatException('Funções manuais inválidas.');
     }
-    return List.unmodifiable(cardDisplayRoleKeys.where(value.contains));
+    return List.unmodifiable(cardFunctionalRoleKeys.where(value.contains));
   }
 
   bool get missingCopies => (owned ?? 0) < quantity;
@@ -91,7 +91,7 @@ class DeckCard {
 
   // null means insufficient data, not a negative classification.
   List<String>? get functionalRoles {
-    if (manualRoles != null) return manualRoles;
+    if (manualRoles != null) return validateManualRoles(manualRoles);
     final metadata = card.oracleMetadata;
     final type = card.typeLine;
     if (metadata == null || type == null) return null;
