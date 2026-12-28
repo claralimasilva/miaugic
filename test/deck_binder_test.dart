@@ -66,13 +66,22 @@ void main() {
       await DeckLibrary.saveState(first, expected: empty, storage: storage);
       // The fake clock is not pumped while runAsync uses the real zone.
       await tester.runAsync(() async {
-        await DeckLibrary.saveState(second, expected: first, storage: storage)
-            .timeout(const Duration(seconds: 2));
+        await DeckLibrary.saveState(
+          second,
+          expected: first,
+          storage: storage,
+        ).timeout(const Duration(seconds: 2));
       });
-      expect((await DeckLibrary.loadState(storage: storage)).available(card), 2);
+      expect(
+        (await DeckLibrary.loadState(storage: storage)).available(card),
+        2,
+      );
       // Return to the fake zone; no completed real-zone Future is retained.
       await DeckLibrary.saveState(third, expected: second, storage: storage);
-      expect((await DeckLibrary.loadState(storage: storage)).available(card), 3);
+      expect(
+        (await DeckLibrary.loadState(storage: storage)).available(card),
+        3,
+      );
       expect(storage.writes, 3);
     },
   );
