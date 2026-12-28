@@ -136,17 +136,45 @@ LocalDeck moveConsideringToDeck(
     (row) => row.id == rowId,
     orElse: () => throw const FormatException('Carta indisponível.'),
   );
+  final existing = deck.cards
+      .where((entry) => entry.key == row.key)
+      .firstOrNull;
+  // An existing row has its own printing and metadata. Never silently
+  // discard a candidate's independent annotation or chosen art on a merge.
+  if (existing != null &&
+      (row.alternateArt != null ||
+          row.owned != null ||
+          row.note != null ||
+          existing.card.source != row.card.source)) {
+    throw const FormatException(
+      'Esta carta já está no deck com uma ficha distinta. Revise as duas fichas.',
+    );
+  }
   final next = applyDeckCardAddition(
     deck.removeConsidering(rowId, oneCopy: true),
     row.card,
     removeRowId: removeRowId,
   );
+  final cards = [
+    for (final added in next.cards)
+      if (existing == null && added.key == row.key)
+        DeckCard(
+          row.quantity == 1 ? row.id : added.id,
+          row.card,
+          1,
+          alternateArt: row.alternateArt,
+          owned: row.owned == null ? null : (row.owned! > 0 ? 1 : 0),
+          note: row.note,
+        )
+      else
+        added,
+  ];
   return LocalDeck(
     id: deck.id,
     name: deck.name,
     revision: deck.revision + 1,
     commanderRowId: next.commanderRowId,
-    cards: next.cards,
+    cards: cards,
     sideboard: next.sideboard,
     considering: next.considering,
   );

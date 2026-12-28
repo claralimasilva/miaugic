@@ -271,7 +271,7 @@ class LocalDeck {
         row.card,
         row.quantity - 1,
         alternateArt: row.alternateArt,
-        owned: row.owned == null ? null : min(row.owned!, row.quantity - 1),
+        owned: row.owned == null ? null : max(0, row.owned! - 1),
         note: row.note,
       );
     } else {

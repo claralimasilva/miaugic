@@ -156,6 +156,55 @@ void main() {
   );
 
   test(
+    'Considering promotion preserves notes, printing, art and owned copies',
+    () {
+      final original = sample();
+      final alternate = anotherArt();
+      final row = DeckCard(
+        newDeckId(),
+        original,
+        2,
+        alternateArt: alternate,
+        owned: 1,
+        note: 'Minha nota',
+      );
+      final deck = LocalDeck(
+        id: newDeckId(),
+        name: 'Candidatas',
+        considering: [row],
+      );
+      final restored = DeckLibrary.decode(DeckLibrary.encode([deck])).single;
+      final moved = moveConsideringToDeck(restored, row.id);
+      expect(moved.cards.single.card.source, original.source);
+      expect(moved.cards.single.alternateArt?.image, alternate.image);
+      expect(moved.cards.single.note, 'Minha nota');
+      expect(moved.cards.single.owned, 1);
+      expect(moved.considering.single.id, row.id);
+      expect(moved.considering.single.owned, 0);
+      expect(moved.considering.single.note, 'Minha nota');
+      expect(() => moveConsideringToDeck(moved, row.id), throwsFormatException);
+      final unique = LocalDeck(
+        id: newDeckId(),
+        name: 'Única',
+        considering: [
+          DeckCard(
+            row.id,
+            original,
+            1,
+            alternateArt: alternate,
+            owned: 0,
+            note: 'Minha nota',
+          ),
+        ],
+      );
+      final promoted = moveConsideringToDeck(unique, row.id);
+      expect(promoted.cards.single.id, row.id);
+      expect(promoted.cards.single.note, 'Minha nota');
+      expect(promoted.considering, isEmpty);
+    },
+  );
+
+  test(
     'a full deck requires replacing a main card before moving a candidate',
     () {
       final deck =
