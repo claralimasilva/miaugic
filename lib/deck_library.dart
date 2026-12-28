@@ -554,8 +554,9 @@ class LocalDeck {
         if (validated != null &&
             row.manualRoles != null &&
             validated.length == row.manualRoles!.length &&
-            validated.every(row.manualRoles!.contains))
+            validated.every(row.manualRoles!.contains)) {
           return row;
+        }
         return DeckCard(
           row.id,
           row.card,
@@ -786,8 +787,9 @@ class DeckLibrary {
         ...deck.sideboard,
         ...deck.considering,
       ].any((row) => row.manualRoles != null),
-    ))
+    )) {
       return 6;
+    }
     if (decks.any((deck) => deck.considering.isNotEmpty)) return 5;
     if (decks.any(
       (deck) => [

@@ -64,8 +64,9 @@ class DeckPtaxQuote {
     if (rate == null ||
         date == null ||
         date.isAfter(today) ||
-        today.difference(date).inDays > 30)
+        today.difference(date).inDays > 30) {
       return null;
+    }
     return DeckPtaxQuote(rate, dateRaw, _day(now));
   }
 
@@ -123,8 +124,9 @@ class DeckPtaxRate {
       if (!attempted) return null;
       final response = await _request(deckPtaxUrl)
           .timeout(const Duration(seconds: 12));
-      if (response.statusCode != 200 || response.bodyBytes.length > 4096)
+      if (response.statusCode != 200 || response.bodyBytes.length > 4096) {
         return null;
+      }
       if (_day(_now()) != day) return null;
       final quote = DeckPtaxQuote.parse(
         jsonDecode(utf8.decode(response.bodyBytes)),
@@ -157,8 +159,9 @@ class DeckPtaxRate {
       await for (final chunk in stream.stream.timeout(
         const Duration(seconds: 12),
       )) {
-        if (bytes.length + chunk.length > 4096)
+        if (bytes.length + chunk.length > 4096) {
           throw const FormatException('PTAX muito grande');
+        }
         bytes.addAll(chunk);
       }
       return http.Response.bytes(

@@ -20,9 +20,9 @@ MesaCardArt card(
   'name': name,
   'artist': 'Synthetic artist',
   'image':
-      'https://cards.scryfall.io/art_crop/front/a/b/ab000000-0000-0000-0000-00000000000${index}.jpg',
+      'https://cards.scryfall.io/art_crop/front/a/b/ab000000-0000-0000-0000-00000000000$index.jpg',
   'source': 'https://scryfall.com/card/syn/$index/card',
-  'oracleId': '00000000-0000-0000-0000-00000000000${index}',
+  'oracleId': '00000000-0000-0000-0000-00000000000$index',
   'typeLine': type,
   'oracleMetadata': {'oracle_text': oracle},
   'analysisMetadata': {

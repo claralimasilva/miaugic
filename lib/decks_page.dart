@@ -416,8 +416,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         next = deck.withAnalysisMetadata(confirmed);
       }
       final selected = next.choosePartner(row.id);
-      if (!identical(selected, deck) && _isCurrent(deck))
+      if (!identical(selected, deck) && _isCurrent(deck)) {
         await _replace(selected);
+      }
     } on FormatException catch (error) {
       _message(error.message);
     } catch (_) {
@@ -633,7 +634,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         ],
       ),
     );
-    if (target == null || !_stillStored(target)) return;
+    if (!mounted || target == null || !_stillStored(target)) return;
     bool replace = target.count >= recommendedCommanderDeckSize;
     if (!replace) {
       final action = await showDialog<bool>(
@@ -751,8 +752,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           // Persist confirmed relationships even if the optional detail
           // request fails or is rate-limited. Do not retry automatically.
           if (!identical(enriched, deck)) await _replace(enriched);
-          if (mounted)
+          if (mounted) {
             _message('Fichas atualizadas parcialmente. Tente mais tarde.');
+          }
           return;
         }
       }
@@ -1137,7 +1139,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         );
         return (cards: cards, error: null);
       } catch (error) {
-        return (cards: const [], error: error);
+        return (cards: const <MesaCardArt>[], error: error);
       }
     }
 
@@ -1172,10 +1174,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
               final results = (snapshot.data?.cards ?? const <MesaCardArt>[])
                   .where((card) => !known.contains(deckCatalogKey(card)))
                   .toList();
-              if (results.isEmpty)
+              if (results.isEmpty) {
                 return const Text(
                   'Nenhuma carta parecida encontrada fora do deck e da reserva.',
                 );
+              }
               return ListView(
                 children: [
                   const Text(
@@ -1913,10 +1916,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       return const Text('Terreno');
     }
     if (roles == null) return const Text('Funções: sem dados');
-    if (roles.isEmpty)
+    if (roles.isEmpty) {
       return Text(
         manual ? 'Funções manuais: nenhuma' : 'Funções: nenhuma identificada',
       );
+    }
     return Wrap(
       spacing: 6,
       runSpacing: 4,

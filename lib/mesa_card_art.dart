@@ -204,8 +204,9 @@ class CardTokenReference {
         name is! String ||
         name.trim().isEmpty ||
         name.length > 180 ||
-        type == null)
+        type == null) {
       return null;
+    }
     Uri? image(Object? raw, String rendition) {
       final result = _catalogImage(raw, rendition);
       return result?.pathSegments.last == '$id.jpg' ? result : null;
@@ -241,8 +242,9 @@ class CardTokenReference {
       final token = fromJson(item);
       if (token == null) return null;
       final old = tokens[token.id];
-      if (old != null && (old.name != token.name || old.type != token.type))
+      if (old != null && (old.name != token.name || old.type != token.type)) {
         return null;
+      }
       tokens[token.id] = token;
     }
     if (tokens.length > 32) return null;
@@ -498,8 +500,9 @@ class MesaCardArt {
     final right = _catalogImage(confirmed.image.toString(), 'art_crop');
     if (left == null ||
         right == null ||
-        left.pathSegments.last != right.pathSegments.last)
+        left.pathSegments.last != right.pathSegments.last) {
       return false;
+    }
     final oldRoute = source.pathSegments;
     final newRoute = confirmed.source.pathSegments;
     return oldRoute.length >= 4 &&
