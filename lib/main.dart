@@ -229,6 +229,7 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
             index: fullTable ? _mesaTab : _tab,
             children: [
               MiaugicCardsPage(
+                active: !fullTable && _tab == _cardsTab,
                 search: widget.cardSearch,
                 open: widget.openCardLink,
                 priceScope: () => _mesa.currentState?.ligaMagicAccountScope,
