@@ -65,6 +65,37 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('TXT import accepts UTF-8 BOM and preserves sections', () async {
+    const raw = 'Commander\n1 Árvore\nDeck\n2 Carta 2';
+    final encoded = utf8.encode('\ufeff$raw');
+    final text = await readDeckImportText('DECK.TXT', Stream.value(encoded));
+    expect(DeckImportList.parse(text).count, 3);
+    expect(DeckImportList.parse(text).lines.first.name, 'Árvore');
+  });
+
+  test(
+    'TXT rejects invalid UTF-8, extension, size and parser limits',
+    () async {
+      for (final (name, chunks) in [
+        ('deck.csv', [utf8.encode('1 Carta 1')]),
+        (
+          'deck.txt',
+          [
+            [0xff, 0xfe],
+          ],
+        ),
+        ('deck.txt', [List<int>.filled(192004, 65)]),
+        ('deck.txt', [utf8.encode('Carta sem quantidade')]),
+        ('deck.txt', [utf8.encode(List.filled(501, '1 Carta 1').join('\n'))]),
+      ]) {
+        await expectLater(
+          readDeckImportText(name, Stream.fromIterable(chunks)),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+
   test('paste parser preserves quantities and separates sections', () {
     final list = DeckImportList.parse(
       'Commander\n1 Carta 1 (SYN) 1\nDeck\n2x Carta 2\n3 Carta 2\nSideboard\n1 Carta 2',
@@ -81,7 +112,7 @@ void main() {
       '0 Carta 1',
       '1000 Carta 1',
       'Commander\n2 Carta 1',
-      'Commander\n1 Carta 1\n1 Carta 2',
+      'Commander\n1 Carta 1\n1 Carta 2\n1 Carta 3',
       'Commander\n1 Carta 1\nDeck\n1 Carta 1',
       '1 Carta 1 (ABC) 3 *F*',
       '1 Carta 1\nCompanion\n1 Carta 2',
@@ -271,6 +302,59 @@ void main() {
     expect((await DeckLibrary.load(storage: storage)).last.id, imported.id);
   });
 
+  test(
+    'explicit candidate or confirmed partial import may save 99 or 101',
+    () async {
+      final input = DeckImportList.parse(
+        'Commander\n1 Carta 1\nDeck\n98 Carta 2\n2 Nome incompleto',
+      );
+      final review = await DeckImportCatalog(
+        post: (_, _, body) async {
+          final items = identifiers(body);
+          return reply(
+            items.take(2).map(resolveFake).toList(),
+            missing: [items.last],
+          );
+        },
+      ).resolve(input);
+      expect(review.complete, isFalse);
+      expect(review.unresolved.single.line.quantity, 2);
+      final partial = review.resolvedOnly!.newDeck('Parcial');
+      expect(partial.count, 99);
+      final raw = fakeCard('Carta 3', 3);
+      final selected = (await DeckImportCatalog(
+        post: (_, _, _) async => reply([raw]),
+      ).resolve(DeckImportList.parse('1 Carta 3'))).rows.single.card!;
+      final full = review.chooseCandidate(2, selected).newDeck('Completo');
+      expect(full.count, 101);
+      expect(full.commander?.card.catalogName, 'Carta 1');
+      expect(full.cards.last.quantity, 2);
+      expect(review.rows.last.card, isNull);
+      expect(
+        DeckLibrary.decode(DeckLibrary.encode([partial, full]))
+            .map((d) => d.count),
+        [99, 101],
+      );
+    },
+  );
+
+  test(
+    'partial import cannot silently omit a commander or all active cards',
+    () {
+      for (final raw in [
+        'Commander\n1 Falta\nDeck\n1 Carta 2',
+        'Deck\n1 Falta\nSideboard\n1 Carta 2',
+      ]) {
+        final input = DeckImportList.parse(raw);
+        final review = DeckImportReview([
+          DeckImportResolved(input.lines.first, null, 'Carta não encontrada'),
+          DeckImportResolved(input.lines.last, sample(), null),
+        ]);
+        expect(review.resolvedOnly, isNull);
+      }
+    },
+  );
+
   test('different printings of one Oracle in a section are blocked, across sections preserved', () async {
     Future<DeckImportReview> run(String raw) => DeckImportCatalog(
       post: (_, _, body) async {
@@ -326,6 +410,140 @@ void main() {
       expect(() => partial.newDeck('Incompleto'), throwsFormatException);
     },
   );
+
+  test(
+    'localized unresolved item never discards other confirmed rows',
+    () async {
+      final requests = <String>[];
+      final catalog = DeckImportCatalog(
+        delay: (_) async {},
+        post: (_, _, body) async {
+          requests.add('collection');
+          return reply([
+            fakeCard('Carta 1', 1),
+            fakeCard('Gisa, Glorious Resurrector', 2),
+            fakeCard("Witch's Cottage", 3),
+          ]);
+        },
+        getNamed: (uri, _) async {
+          requests.add(uri.queryParameters['exact']!);
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                ...fakeCard('Gisa, Glorious Resurrector', 2),
+                'printed_name': 'Gisa, Ressuscitadora Gloriosa',
+              }),
+            ),
+            200,
+          );
+        },
+      );
+      final review = await catalog.resolve(
+        DeckImportList.parse(
+          '1 Carta 1\n1 Gisa, Ressuscitadora Gloriosa\n1 Witch’s Cottage',
+        ),
+      );
+      expect(requests, ['collection', 'Gisa, Ressuscitadora Gloriosa']);
+      expect(review.complete, isTrue);
+      expect(review.newDeck('Localizado').count, 3);
+    },
+  );
+
+  test(
+    'collection coalesces aliases and omits not_found without losing matches',
+    () async {
+      final review = await DeckImportCatalog(
+        post: (_, _, _) async => http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'object': 'list',
+              'data': [
+                {...fakeCard('Carta 1', 1), 'printed_name': 'Carta Um'},
+                fakeCard('Carta 2', 2),
+              ],
+            }),
+          ),
+          200,
+        ),
+      ).resolve(DeckImportList.parse('1 Carta 1\n1 Carta Um\n1 Carta 2'));
+      expect(review.complete, isTrue);
+      expect(review.newDeck('Alias').count, 3);
+      expect(review.newDeck('Alias').cards.length, 2);
+    },
+  );
+
+  test('retry only unresolved names and retain successful batch', () async {
+    var now = DateTime.utc(2026, 12, 27);
+    var calls = 0;
+    final catalog = DeckImportCatalog(
+      now: () => now,
+      delay: (_) async {},
+      post: (_, _, body) async {
+        calls++;
+        final items = identifiers(body);
+        if (calls == 1) {
+          return reply([resolveFake(items.first)], missing: [items.last]);
+        }
+        expect(items, [
+          {'name': 'Carta 2'},
+        ]);
+        return reply([resolveFake(items.single)]);
+      },
+    );
+    final input = DeckImportList.parse('1 Carta 1\n1 Carta 2');
+    final first = await catalog.resolve(input);
+    expect(first.complete, isFalse);
+    expect(first.rows.first.card, isNotNull);
+    now = now.add(const Duration(seconds: 1));
+    final second = await catalog.resolve(input, previous: first);
+    expect(second.complete, isTrue);
+    expect(calls, 2);
+  });
+
+  test(
+    'bounded named fallback visits sixth unresolved row on next consult',
+    () async {
+      var now = DateTime.utc(2026, 12, 27);
+      final attempts = <String>[];
+      final catalog = DeckImportCatalog(
+        now: () => now,
+        delay: (_) async {},
+        post: (_, _, body) async => reply([], missing: identifiers(body)),
+        getNamed: (uri, _) async {
+          final name = uri.queryParameters['exact']!;
+          attempts.add(name);
+          if (name != 'Carta 6') return http.Response('', 404);
+          return http.Response.bytes(
+            utf8.encode(jsonEncode(fakeCard(name, 6))),
+            200,
+          );
+        },
+      );
+      final input = DeckImportList.parse(
+        [for (var i = 1; i <= 6; i++) '1 Carta $i'].join('\n'),
+      );
+      final first = await catalog.resolve(input);
+      expect(attempts, [for (var i = 1; i <= 5; i++) 'Carta $i']);
+      expect(first.complete, isFalse);
+      now = now.add(const Duration(seconds: 1));
+      final second = await catalog.resolve(input, previous: first);
+      expect(attempts, [for (var i = 1; i <= 6; i++) 'Carta $i']);
+      expect(second.rows.last.card?.name, 'Carta 6');
+      expect(second.complete, isFalse);
+    },
+  );
+
+  test('fallback cannot accept a different unconfirmed name', () async {
+    final catalog = DeckImportCatalog(
+      delay: (_) async {},
+      post: (_, _, body) async => reply([], missing: identifiers(body)),
+      getNamed: (_, _) async =>
+          http.Response(jsonEncode(fakeCard('Outra Carta', 2)), 200),
+    );
+    final review = await catalog.resolve(DeckImportList.parse('1 Carta 1'));
+    expect(review.complete, isFalse);
+    expect(review.rows.single.card, isNull);
+  });
 
   test(
     'rate limit stops batches and cannot be retried during the requested wait',
@@ -422,6 +640,59 @@ void main() {
     expect(await DeckLibrary.load(), isEmpty);
     expect(find.text('Importado'), findsNothing);
   });
+
+  testWidgets(
+    'partial import lists omitted quantities and requires confirmation',
+    (tester) async {
+      final catalog = DeckImportCatalog(
+        post: (_, _, body) async {
+          final items = identifiers(body);
+          return reply([resolveFake(items.first)], missing: [items.last]);
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: MiaugicDecksPage(importCatalog: catalog)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Importar lista de deck'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('deck-import-name')),
+        'Parcial',
+      );
+      await tester.enterText(
+        find.byKey(const Key('deck-import-list')),
+        '99 Carta 1\n2 Carta 2',
+      );
+      final consult = find.text('Consultar cartas');
+      await tester.ensureVisible(consult);
+      await tester.tap(consult);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Salvar novo deck'),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.text('Salvar cartas resolvidas'));
+      await tester.pumpAndSettle();
+      expect(find.text('Salvar apenas cartas resolvidas?'), findsOneWidget);
+      expect(find.widgetWithText(SelectableText, '2 Carta 2'), findsOneWidget);
+      expect(await DeckLibrary.load(), isEmpty);
+      await tester.tap(find.text('Voltar'));
+      await tester.pumpAndSettle();
+      expect(await DeckLibrary.load(), isEmpty);
+      await tester.tap(find.text('Salvar cartas resolvidas'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirmar importação parcial'));
+      await tester.pumpAndSettle();
+      expect((await DeckLibrary.load()).single.count, 99);
+    },
+  );
 
   testWidgets('preview then explicit save imports a new deck', (tester) async {
     final catalog = DeckImportCatalog(

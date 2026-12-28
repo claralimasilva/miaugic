@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'card_functional_roles.dart';
 import 'deck_analysis.dart';
 import 'deck_library.dart';
+import 'deck_improvements.dart';
+import 'deck_role_guide.dart';
 
 typedef DeckAnalysisOpenCard = Future<void> Function(DeckAnalysisEntry entry);
 typedef DeckAnalysisComplete = Future<LocalDeck?> Function(LocalDeck deck);
@@ -187,7 +189,7 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
       _Scope.reserve => result.reserve,
     };
     final theme = Theme.of(context);
-    final identity = _deck.commander?.card.analysisMetadata?.colorIdentity;
+    final identity = _deck.commanderColorIdentity;
     const identityLabels = {
       'W': 'Branco',
       'U': 'Azul',
@@ -209,6 +211,14 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
           '${result.active.total} cartas no deck ativo',
           style: theme.textTheme.titleMedium,
         ),
+        if (_deck.commander != null &&
+            result.active.total != recommendedCommanderDeckSize)
+          Text(
+            'Commander exige $recommendedCommanderDeckSize cartas no deck ativo. '
+            'Este rascunho pode ser editado e salvo.',
+            key: const Key('deck-commander-size-warning'),
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
         const SizedBox(height: 4),
         Text(
           'Principal: ${result.main.total} · Comandante: '
@@ -216,8 +226,9 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
         ),
         if (_deck.commander != null)
           Text(
-            'Identidade de cor do comandante: '
-            '$identityLabel',
+            _deck.commanders.length == 1
+                ? 'Identidade de cor do comandante: $identityLabel'
+                : 'Identidade de cor dos comandantes: $identityLabel',
           ),
         if (missing > 0) ...[
           Text('$missing cartas distintas ainda têm dados incompletos.'),
@@ -305,6 +316,14 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
             ),
           const SizedBox(height: 16),
           _Heading('Funções estimadas', theme),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => showDeckRoleGuide(context),
+              icon: const Icon(Icons.info_outline),
+              label: const Text('Como as funções são estimadas'),
+            ),
+          ),
           const Text(
             'Uma carta pode ter várias funções. Toque para ver as cartas '
             'e quantidades desta seção.',

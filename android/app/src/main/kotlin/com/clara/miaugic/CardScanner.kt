@@ -72,19 +72,26 @@ class CardScanner(private val activity: Activity) {
         }
     }
 
-    fun complete(requestCode: Int, resultCode: Int): Boolean {
+    fun complete(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != REQUEST) return false
         val result = pending ?: return true
         if (!capturing) return true
         capturing = false
         revoke()
         val file = photo
-        if (resultCode != Activity.RESULT_OK || file == null) {
+        if (resultCode != Activity.RESULT_OK) {
             finish(result, null)
             return true
         }
+        // Some camera apps return a bounded bitmap instead of writing EXTRA_OUTPUT.
+        // Only accept the in-memory bitmap, never a caller-provided URI or path.
+        val thumbnail = returnedThumbnail(data)
         Thread {
-            val bitmap = try { decode(file) } catch (_: Exception) { null }
+            val decoded = try { file?.let(::decode) } catch (_: Exception) { null }
+            val bitmap = decoded ?: thumbnail
+            if (decoded != null && thumbnail != null && thumbnail !== decoded) {
+                thumbnail.recycle()
+            }
             activity.runOnUiThread {
                 if (pending !== result) {
                     bitmap?.recycle()
@@ -96,6 +103,17 @@ class CardScanner(private val activity: Activity) {
             }
         }.start()
         return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun returnedThumbnail(data: Intent?): Bitmap? {
+        val bitmap = try { data?.extras?.get("data") as? Bitmap } catch (_: Exception) { null }
+        if (bitmap == null || bitmap.isRecycled) return null
+        if (bitmap.width !in 1..MAX_EDGE || bitmap.height !in 1..MAX_EDGE) {
+            bitmap.recycle()
+            return null
+        }
+        return bitmap
     }
 
     private fun decode(file: File): Bitmap? {

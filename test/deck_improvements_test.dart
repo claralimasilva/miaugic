@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:miaugic/deck_improvements.dart';
+import 'package:miaugic/deck_analysis_panel.dart';
 import 'package:miaugic/deck_library.dart';
 import 'package:miaugic/decks_page.dart';
 import 'package:miaugic/mesa_card_art.dart';
@@ -359,9 +360,21 @@ void main() {
     final full = _fixture(mainCopies: 99);
     final candidate = _card(4);
     expect(full.count, 100);
+    final grown = applyDeckCardAddition(full, candidate, requireMissing: true);
+    expect(grown.count, 101);
+    expect(grown.commanderRowId, full.commanderRowId);
+    expect(grown.sideboard.single.toJson(), full.sideboard.single.toJson());
+    final draft = _fixture(mainCopies: 98);
+    final exactly = applyDeckCardAddition(
+      draft,
+      candidate,
+      requireMissing: true,
+    );
+    expect(exactly.count, 100);
     expect(
-      () => applyDeckCardAddition(full, candidate, requireMissing: true),
-      throwsFormatException,
+      DeckLibrary.decode(DeckLibrary.encode([draft, grown]))
+          .map((d) => d.count),
+      [99, 101],
     );
     expect(
       () => applyDeckCardAddition(
@@ -409,6 +422,27 @@ void main() {
       1,
     );
     expect(full.cards.last.quantity, 99);
+  });
+
+  testWidgets('Commander size warning is advisory for 99 and 101 cards', (
+    tester,
+  ) async {
+    for (final count in [99, 100, 101]) {
+      final deck = _fixture(mainCopies: count - 1);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(count),
+          home: Scaffold(
+            body: SingleChildScrollView(child: DeckAnalysisPanel(deck: deck)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('deck-commander-size-warning')),
+        count == 100 ? findsNothing : findsOneWidget,
+      );
+    }
   });
 
   testWidgets('land is labeled Terreno, not an unidentified function', (

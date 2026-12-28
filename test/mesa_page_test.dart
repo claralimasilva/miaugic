@@ -15,9 +15,15 @@ Finder _orientation(int player) =>
 String? _shownLife(WidgetTester tester, int player) =>
     tester.widget<Text>(_life(player)).data;
 
-Future<void> _show(WidgetTester tester) async {
+Future<void> _show(WidgetTester tester, {bool reduceMotion = false}) async {
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) => reduceMotion
+          ? MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            )
+          : child!,
       home: Scaffold(
         body: Builder(
           builder: (context) => MiaugicMesaPage(
@@ -171,6 +177,73 @@ void main() {
     expect(signed(1), '+1');
     await _tap(tester, find.byTooltip('Configurar mesa'));
     expect(badge(1), findsNothing);
+  });
+
+  testWidgets('holding life steps repeats five, stops on release and cancel', (
+    tester,
+  ) async {
+    await _show(tester);
+    final badge = find.byKey(const ValueKey('player-life-streak-1'));
+    final plus = await tester.startGesture(tester.getCenter(_plus(1)));
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(_shownLife(tester, 1), '45');
+    expect(tester.widget<Text>(badge).data, '+5');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(_shownLife(tester, 1), '45');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(_shownLife(tester, 1), '50');
+    expect(tester.widget<Text>(badge).data, '+10');
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(_shownLife(tester, 1), '55');
+    expect(tester.widget<Text>(badge).data, '+15');
+    await plus.up();
+    await tester.pump(const Duration(seconds: 2));
+    expect(_shownLife(tester, 1), '55');
+    await tester.tap(_minus(1));
+    await tester.pump();
+    expect(_shownLife(tester, 1), '54');
+    final minus = await tester.startGesture(tester.getCenter(_minus(1)));
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(_shownLife(tester, 1), '49');
+    expect(tester.widget<Text>(badge).data, '−5');
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(_shownLife(tester, 1), '44');
+    expect(tester.widget<Text>(badge).data, '−10');
+    await minus.cancel();
+    await tester.pump(const Duration(seconds: 2));
+    expect(_shownLife(tester, 1), '44');
+    await _tap(tester, find.byTooltip('Desfazer'));
+    expect(_shownLife(tester, 1), '49');
+    expect(_shownLife(tester, 2), '40');
+  });
+
+  testWidgets('holding stops once the player reaches zero', (tester) async {
+    await _show(tester);
+    final hold = await tester.startGesture(tester.getCenter(_minus(1)));
+    await tester.pump(const Duration(milliseconds: 550));
+    for (var i = 0; i < 9; i++) {
+      await tester.pump(const Duration(milliseconds: 700));
+    }
+    expect(find.byKey(const ValueKey('player-zero-life-1')), findsOneWidget);
+    await hold.up();
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    final stored = jsonDecode(prefs.getString('miaugic.mesao.v1')!) as Map;
+    expect(stored['table']['players'][0]['life'], 0);
+    await _tap(tester, find.byTooltip('Desfazer'));
+    expect(_shownLife(tester, 1), '5');
+  });
+
+  testWidgets('dice toolbar opens dialog without changing life', (
+    tester,
+  ) async {
+    await _show(tester, reduceMotion: true);
+    await _tap(tester, find.byTooltip('Rolar dados'));
+    expect(find.text('d100'), findsOneWidget);
+    await _tap(tester, find.text('Rolar'));
+    expect(find.byKey(const ValueKey('mesa-dice-total')), findsOneWidget);
+    await _tap(tester, find.text('Fechar'));
+    expect(_shownLife(tester, 1), '40');
   });
 
   testWidgets(

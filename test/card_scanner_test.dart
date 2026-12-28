@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -20,8 +21,9 @@ void main() {
         '\n',
         List.filled(81, 'A').join(),
         'Lightning Bolt',
+        'Anel Solar',
       ]),
-      ['Sol Ring', 'Lightning Bolt'],
+      ['Sol Ring', 'Lightning Bolt', 'Anel Solar'],
     );
     expect(validScanName(''), isFalse);
     expect(validScanName('x\u0000y'), isFalse);
@@ -118,6 +120,38 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('miaugic-card-scan')));
     await tester.pumpAndSettle();
     expect(find.text('Conferir carta fotografada'), findsNothing);
+    expect(requests, isEmpty);
+  });
+  testWidgets('distinguishes camera image failure from empty OCR', (
+    tester,
+  ) async {
+    final requests = <Uri>[];
+    await tester.pumpWidget(
+      screen(() async => throw PlatformException(code: 'image'), requests),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('miaugic-card-scan')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'A câmera não entregou uma foto legível. Digite o nome da carta.',
+      ),
+      findsOneWidget,
+    );
+    expect(requests, isEmpty);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(screen(() async => [], requests));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('miaugic-card-scan')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Nenhum texto legível na foto. Aproxime a câmera do título ou digite o nome da carta.',
+      ),
+      findsOneWidget,
+    );
     expect(requests, isEmpty);
   });
 }

@@ -109,7 +109,12 @@ void main() {
         tester.widget<Text>(cue).data!.replaceAll("\n", " "),
         mesaZeroLifePhrase(1, match: match),
       );
-      await tester.longPress(plus);
+      final recovery = await tester.startGesture(tester.getCenter(plus));
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(tester.widget<Text>(_seat('life', 1)).data, '4');
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(tester.widget<Text>(_seat('life', 1)).data, '4');
+      await recovery.up();
       await tester.pumpAndSettle();
       expect(tester.widget<Text>(_seat('life', 1)).data, '4');
       expect(cue, findsNothing);

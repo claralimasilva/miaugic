@@ -170,7 +170,7 @@ DeckAnalysis analyzeDeck(LocalDeck deck) {
     for (final row in deck.cards)
       DeckAnalysisEntry(
         row,
-        row.id == deck.commanderRowId
+        deck.commanderRowIds.contains(row.id)
             ? DeckAnalysisArea.commander
             : DeckAnalysisArea.main,
       ),
@@ -243,9 +243,9 @@ DeckAnalysisSummary _summarize(Iterable<DeckAnalysisEntry> entries) {
 
     // Lands are already counted above and intentionally have no automatic
     // functional roles. Do not report them as unclassified or missing Oracle.
-    if (front.contains('Land')) continue;
+    if (front.contains('Land') && row.manualRoles == null) continue;
     final roles = row.functionalRoles;
-    if (front.isEmpty || roles == null) {
+    if ((front.isEmpty && row.manualRoles == null) || roles == null) {
       unknownRoles += quantity;
     } else if (roles.isEmpty) {
       noEstimatedRole += quantity;

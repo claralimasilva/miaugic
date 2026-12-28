@@ -7,6 +7,7 @@ typedef LigaPriceLookup = Future<Object?> Function(Map<String, String> card);
 
 Uri ligaMagicCardUrl(String name) => Uri.https('www.ligamagic.com.br', '/', {
   'view': 'cards/card',
+  'show': '1',
   'card': name,
 });
 

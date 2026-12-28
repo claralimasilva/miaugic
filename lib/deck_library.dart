@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'card_functional_roles.dart';
+import 'deck_commander_rules.dart';
 import 'mesa_card_art.dart';
 
 final _uuid = RegExp(
@@ -35,6 +36,7 @@ class DeckCard {
     this.alternateArt,
     this.owned,
     this.note,
+    this.manualRoles,
   });
   final String id;
   final MesaCardArt card;
@@ -44,6 +46,23 @@ class DeckCard {
   // Explicit zero and empty text are distinct local choices.
   final int? owned;
   final String? note;
+
+  /// Null is automatic; an explicit empty list disables all automatic roles.
+  final List<String>? manualRoles;
+
+  static List<String> validateManualRoles(Object? value) {
+    if (value is! List ||
+        value.any(
+          (role) => role is! String || !cardFunctionalRoleKeys.contains(role),
+        ) ||
+        value.toSet().length != value.length) {
+      throw const FormatException('Funções manuais inválidas.');
+    }
+    return List.unmodifiable(cardFunctionalRoleKeys.where(value.contains));
+  }
+
+  bool get missingCopies => (owned ?? 0) < quantity;
+
   static const maxNoteLength = 4000;
 
   static String validateNote(String value) {
@@ -76,6 +95,7 @@ class DeckCard {
 
   // null means insufficient data, not a negative classification.
   List<String>? get functionalRoles {
+    if (manualRoles != null) return validateManualRoles(manualRoles);
     final metadata = card.oracleMetadata;
     final type = card.typeLine;
     if (metadata == null || type == null) return null;
@@ -91,6 +111,8 @@ class DeckCard {
     if (alternateArt case final art?) 'alternateArt': art.toJson(),
     if (owned case final value?) 'owned': value,
     if (note case final value?) 'note': value,
+    if (manualRoles case final roles?)
+      'manualRoles': validateManualRoles(roles),
   };
 
   static bool canUseAlternate(MesaCardArt original, MesaCardArt art) =>
@@ -137,6 +159,9 @@ class DeckCard {
           alternateArt: alternate,
           owned: owned as int?,
           note: note as String?,
+          manualRoles: map.containsKey('manualRoles')
+              ? validateManualRoles(map['manualRoles'])
+              : null,
         );
       }
     }
@@ -150,6 +175,7 @@ class LocalDeck {
     required this.name,
     this.revision = 1,
     this.commanderRowId,
+    this.partnerRowId,
     List<DeckCard> cards = const [],
     List<DeckCard> sideboard = const [],
     List<DeckCard> considering = const [],
@@ -164,6 +190,30 @@ class LocalDeck {
   final String name;
   final int revision;
   final String? commanderRowId;
+  final String? partnerRowId;
+  Set<String> get commanderRowIds => {
+    if (commanderRowId case final id?) id,
+    if (partnerRowId case final id?) id,
+  };
+  List<DeckCard> get commanders => [
+    for (final id in commanderRowIds) ...cards.where((row) => row.id == id),
+  ];
+  List<String>? get commanderColorIdentity {
+    if (commanders.isEmpty ||
+        commanders.any(
+          (row) => row.card.analysisMetadata?.colorIdentity == null,
+        )) {
+      return null;
+    }
+    return List.unmodifiable([
+      for (final color in ['W', 'U', 'B', 'R', 'G'])
+        if (commanders.any(
+          (row) => row.card.analysisMetadata!.colorIdentity!.contains(color),
+        ))
+          color,
+    ]);
+  }
+
   final List<DeckCard> cards;
   final List<DeckCard> sideboard;
   final List<DeckCard> considering;
@@ -192,6 +242,7 @@ class LocalDeck {
     name: _validName(value),
     revision: revision + 1,
     commanderRowId: commanderRowId,
+    partnerRowId: partnerRowId,
     cards: cards,
     sideboard: sideboard,
     considering: considering,
@@ -210,6 +261,11 @@ class LocalDeck {
       list.add(DeckCard(newDeckId(), card, 1));
     } else {
       final row = list[index];
+      if (partnerRowId != null && commanderRowIds.contains(row.id)) {
+        throw const FormatException(
+          'Cada comandante deve ter apenas uma cópia.',
+        );
+      }
       final quantity = row.quantity + delta;
       if (quantity > 999) {
         throw const FormatException('Limite local de quantidade.');
@@ -235,6 +291,7 @@ class LocalDeck {
           alternateArt: row.alternateArt,
           owned: row.owned == null ? null : min(row.owned!, quantity),
           note: row.note,
+          manualRoles: row.manualRoles,
         );
       }
     }
@@ -248,6 +305,7 @@ class LocalDeck {
       commanderRowId: list.any((row) => row.id == commanderRowId)
           ? commanderRowId
           : null,
+      partnerRowId: partnerRowId,
     );
   }
 
@@ -268,6 +326,7 @@ class LocalDeck {
         alternateArt: row.alternateArt,
         owned: row.owned,
         note: row.note,
+        manualRoles: row.manualRoles,
       );
     }
 
@@ -279,6 +338,7 @@ class LocalDeck {
       name: name,
       revision: revision + 1,
       commanderRowId: commanderRowId,
+      partnerRowId: partnerRowId,
       cards: nextCards,
       sideboard: nextReserve,
       considering: considering,
@@ -308,6 +368,7 @@ class LocalDeck {
         alternateArt: row.alternateArt,
         owned: row.owned == null ? null : max(0, row.owned! - 1),
         note: row.note,
+        manualRoles: row.manualRoles,
       );
     } else {
       next.removeAt(index);
@@ -320,6 +381,7 @@ class LocalDeck {
     name: name,
     revision: revision + 1,
     commanderRowId: commanderRowId,
+    partnerRowId: partnerRowId,
     cards: cards,
     sideboard: sideboard,
     considering: rows,
@@ -347,6 +409,7 @@ class LocalDeck {
         alternateArt: current.alternateArt,
         owned: current.owned == null ? null : min(current.owned!, quantity),
         note: current.note,
+        manualRoles: current.manualRoles,
       );
     }
     return LocalDeck(
@@ -354,6 +417,7 @@ class LocalDeck {
       name: name,
       revision: revision + 1,
       commanderRowId: commanderRowId,
+      partnerRowId: partnerRowId,
       cards: cards,
       sideboard: list,
       considering: considering,
@@ -362,61 +426,76 @@ class LocalDeck {
 
   /// Remove whole, explicitly selected rows in one new revision. The
   /// commander is protected even if a caller supplies its ID.
-  LocalDeck removeRows(Set<String> rowIds) {
+  LocalDeck removeRows(Set<String> rowIds, {bool oneCopy = false}) {
     if (rowIds.isEmpty) return this;
     final available = {
       ...cards.map((row) => row.id),
       ...sideboard.map((row) => row.id),
     };
-    if (rowIds.contains(commanderRowId) || !available.containsAll(rowIds)) {
+    if (rowIds.any(commanderRowIds.contains) ||
+        !available.containsAll(rowIds)) {
       throw const FormatException(
         'Seleção de cartas inválida ou inclui o comandante.',
       );
     }
+    List<DeckCard> remaining(List<DeckCard> source) => [
+      for (final row in source)
+        if (!rowIds.contains(row.id))
+          row
+        else if (oneCopy && row.quantity > 1)
+          DeckCard(
+            row.id,
+            row.card,
+            row.quantity - 1,
+            alternateArt: row.alternateArt,
+            owned: row.owned == null ? null : min(row.owned!, row.quantity - 1),
+            note: row.note,
+            manualRoles: row.manualRoles,
+          ),
+    ];
     return LocalDeck(
       id: id,
       name: name,
       revision: revision + 1,
       commanderRowId: commanderRowId,
-      cards: cards.where((row) => !rowIds.contains(row.id)).toList(),
-      sideboard: sideboard.where((row) => !rowIds.contains(row.id)).toList(),
+      partnerRowId: partnerRowId,
+      cards: remaining(cards),
+      sideboard: remaining(sideboard),
       considering: considering,
     );
   }
 
   LocalDeck chooseArt(String rowId, MesaCardArt? alternate) {
-    final main = cards.any((row) => row.id == rowId);
-    final source = main ? cards : sideboard;
-    final index = source.indexWhere((row) => row.id == rowId);
-    if (index < 0) throw const FormatException('Carta indisponível.');
-    final row = source[index];
+    final row = [...cards, ...sideboard, ...considering].firstWhere(
+      (row) => row.id == rowId,
+      orElse: () => throw const FormatException('Carta indisponível.'),
+    );
     if (alternate != null && !DeckCard.canUseAlternate(row.card, alternate)) {
       throw const FormatException('Arte de outra carta ou não confirmada.');
     }
     if (row.alternateArt?.image.path == alternate?.image.path) return this;
-    final next = [...source];
-    next[index] = DeckCard(
-      row.id,
-      row.card,
-      row.quantity,
-      alternateArt: alternate,
-      owned: row.owned,
-      note: row.note,
-    );
-    return LocalDeck(
-      id: id,
-      name: name,
-      revision: revision + 1,
-      cards: main ? next : cards,
-      sideboard: main ? sideboard : next,
-      considering: considering,
-      commanderRowId: commanderRowId,
+    return _editRow(
+      rowId,
+      (_) => DeckCard(
+        row.id,
+        row.card,
+        row.quantity,
+        alternateArt: alternate,
+        owned: row.owned,
+        note: row.note,
+        manualRoles: row.manualRoles,
+      ),
     );
   }
 
   LocalDeck _editRow(String rowId, DeckCard Function(DeckCard) edit) {
     final main = cards.any((row) => row.id == rowId);
-    final source = main ? cards : sideboard;
+    final reserve = sideboard.any((row) => row.id == rowId);
+    final source = main
+        ? cards
+        : reserve
+        ? sideboard
+        : considering;
     final index = source.indexWhere((row) => row.id == rowId);
     if (index < 0) throw const FormatException('Carta indisponível.');
     final row = source[index];
@@ -429,9 +508,10 @@ class LocalDeck {
       name: name,
       revision: revision + 1,
       cards: main ? next : cards,
-      sideboard: main ? sideboard : next,
-      considering: considering,
+      sideboard: reserve ? next : sideboard,
+      considering: main || reserve ? considering : next,
       commanderRowId: commanderRowId,
+      partnerRowId: partnerRowId,
     );
   }
 
@@ -447,6 +527,7 @@ class LocalDeck {
       alternateArt: row.alternateArt,
       owned: value,
       note: row.note,
+      manualRoles: row.manualRoles,
     );
   });
 
@@ -460,22 +541,125 @@ class LocalDeck {
       alternateArt: row.alternateArt,
       owned: row.owned,
       note: note,
+      manualRoles: row.manualRoles,
     );
   });
 
-  LocalDeck chooseCommander(String? rowId) {
+  LocalDeck setManualRoles(String rowId, List<String>? roles) =>
+      _editRow(rowId, (row) {
+        final validated = roles == null
+            ? null
+            : DeckCard.validateManualRoles(roles);
+        if (validated == null && row.manualRoles == null) return row;
+        if (validated != null &&
+            row.manualRoles != null &&
+            validated.length == row.manualRoles!.length &&
+            validated.every(row.manualRoles!.contains)) {
+          return row;
+        }
+        return DeckCard(
+          row.id,
+          row.card,
+          row.quantity,
+          alternateArt: row.alternateArt,
+          owned: row.owned,
+          note: row.note,
+          manualRoles: validated,
+        );
+      });
+
+  /// Retain the old partner only when the new primary is a verified
+  /// compatible singleton. Never erase a designation without caller consent.
+  bool canRetainPartnerWithPrimary(String? rowId) {
+    if (partnerRowId == null) return true;
+    final primary = cards.where((row) => row.id == rowId).firstOrNull;
+    final partner = cards.where((row) => row.id == partnerRowId).firstOrNull;
+    return primary != null &&
+        partner != null &&
+        primary.id != partner.id &&
+        primary.quantity == 1 &&
+        partner.quantity == 1 &&
+        validCommanderPair(primary.card, partner.card);
+  }
+
+  LocalDeck chooseCommander(String? rowId, {bool removePartner = false}) {
     if (rowId != null && !cards.any((row) => row.id == rowId)) {
       throw const FormatException('Selecione uma carta deste deck.');
     }
     if (rowId == commanderRowId) return this;
+    final retain = canRetainPartnerWithPrimary(rowId);
+    if (!retain && !removePartner) {
+      throw const FormatException(
+        'A troca exige remover o segundo comandante.',
+      );
+    }
     return LocalDeck(
       id: id,
       name: name,
       revision: revision + 1,
       commanderRowId: rowId,
+      partnerRowId: retain && !removePartner ? partnerRowId : null,
       cards: cards,
       sideboard: sideboard,
       considering: considering,
+    );
+  }
+
+  /// A second commander is only selected with exact, locally cached
+  /// official catalog evidence; absence of evidence does not imply legality.
+  bool canChoosePartner(String rowId) {
+    final primary = commander;
+    final candidates = cards.where((row) => row.id == rowId);
+    if (primary == null || candidates.length != 1 || primary.quantity != 1) {
+      return false;
+    }
+    final candidate = candidates.single;
+    return candidate.quantity == 1 &&
+        candidate.id != primary.id &&
+        validCommanderPair(primary.card, candidate.card);
+  }
+
+  LocalDeck choosePartner(String rowId) {
+    if (!canChoosePartner(rowId)) {
+      throw const FormatException(
+        'A combinação de comandantes não foi confirmada pelos metadados.',
+      );
+    }
+    if (rowId == partnerRowId) return this;
+    return LocalDeck(
+      id: id,
+      name: name,
+      revision: revision + 1,
+      commanderRowId: commanderRowId,
+      partnerRowId: rowId,
+      cards: cards,
+      sideboard: sideboard,
+      considering: considering,
+    );
+  }
+
+  LocalDeck removeCommander(String rowId) {
+    if (rowId == partnerRowId) {
+      if (!eligibleSingleCommander(commander!.card)) {
+        return chooseCommander(null, removePartner: true);
+      }
+      return LocalDeck(
+        id: id,
+        name: name,
+        revision: revision + 1,
+        commanderRowId: commanderRowId,
+        cards: cards,
+        sideboard: sideboard,
+        considering: considering,
+      );
+    }
+    if (rowId != commanderRowId) return this;
+    final remaining = commanders.where((row) => row.id != rowId).firstOrNull;
+    return chooseCommander(
+      remaining != null && eligibleSingleCommander(remaining.card)
+          ? remaining.id
+          : null,
+      removePartner: true,
     );
   }
 
@@ -484,6 +668,7 @@ class LocalDeck {
     'name': name,
     'revision': revision,
     'commanderRowId': commanderRowId,
+    if (partnerRowId case final id?) 'partnerRowId': id,
     'cards': cards.map((row) => row.toJson()).toList(),
     if (sideboard.isNotEmpty)
       'sideboard': sideboard.map((row) => row.toJson()).toList(),
@@ -500,6 +685,7 @@ class LocalDeck {
     }) {
       final map = value as Map;
       final commander = map['commanderRowId'];
+      final partner = map['partnerRowId'];
       final reserve = map['sideboard'];
       final candidates = map['considering'];
       if (map.containsKey('considering') && candidates is! List) {
@@ -513,7 +699,8 @@ class LocalDeck {
       if (!_uuid.hasMatch(id) ||
           revision < 1 ||
           rows.length + reserveRows.length + candidateRows.length > 1000 ||
-          (commander != null && commander is! String)) {
+          (commander != null && commander is! String) ||
+          (map.containsKey('partnerRowId') && partner is! String)) {
         throw const FormatException('Deck inválido.');
       }
       final cards = rows.map(DeckCard.decode).toList();
@@ -536,11 +723,24 @@ class LocalDeck {
           (commander != null && !ids.contains(commander))) {
         throw const FormatException('Identidades de carta inválidas.');
       }
+      if (partner != null) {
+        final primary = cards.where((row) => row.id == commander).firstOrNull;
+        final secondary = cards.where((row) => row.id == partner).firstOrNull;
+        if (primary == null ||
+            secondary == null ||
+            primary.id == secondary.id ||
+            primary.quantity != 1 ||
+            secondary.quantity != 1 ||
+            !validCommanderPair(primary.card, secondary.card)) {
+          throw const FormatException('Combinação de comandantes inválida.');
+        }
+      }
       return LocalDeck(
         id: id,
         name: _validName(name),
         revision: revision,
         commanderRowId: commander as String?,
+        partnerRowId: partner as String?,
         cards: cards,
         sideboard: sideboard,
         considering: considering,
@@ -580,6 +780,16 @@ class DeckLibrary {
   static const maxDecks = 200;
 
   static int _schema(List<LocalDeck> decks) {
+    if (decks.any((deck) => deck.partnerRowId != null)) return 7;
+    if (decks.any(
+      (deck) => [
+        ...deck.cards,
+        ...deck.sideboard,
+        ...deck.considering,
+      ].any((row) => row.manualRoles != null),
+    )) {
+      return 6;
+    }
     if (decks.any((deck) => deck.considering.isNotEmpty)) return 5;
     if (decks.any(
       (deck) => [
@@ -617,7 +827,9 @@ class DeckLibrary {
             schema == 2 ||
             schema == 3 ||
             schema == 4 ||
-            schema == 5) {
+            schema == 5 ||
+            schema == 6 ||
+            schema == 7) {
       if (rows.length > maxDecks) throw const FormatException('Muitos decks.');
       final decks = rows.map(LocalDeck.decode).toList();
       if (schema != _schema(decks)) {

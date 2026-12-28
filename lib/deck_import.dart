@@ -1,13 +1,18 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'card_commander_facts.dart';
 import 'deck_library.dart';
 import 'mesa_card_art.dart';
 
-String _normalized(String value) =>
-    value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+String _normalized(String value) => value
+    .trim()
+    .replaceAll('’', "'")
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .toLowerCase();
 
 class DeckImportLine {
   const DeckImportLine({
@@ -46,6 +51,33 @@ class DeckImportLine {
     setCode: setCode,
     collector: collector,
   );
+}
+
+/// Reads one local TXT without unbounded buffering or network access.
+Future<String> readDeckImportText(
+  String fileName,
+  Stream<List<int>> bytes,
+) async {
+  if (!fileName.toLowerCase().endsWith('.txt')) {
+    throw const FormatException('Selecione um arquivo .txt.');
+  }
+  // UTF-8 may need three bytes per UTF-16 code unit, plus a BOM.
+  const maxBytes = 64000 * 3 + 3;
+  final buffer = BytesBuilder(copy: false);
+  await for (final chunk in bytes) {
+    if (chunk.length > maxBytes - buffer.length) {
+      throw const FormatException('Arquivo TXT muito grande.');
+    }
+    buffer.add(chunk);
+  }
+  final String text;
+  try {
+    text = utf8.decode(buffer.takeBytes());
+  } on FormatException {
+    throw const FormatException('O arquivo TXT precisa estar em UTF-8.');
+  }
+  DeckImportList.parse(text);
+  return text;
 }
 
 class DeckImportList {
@@ -131,9 +163,9 @@ class DeckImportList {
       final commander = section == 'commander';
       final sideboard = section == 'sideboard';
       final considering = section == 'considering';
-      if (commander && (qty != 1 || ++commanderRows != 1)) {
+      if (commander && (qty != 1 || ++commanderRows > 2)) {
         throw error(
-          'O gerenciador atual aceita apenas um comandante com quantidade 1.',
+          'Use até dois comandantes compatíveis com uma cópia de cada.',
         );
       }
       total += qty;
@@ -197,14 +229,92 @@ class DeckImportResolved {
   final String? problem;
 }
 
+const _importConflict =
+    'O deck local não representa edições distintas da mesma carta ou comandante repetido.';
+
+void _markImportConflicts(List<DeckImportResolved> result) {
+  for (final (index, row) in result.indexed) {
+    if (row.problem == _importConflict) {
+      result[index] = DeckImportResolved(row.line, row.card, null);
+    }
+  }
+  // Review within each independent section before confirmation.
+  final byOracle = <(bool, bool, String), List<int>>{};
+  for (final (index, row) in result.indexed) {
+    if (row.card != null) {
+      byOracle
+          .putIfAbsent((
+            row.line.sideboard,
+            row.line.considering,
+            deckCatalogKey(row.card!),
+          ), () => [])
+          .add(index);
+    }
+  }
+  for (final indexes in byOracle.values) {
+    if (indexes.length < 2) continue;
+    final rows = indexes.map((index) => result[index]).toList();
+    if (rows.any((row) => row.line.commander) ||
+        rows.map((row) => deckPrintingKey(row.card!)).toSet().length != 1 ||
+        rows.fold<int>(0, (sum, row) => sum + row.line.quantity) > 999) {
+      for (final index in indexes) {
+        final row = result[index];
+        result[index] = DeckImportResolved(row.line, row.card, _importConflict);
+      }
+    }
+  }
+}
+
 class DeckImportReview {
-  DeckImportReview(List<DeckImportResolved> rows)
-    : rows = List.unmodifiable(rows);
+  DeckImportReview(
+    List<DeckImportResolved> rows, {
+    Set<String> namedAttempted = const {},
+  }) : rows = List.unmodifiable(rows),
+       _namedAttempted = Set.unmodifiable(namedAttempted);
   final List<DeckImportResolved> rows;
+  final Set<String> _namedAttempted;
   bool get complete =>
       rows.isNotEmpty &&
       rows.every((row) => row.card != null && row.problem == null);
   int get count => rows.fold(0, (total, row) => total + row.line.quantity);
+
+  List<DeckImportResolved> get unresolved =>
+      rows.where((row) => row.card == null || row.problem != null).toList();
+
+  /// Explicit resolution may choose another printing or a corrected name.
+  /// The original quantity and section always remain unchanged.
+  DeckImportReview chooseCandidate(int index, MesaCardArt candidate) {
+    if (index < 0 ||
+        index >= rows.length ||
+        rows[index].card != null ||
+        candidate.oracleId == null) {
+      throw const FormatException('Seleção inválida.');
+    }
+    final path = candidate.source.pathSegments;
+    if (path.length < 4 ||
+        path[0] != 'card' ||
+        !RegExp(r'^[a-z0-9]{2,8}$').hasMatch(path[1]) ||
+        !RegExp(r'^[a-zA-Z0-9]{1,20}$').hasMatch(path[2])) {
+      throw const FormatException('Edição não confirmada.');
+    }
+    final next = [...rows];
+    next[index] = DeckImportResolved(rows[index].line, candidate, null);
+    _markImportConflicts(next);
+    return DeckImportReview(next, namedAttempted: _namedAttempted);
+  }
+
+  /// A partial import is permitted only after the omitted rows are shown
+  /// and confirmed. Never omit an unresolved commander implicitly.
+  DeckImportReview? get resolvedOnly {
+    if (complete || unresolved.any((row) => row.line.commander)) return null;
+    final confirmed = rows
+        .where((row) => row.card != null && row.problem == null)
+        .toList();
+    if (!confirmed.any((row) => !row.line.sideboard && !row.line.considering)) {
+      return null;
+    }
+    return DeckImportReview(confirmed);
+  }
 
   LocalDeck newDeck(String name) {
     if (!complete) {
@@ -215,6 +325,7 @@ class DeckImportReview {
     final reserve = <String, DeckCard>{};
     final considering = <String, DeckCard>{};
     String? commander;
+    String? partner;
     for (final row in rows) {
       final card = row.card!;
       final key = deckCatalogKey(card);
@@ -228,6 +339,7 @@ class DeckImportReview {
         // V1 cannot keep different printings with one Oracle identity.
         if (deckPrintingKey(old.card) != deckPrintingKey(card) ||
             old.id == commander ||
+            old.id == partner ||
             row.line.commander ||
             old.quantity + row.line.quantity > 999) {
           throw const FormatException(
@@ -242,10 +354,13 @@ class DeckImportReview {
       } else {
         final id = newDeckId();
         if (row.line.commander) {
-          if (commander != null) {
-            throw const FormatException('Há mais de um comandante.');
+          if (commander == null) {
+            commander = id;
+          } else if (partner == null) {
+            partner = id;
+          } else {
+            throw const FormatException('Há mais de dois comandantes.');
           }
-          commander = id;
         }
         section[key] = DeckCard(id, card, row.line.quantity);
       }
@@ -257,6 +372,7 @@ class DeckImportReview {
       sideboard: reserve.values.toList(),
       considering: considering.values.toList(),
       commanderRowId: commander,
+      partnerRowId: partner,
     );
     if (imported.count + imported.sideboardCount + imported.consideringCount !=
         count) {
@@ -272,19 +388,28 @@ typedef DeckCollectionPost = Future<http.Response> Function(
   String body,
 );
 
+typedef DeckNamedGet = Future<http.Response> Function(
+  Uri uri,
+  Map<String, String> headers,
+);
+
 class DeckImportCatalog {
   DeckImportCatalog({
     DeckCollectionPost? post,
+    DeckNamedGet? getNamed,
     DateTime Function()? now,
     Future<void> Function(Duration)? delay,
   }) : _post = post ?? _fetch,
+       _getNamed = getNamed ?? (post == null ? _fetchNamed : null),
        _now = now ?? DateTime.now,
        _delay = delay ?? ((duration) => Future<void>.delayed(duration));
 
   final DeckCollectionPost _post;
+  final DeckNamedGet? _getNamed;
   final DateTime Function() _now;
   final Future<void> Function(Duration) _delay;
   DateTime? _retryAfter;
+  DateTime? _nextCollectionAt;
   bool _busy = false;
   bool _rateBlocked = false;
 
@@ -300,13 +425,25 @@ class DeckImportCatalog {
     Uri uri,
     Map<String, String> headers,
     String body,
+  ) => _fetchRequest('POST', uri, headers, body);
+
+  static Future<http.Response> _fetchNamed(
+    Uri uri,
+    Map<String, String> headers,
+  ) => _fetchRequest('GET', uri, headers, null);
+
+  static Future<http.Response> _fetchRequest(
+    String method,
+    Uri uri,
+    Map<String, String> headers,
+    String? body,
   ) async {
     final client = http.Client();
     try {
-      final request = http.Request('POST', uri)
+      final request = http.Request(method, uri)
         ..followRedirects = false
-        ..headers.addAll(headers)
-        ..body = body;
+        ..headers.addAll(headers);
+      if (body != null) request.body = body;
       final response = await client
           .send(request)
           .timeout(const Duration(seconds: 12));
@@ -333,11 +470,25 @@ class DeckImportCatalog {
   Future<Map<String, MesaCardArt>> completeAnalysis(
     LocalDeck deck, {
     bool Function()? stillCurrent,
+    Set<String>? targetCommanderRows,
+    bool tokensOnly = false,
   }) async {
     final selected = <String, DeckImportLine>{};
     final rowKeys = <String, String>{};
-    for (final row in [...deck.cards, ...deck.sideboard]) {
-      if (!row.card.needsAnalysisMetadata) continue;
+    if (tokensOnly && targetCommanderRows != null) {
+      throw ArgumentError('Escolha uma forma de consulta.');
+    }
+    for (final row in [
+      ...deck.cards,
+      if (!tokensOnly && targetCommanderRows == null) ...deck.sideboard,
+    ]) {
+      if (targetCommanderRows != null
+          ? !targetCommanderRows.contains(row.id)
+          : tokensOnly
+          ? row.card.tokenReferences != null
+          : !row.card.needsAnalysisMetadata) {
+        continue;
+      }
       final path = row.card.source.pathSegments;
       if (path.length < 4 ||
           path[0] != 'card' ||
@@ -377,25 +528,125 @@ class DeckImportCatalog {
     };
   }
 
-  Future<DeckImportReview> resolve(
-    DeckImportList input, {
+  /// One bounded explicit lookup; never follows the all_parts URI.
+  Future<Map<String, CardTokenReference>> tokenDetails(
+    Iterable<String> ids, {
     bool Function()? stillCurrent,
   }) async {
+    final selected = ids.toSet().take(75).toList();
+    if (selected.isEmpty) return const {};
+    final uuid = RegExp(
+      r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    );
+    if (selected.any((id) => !uuid.hasMatch(id))) {
+      throw const FormatException('Identificador de ficha inválido.');
+    }
     if (_busy || _rateBlocked || (_retryAfter?.isAfter(_now()) ?? false)) {
       throw const FormatException('Aguarde antes de consultar novamente.');
     }
     _busy = true;
-    final result = <DeckImportResolved>[];
-    final unique = <String, DeckImportLine>{
-      for (final line in input.lines) _identifierKey(line.identifier): line,
-    }.values.toList();
     try {
-      for (var offset = 0; offset < unique.length; offset += 75) {
+      await _delay(const Duration(milliseconds: 550));
+      if (stillCurrent?.call() == false) return const {};
+      if (_rateBlocked ||
+          (_retryAfter?.isAfter(_now()) ?? false) ||
+          (_nextCollectionAt?.isAfter(_now()) ?? false)) {
+        throw const FormatException('Aguarde antes de consultar novamente.');
+      }
+      final response = await _post(
+        _endpoint,
+        _headers,
+        jsonEncode({
+          'identifiers': [
+            for (final id in selected) {'id': id},
+          ],
+        }),
+      ).timeout(const Duration(seconds: 20));
+      if (stillCurrent?.call() == false) return const {};
+      if (response.statusCode == 429) {
+        final wait = int.tryParse(response.headers['retry-after'] ?? '60');
+        if (wait == null || wait > 86400) {
+          _rateBlocked = true;
+        } else {
+          _retryAfter = _now().add(Duration(seconds: math.max(60, wait)));
+        }
+        throw const FormatException('Scryfall pediu uma pausa.');
+      }
+      if (response.statusCode != 200 || response.bodyBytes.length > _maxBytes) {
+        throw const FormatException('Resposta indisponível.');
+      }
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (data is! Map || data['object'] != 'list' || data['data'] is! List) {
+        throw const FormatException('Resposta de fichas inválida.');
+      }
+      final rows = data['data'] as List;
+      if (rows.length > selected.length) {
+        throw const FormatException('Resposta de fichas inválida.');
+      }
+      final result = <String, CardTokenReference>{};
+      final seen = <String>{};
+      for (final row in rows) {
+        if (row is! Map ||
+            row['id'] is! String ||
+            !selected.contains(row['id']) ||
+            !seen.add(row['id'] as String)) {
+          throw const FormatException('Ficha não solicitada.');
+        }
+        final token = CardTokenReference.fromCatalogCard(row);
+        if (token != null) result[token.id] = token;
+      }
+      return result;
+    } finally {
+      _busy = false;
+      _nextCollectionAt = _now().add(const Duration(milliseconds: 550));
+    }
+  }
+
+  Future<DeckImportReview> resolve(
+    DeckImportList input, {
+    bool Function()? stillCurrent,
+    DeckImportReview? previous,
+  }) async {
+    if (_busy ||
+        _rateBlocked ||
+        (_retryAfter?.isAfter(_now()) ?? false) ||
+        (_nextCollectionAt?.isAfter(_now()) ?? false)) {
+      throw const FormatException('Aguarde antes de consultar novamente.');
+    }
+    _busy = true;
+    // Only reuse individually confirmed cards from this dialog. Re-check
+    // the full merged list below, including commander and edition conflicts.
+    final reusable = <int, DeckImportResolved>{
+      for (final row in previous?.rows ?? const <DeckImportResolved>[])
+        if (row.card != null && row.problem == null) row.line.lineNumber: row,
+    };
+    final confirmed = <int, DeckImportResolved>{};
+    final result = <DeckImportResolved>[];
+    final unique = <String, DeckImportLine>{};
+    for (final line in input.lines) {
+      final key = _identifierKey(line.identifier);
+      final old = reusable[line.lineNumber];
+      if (old != null &&
+          _identifierKey(old.line.identifier) == key &&
+          _normalized(old.line.name) == _normalized(line.name) &&
+          old.line.commander == line.commander &&
+          old.line.sideboard == line.sideboard &&
+          old.line.considering == line.considering) {
+        confirmed[line.lineNumber] = DeckImportResolved(line, old.card, null);
+      } else {
+        unique[key] = line;
+      }
+    }
+    final pending = unique.values.toList();
+    var interrupted = false;
+    final namedAttempted = <String>{...?previous?._namedAttempted};
+    try {
+      for (var offset = 0; offset < pending.length; offset += 75) {
         if (offset != 0) await _delay(const Duration(milliseconds: 550));
         if (stillCurrent?.call() == false) {
           throw const FormatException('Consulta encerrada.');
         }
-        final batch = unique.skip(offset).take(75).toList();
+        final batch = pending.skip(offset).take(75).toList();
         try {
           final response = await _post(
             _endpoint,
@@ -430,9 +681,10 @@ class DeckImportCatalog {
           if (stillCurrent?.call() == false) {
             throw const FormatException('Consulta encerrada.');
           }
+          interrupted = true;
           // Do not issue any further requests on failure, rate limit or malformed response.
           result.addAll([
-            for (final line in unique.skip(offset))
+            for (final line in pending.skip(offset))
               DeckImportResolved(
                 line,
                 null,
@@ -440,6 +692,78 @@ class DeckImportCatalog {
               ),
           ]);
           break;
+        }
+      }
+      // Named lookup is a bounded fallback only after successful collection
+      // responses. A localized request can return a canonical English card;
+      // accept it only if the returned printed or canonical name proves it.
+      final getNamed = _getNamed;
+      if (!interrupted && getNamed != null) {
+        final eligibleKeys = {
+          for (final row in result)
+            if (row.card == null && row.line.collector == null)
+              _identifierKey(row.line.identifier),
+        };
+        namedAttempted.retainAll(eligibleKeys);
+        // Complete one pass over unresolved names before revisiting any.
+        // A permanent 404 on the first five cannot starve later names.
+        if (namedAttempted.containsAll(eligibleKeys)) {
+          namedAttempted.clear();
+        }
+        var attempts = 0;
+        for (var index = 0; index < result.length && attempts < 5; index++) {
+          final row = result[index];
+          if (row.card != null || row.line.collector != null) continue;
+          final key = _identifierKey(row.line.identifier);
+          if (namedAttempted.contains(key)) continue;
+          attempts++;
+          await _delay(const Duration(milliseconds: 550));
+          if (stillCurrent?.call() == false) {
+            throw const FormatException('Consulta encerrada.');
+          }
+          try {
+            namedAttempted.add(key);
+            final response = await getNamed(
+              Uri.https('api.scryfall.com', '/cards/named', {
+                'exact': row.line.name,
+                if (row.line.setCode != null) 'set': row.line.setCode!,
+              }),
+              _headers,
+            ).timeout(const Duration(seconds: 20));
+            if (stillCurrent?.call() == false) {
+              throw const FormatException('Consulta encerrada.');
+            }
+            if (response.statusCode == 404) continue;
+            if (response.statusCode == 429) {
+              final raw = response.headers['retry-after'];
+              final wait = raw == null ? 60 : int.tryParse(raw);
+              if (wait == null || wait > 86400) {
+                _rateBlocked = true;
+              } else {
+                _retryAfter = _now().add(Duration(seconds: math.max(60, wait)));
+              }
+              break;
+            }
+            if (response.statusCode != 200 ||
+                response.bodyBytes.length > _maxBytes) {
+              break;
+            }
+            final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+            final matched = _matchBatch(
+              [row.line],
+              {
+                'object': 'list',
+                'data': [decoded],
+                'not_found': <Object>[],
+              },
+            ).single;
+            if (matched.card != null) result[index] = matched;
+          } catch (_) {
+            if (stillCurrent?.call() == false) {
+              throw const FormatException('Consulta encerrada.');
+            }
+            break;
+          }
         }
       }
       final resolved = <String, DeckImportResolved>{
@@ -451,46 +775,18 @@ class DeckImportCatalog {
           for (final line in input.lines)
             DeckImportResolved(
               line,
-              resolved[_identifierKey(line.identifier)]?.card,
-              resolved[_identifierKey(line.identifier)]?.problem,
+              confirmed[line.lineNumber]?.card ??
+                  resolved[_identifierKey(line.identifier)]?.card,
+              confirmed.containsKey(line.lineNumber)
+                  ? null
+                  : resolved[_identifierKey(line.identifier)]?.problem,
             ),
         ]);
-      // Review within each independent section before confirmation.
-      final byOracle = <(bool, bool, String), List<int>>{};
-      for (final (index, row) in result.indexed) {
-        if (row.card != null) {
-          byOracle
-              .putIfAbsent((
-                row.line.sideboard,
-                row.line.considering,
-                deckCatalogKey(row.card!),
-              ), () => [])
-              .add(index);
-        }
-      }
-      for (final indexes in byOracle.values) {
-        if (indexes.length < 2) continue;
-        final rows = indexes.map((index) => result[index]).toList();
-        if (rows.any((row) => row.line.commander) ||
-            rows.map((row) => deckPrintingKey(row.card!)).toSet().length != 1 ||
-            rows.fold<int>(0, (sum, row) => sum + row.line.quantity) > 999) {
-          for (final index in indexes) {
-            final row = result[index];
-            result[index] = DeckImportResolved(
-              row.line,
-              row.card,
-              'O deck local não representa edições distintas da mesma carta ou comandante repetido.',
-            );
-          }
-        }
-      }
-      return DeckImportReview(result);
+      _markImportConflicts(result);
+      return DeckImportReview(result, namedAttempted: namedAttempted);
     } finally {
       _busy = false;
-      final next = _now().add(const Duration(milliseconds: 550));
-      if (_retryAfter == null || _retryAfter!.isBefore(next)) {
-        _retryAfter = next;
-      }
+      _nextCollectionAt = _now().add(const Duration(milliseconds: 550));
     }
   }
 
@@ -501,12 +797,12 @@ class DeckImportCatalog {
     if (value is! Map ||
         value['object'] != 'list' ||
         value['data'] is! List ||
-        value['not_found'] is! List) {
+        (value.containsKey('not_found') && value['not_found'] is! List)) {
       throw const FormatException('Resultado inválido.');
     }
     final raw = value['data'] as List;
-    final notFound = value['not_found'] as List;
-    if (raw.length + notFound.length != lines.length) {
+    final notFound = value['not_found'] as List? ?? const [];
+    if (raw.length > lines.length || notFound.length > lines.length) {
       throw const FormatException('Resultado incompleto.');
     }
     final known = lines.map((line) => _identifierKey(line.identifier)).toSet();
@@ -523,7 +819,6 @@ class DeckImportCatalog {
       }
     }
     final candidates = <String, Map>{};
-    final matchedIds = <String>{};
     for (final row in raw) {
       if (row is! Map ||
           row['object'] != 'card' ||
@@ -562,9 +857,6 @@ class DeckImportCatalog {
             (line.collector == null ||
                 row['collector_number'] == line.collector);
       }).toList();
-      for (final match in matches) {
-        matchedIds.add(match.key);
-      }
       final card = matches.length == 1
           ? _decodeCard(matches.single.value)
           : null;
@@ -578,10 +870,8 @@ class DeckImportCatalog {
         ),
       );
     }
-    // Never accept extra unsolicited catalog rows, even if all inputs match.
-    if (!matchedIds.containsAll(candidates.keys)) {
-      throw const FormatException('Resultado contém cartas não solicitadas.');
-    }
+    // Unmatched rows are never accepted; do not discard other exact matches
+    // just because a requested translated name has no returned alias.
     return result;
   }
 
@@ -607,6 +897,8 @@ class DeckImportCatalog {
       'cardPreview': image['normal'],
       'oracleMetadata': row,
       'analysisMetadata': row,
+      'commanderFacts': CardCommanderFacts.fromCatalog(row)?.toJson(),
+      'tokenReferences': CardTokenReference.catalogJson(row),
     });
     if (card == null ||
         card.oracleId == null ||

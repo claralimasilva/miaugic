@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'deck_library.dart';
 import 'mesa_card_art.dart';
 import 'mesa_commander_sources.dart';
+import 'mesa_dice.dart';
 import 'mesa_groups.dart';
 import 'mesa_history.dart';
 import 'mesa_zero_life.dart';
@@ -43,6 +44,8 @@ enum _TableAction {
   names,
   session,
   groups,
+  dice,
+  normalScreen,
 }
 
 class MiaugicMesaPage extends StatefulWidget {
@@ -52,12 +55,16 @@ class MiaugicMesaPage extends StatefulWidget {
     this.fullTable = false,
     this.resultsInParent = false,
     this.artSearch,
+    this.onEnterFullTable,
+    this.onExitFullTable,
   });
 
   final VoidCallback onOpenRules;
   final bool fullTable;
   final bool resultsInParent;
   final MesaArtSearch? artSearch;
+  final VoidCallback? onEnterFullTable;
+  final VoidCallback? onExitFullTable;
 
   @override
   State<MiaugicMesaPage> createState() => MiaugicMesaPageState();
@@ -178,6 +185,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         second >= _table.players.length) {
       return;
     }
+    _stopLifeHold();
     final a = _seatOrder.indexOf(first);
     final b = _seatOrder.indexOf(second);
     setState(() {
@@ -214,6 +222,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   MesaFacing _facing = MesaFacing.across;
   final _lifeStreaks = <int, int>{};
   final _lifeStreakTimers = <int, Timer>{};
+  Timer? _lifeHoldTimer;
+  ({int index, int delta, int match})? _lifeHold;
+  static const _lifeHoldInterval = Duration(milliseconds: 700);
   static const _lifeStreakDuration = Duration(milliseconds: 1400);
   SharedPreferences? _preferences;
   bool _ready = false;
@@ -241,6 +252,12 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   @override
+  void didUpdateWidget(covariant MiaugicMesaPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.fullTable != widget.fullTable) _stopLifeHold();
+  }
+
+  @override
   void dispose() {
     _cloud?.close();
     _lifecycle.dispose();
@@ -249,12 +266,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   void _onLifecycleChange(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _lifeStreaks.isNotEmpty) {
+    if (state != AppLifecycleState.resumed &&
+        (_lifeStreaks.isNotEmpty || _lifeHold != null)) {
       setState(_clearLifeStreaks);
     }
   }
 
   void _clearLifeStreaks() {
+    _stopLifeHold();
     for (final timer in _lifeStreakTimers.values) {
       timer.cancel();
     }
@@ -262,11 +281,13 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     _lifeStreaks.clear();
   }
 
-  void _showLifeStreak(int index, int delta) {
+  void _showLifeStreak(int index, int delta, {bool repeat = false}) {
     _lifeStreakTimers.remove(index)?.cancel();
     final previous = _lifeStreaks[index];
     _lifeStreaks[index] =
-        delta.abs() == 1 && previous != null && previous.sign == delta.sign
+        (delta.abs() == 1 || repeat) &&
+            previous != null &&
+            previous.sign == delta.sign
         ? previous + delta
         : delta;
     _lifeStreakTimers[index] = Timer(_lifeStreakDuration, () {
@@ -534,9 +555,57 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     _change(_Table(_table.startingLife, players, match: _table.match), event);
   }
 
-  void _life(int index, int delta) {
+  void _stopLifeHold([int? index, int? delta]) {
+    final hold = _lifeHold;
+    if (index != null && (hold?.index != index || hold?.delta != delta)) return;
+    _lifeHoldTimer?.cancel();
+    _lifeHoldTimer = null;
+    _lifeHold = null;
+  }
+
+  void _startLifeHold(int index, int direction) {
+    _stopLifeHold();
+    if (!mounted || !_ready || index < 0 || index >= _table.players.length) {
+      return;
+    }
+    final wasEliminated = _table.players[index].isEliminated;
+    final delta = direction * 5;
+    final hold = (index: index, delta: delta, match: _table.match);
+    _lifeHold = hold;
+    _life(index, delta, holding: true);
+    if (wasEliminated || _table.players[index].isEliminated) {
+      _stopLifeHold();
+      return;
+    }
+    var expectedPlayer = _table.players[index];
+    _lifeHoldTimer = Timer.periodic(_lifeHoldInterval, (_) {
+      if (!mounted ||
+          _lifeHold != hold ||
+          _table.match != hold.match ||
+          index >= _table.players.length ||
+          !identical(expectedPlayer, _table.players[index]) ||
+          _table.players[index].isEliminated) {
+        _stopLifeHold();
+        return;
+      }
+      _life(index, delta, holding: true, repeat: true);
+      if (_table.players[index].isEliminated) {
+        _stopLifeHold();
+        return;
+      }
+      expectedPlayer = _table.players[index];
+    });
+  }
+
+  void _life(
+    int index,
+    int delta, {
+    bool holding = false,
+    bool repeat = false,
+  }) {
     if (delta == 0) return;
-    _showLifeStreak(index, delta);
+    if (!holding) _stopLifeHold();
+    _showLifeStreak(index, delta, repeat: repeat);
     final player = _table.players[index];
     final life = player.life + delta;
     _replacePlayer(
@@ -554,6 +623,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   void _poison(int index, int delta) {
+    _stopLifeHold();
     final player = _table.players[index];
     final value = math.max(0, player.poison + delta);
     if (value != player.poison) {
@@ -573,6 +643,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   void _commander(int target, MesaCommanderSource source, int delta) {
+    _stopLifeHold();
     final player = _table.players[target];
     final edit = adjustMesaCommanderDamage(
       damage: player.damage,
@@ -1502,6 +1573,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   Future<void> _eliminateSeat(int seat) async {
+    _stopLifeHold();
     final match = _matchId;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1535,6 +1607,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     int index, [
     _SeatDetails section = _SeatDetails.all,
   ]) async {
+    _stopLifeHold();
     final showPoison = section != _SeatDetails.commander;
     final showCommander = section != _SeatDetails.poison;
     await showModalBottomSheet<void>(
@@ -1956,6 +2029,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     fullTable: widget.fullTable,
     lifeStreak: _lifeStreaks[index],
     change: (delta) => _life(index, delta),
+    startHold: (direction) => _startLifeHold(index, direction),
+    stopHold: (direction) => _stopLifeHold(index, direction * 5),
     openDetails: () => _openDetails(index),
     art: _seatArt[index],
     partnerArt: _partnerSeats.contains(index) ? _partnerArt[index] : null,
@@ -2012,6 +2087,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     return 0;
   }
 
+  Future<void> _openDice() async {
+    _stopLifeHold();
+    await showDialog<void>(
+      context: context,
+      builder: (_) => const MesaDiceDialog(),
+    );
+  }
+
   Widget _fullTable(int across, int count) {
     return Stack(
       fit: StackFit.expand,
@@ -2041,9 +2124,19 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                   _toggleSession();
                 case _TableAction.groups:
                   unawaited(_openGroups());
+                case _TableAction.dice:
+                  unawaited(_openDice());
+                case _TableAction.normalScreen:
+                  _stopLifeHold();
+                  widget.onExitFullTable?.call();
               }
             },
             itemBuilder: (context) => [
+              if (widget.onExitFullTable != null)
+                const PopupMenuItem(
+                  value: _TableAction.normalScreen,
+                  child: Text('Voltar para tela normal'),
+                ),
               PopupMenuItem(
                 value: _TableAction.session,
                 child: _sessionActive
@@ -2064,6 +2157,16 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               const PopupMenuItem(
                 value: _TableAction.settings,
                 child: Text('Configurar mesa'),
+              ),
+              const PopupMenuItem(
+                value: _TableAction.dice,
+                child: Row(
+                  children: [
+                    Icon(Icons.casino_outlined),
+                    SizedBox(width: 8),
+                    Text('Rolar dados'),
+                  ],
+                ),
               ),
               const PopupMenuItem(
                 value: _TableAction.groups,
@@ -2150,6 +2253,22 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                           icon: const Icon(Icons.tune_rounded),
                         ),
                         IconButton(
+                          tooltip: 'Rolar dados',
+                          onPressed: _ready ? _openDice : null,
+                          icon: const Icon(Icons.casino_outlined),
+                        ),
+                        if (widget.onEnterFullTable != null)
+                          IconButton(
+                            tooltip: 'Tela cheia horizontal',
+                            onPressed: _ready
+                                ? () {
+                                    _stopLifeHold();
+                                    widget.onEnterFullTable?.call();
+                                  }
+                                : null,
+                            icon: const Icon(Icons.screen_rotation_outlined),
+                          ),
+                        IconButton(
                           tooltip: 'Consultar regras',
                           onPressed: widget.onOpenRules,
                           icon: const Icon(Icons.menu_book_rounded),
@@ -2230,6 +2349,8 @@ class _Seat extends StatelessWidget {
     required this.fullTable,
     required this.lifeStreak,
     required this.change,
+    required this.startHold,
+    required this.stopHold,
     required this.openDetails,
     required this.openPoison,
     required this.openCommander,
@@ -2249,7 +2370,7 @@ class _Seat extends StatelessWidget {
   final _Player player;
   final bool fullTable;
   final int? lifeStreak;
-  final ValueChanged<int> change;
+  final ValueChanged<int> change, startHold, stopHold;
   final VoidCallback openDetails, openPoison, openCommander;
   final MesaCardArt? art, partnerArt;
   final bool artTools;
@@ -2676,62 +2797,71 @@ class _Seat extends StatelessWidget {
     return Semantics(
       button: true,
       label: '$action 1 de vida do jogador $number',
-      hint: 'Pressione e segure para ajustar 5',
+      hint: 'Pressione e segure para ajustar de 5 em 5',
       onTap: tap,
       onLongPress: longPress,
-      child: InkWell(
-        key: ValueKey('player-${increase ? "plus" : "minus"}-$number'),
-        onTap: tap,
-        onLongPress: longPress,
-        excludeFromSemantics: true,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Align(
-              alignment: Alignment(increase ? .85 : -.85, 0),
-              child: FractionallySizedBox(
-                widthFactor: .47,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Icon(
-                    increase ? Icons.add_rounded : Icons.remove_rounded,
-                    size: fullTable ? (compact ? 22 : 30) : (compact ? 29 : 45),
-                    color: fullTable ? color.withValues(alpha: .74) : color,
+      child: Listener(
+        onPointerUp: (_) => stopHold(delta),
+        onPointerCancel: (_) => stopHold(delta),
+        child: GestureDetector(
+          key: ValueKey('player-${increase ? "plus" : "minus"}-$number'),
+          behavior: HitTestBehavior.opaque,
+          onTap: tap,
+          onLongPressStart: (_) => startHold(delta),
+          onLongPressEnd: (_) => stopHold(delta),
+          onLongPressCancel: () => stopHold(delta),
+          excludeFromSemantics: true,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Align(
+                alignment: Alignment(increase ? .85 : -.85, 0),
+                child: FractionallySizedBox(
+                  widthFactor: .47,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Icon(
+                      increase ? Icons.add_rounded : Icons.remove_rounded,
+                      size: fullTable
+                          ? (compact ? 22 : 30)
+                          : (compact ? 29 : 45),
+                      color: fullTable ? color.withValues(alpha: .74) : color,
+                    ),
                   ),
                 ),
               ),
-            ),
-            if (lifeStreak case final streak? when (streak > 0) == increase)
-              IgnorePointer(
-                child: Align(
-                  alignment: Alignment(increase ? .85 : -.85, -.68),
-                  child: FractionallySizedBox(
-                    widthFactor: .65,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Semantics(
-                        liveRegion: true,
-                        label:
-                            'Jogador $number: ajuste de vida ${streak > 0 ? '+' : '−'}${streak.abs()}',
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: color,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
+              if (lifeStreak case final streak? when (streak > 0) == increase)
+                IgnorePointer(
+                  child: Align(
+                    alignment: Alignment(increase ? .85 : -.85, -.68),
+                    child: FractionallySizedBox(
+                      widthFactor: .65,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Semantics(
+                          liveRegion: true,
+                          label:
+                              'Jogador $number: ajuste de vida ${streak > 0 ? '+' : '−'}${streak.abs()}',
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: color,
+                              borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Text(
-                              '${streak > 0 ? '+' : '−'}${streak.abs()}',
-                              key: ValueKey('player-life-streak-$number'),
-                              style: TextStyle(
-                                color: color.computeLuminance() > .179
-                                    ? const Color(0xff000000)
-                                    : const Color(0xffffffff),
-                                fontWeight: FontWeight.w900,
-                                fontSize: compact ? 14 : 19,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              child: Text(
+                                '${streak > 0 ? '+' : '−'}${streak.abs()}',
+                                key: ValueKey('player-life-streak-$number'),
+                                style: TextStyle(
+                                  color: color.computeLuminance() > .179
+                                      ? const Color(0xff000000)
+                                      : const Color(0xffffffff),
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: compact ? 14 : 19,
+                                ),
                               ),
                             ),
                           ),
@@ -2740,8 +2870,8 @@ class _Seat extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

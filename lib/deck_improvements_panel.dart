@@ -6,6 +6,7 @@ import 'card_functional_roles.dart';
 import 'deck_analysis.dart';
 import 'deck_improvements.dart';
 import 'deck_library.dart';
+import 'deck_ptax.dart';
 import 'deck_recommendation_plan.dart';
 import 'mesa_card_art.dart';
 
@@ -33,12 +34,14 @@ String _recommendationFingerprint(LocalDeck deck) {
     item.id,
     item.key,
     item.quantity,
+    item.manualRoles,
     item.card.typeLine,
     item.card.oracleMetadata?.toJson(),
     item.card.analysisMetadata?.toJson(),
   ];
   return jsonEncode([
     deck.commanderRowId,
+    deck.partnerRowId,
     deck.cards.map(row).toList(),
     deck.sideboard.map(row).toList(),
   ]);
@@ -50,6 +53,8 @@ class _ImprovementSnapshot {
     required this.selection,
     required this.limitPrice,
     required this.budget,
+    required this.brl,
+    required this.manualRate,
     required this.commander,
     required this.loaded,
     required this.page,
@@ -58,7 +63,8 @@ class _ImprovementSnapshot {
     required this.error,
   });
 
-  final String fingerprint, selection, budget;
+  final String fingerprint, selection, budget, manualRate;
+  final bool brl;
   final String? error;
   final bool limitPrice, hasMore, searched;
   final MesaCardArt? commander;
@@ -99,7 +105,11 @@ Future<MesaCardArt?> showDeckImprovements(
   required MesaArtSearch catalog,
   required ImprovementPreview preview,
   ValueChanged<MesaCardArt>? onConsidering,
+  ValueChanged<MesaCardArt>? onReplace,
   Future<void> Function(MesaCardArt)? openLiga,
+  Future<void> Function(BuildContext, MesaCardArt)? openArt,
+  Future<void> Function()? copyEdhrec,
+  Future<void> Function()? openEdhrec,
   DeckImprovementCache? cache,
 }) => showDialog<MesaCardArt>(
   context: context,
@@ -108,7 +118,11 @@ Future<MesaCardArt?> showDeckImprovements(
     catalog: catalog,
     preview: preview,
     onConsidering: onConsidering,
+    onReplace: onReplace,
     openLiga: openLiga,
+    openArt: openArt,
+    copyEdhrec: copyEdhrec,
+    openEdhrec: openEdhrec,
     cache: cache,
   ),
 );
@@ -119,14 +133,21 @@ class _ImprovementDialog extends StatefulWidget {
     required this.catalog,
     required this.preview,
     this.onConsidering,
+    this.onReplace,
     this.openLiga,
+    this.openArt,
+    this.copyEdhrec,
+    this.openEdhrec,
     this.cache,
   });
   final LocalDeck deck;
   final MesaArtSearch catalog;
   final ImprovementPreview preview;
   final ValueChanged<MesaCardArt>? onConsidering;
+  final ValueChanged<MesaCardArt>? onReplace;
   final Future<void> Function(MesaCardArt)? openLiga;
+  final Future<void> Function(BuildContext, MesaCardArt)? openArt;
+  final Future<void> Function()? copyEdhrec, openEdhrec;
   final DeckImprovementCache? cache;
 
   @override
@@ -143,7 +164,11 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
   int _page = 0;
   String? _error;
   bool _limitPrice = false;
+  bool _brl = false;
+  bool _loadingRate = false;
+  DeckPtaxQuote? _quote;
   final _budget = TextEditingController();
+  final _manualRate = TextEditingController();
   final _loaded = <MesaImprovementCard>[];
   late final _fingerprint = _recommendationFingerprint(widget.deck);
 
@@ -169,6 +194,8 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
       }
       _limitPrice = cached.limitPrice;
       _budget.text = cached.budget;
+      _brl = cached.brl;
+      _manualRate.text = cached.manualRate;
       if (sameDeck && _selection == cached.selection) {
         _loaded.addAll(cached.loaded);
         _page = cached.page;
@@ -177,11 +204,11 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
         _error = cached.error;
       }
     }
-    if (!_searched && _error == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _fetch(restart: true);
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (_limitPrice && _brl) await _refreshRate();
+      if (mounted && !_searched && _error == null) _fetch(restart: true);
+    });
   }
 
   void _remember() {
@@ -195,6 +222,8 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
         selection: _selection,
         limitPrice: _limitPrice,
         budget: _budget.text,
+        brl: _brl,
+        manualRate: _manualRate.text,
         commander: _commander,
         loaded: retain ? List.unmodifiable(_loaded) : const [],
         page: retain ? _page : 0,
@@ -209,14 +238,52 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
   void dispose() {
     _remember();
     _budget.dispose();
+    _manualRate.dispose();
     super.dispose();
   }
 
-  int? get _maximum => _limitPrice
-      ? parseScryfallUsdCents(_budget.text.trim().replaceAll(',', '.'))
+  bool get _manualEntered => _manualRate.text.trim().isNotEmpty;
+  int? get _rate => !_limitPrice || !_brl
+      ? null
+      : _manualEntered
+      ? parseDeckExchangeRate(_manualRate.text)
+      : _quote?.isCurrent(DateTime.now()) == true
+      ? _quote!.rate
       : null;
+  int? get _budgetCents =>
+      parseScryfallUsdCents(_budget.text.trim().replaceAll(',', '.'));
+  int? get _maximum {
+    final cents = _budgetCents;
+    if (!_limitPrice || cents == null) return null;
+    if (!_brl) return cents;
+    final rate = _rate;
+    return rate == null ? null : brlBudgetToUsdCents(cents, rate);
+  }
+
   bool get _invalidPrice =>
       _limitPrice && _budget.text.trim().isNotEmpty && _maximum == null;
+
+  Future<void> _refreshRate() async {
+    if (!_brl || !_limitPrice || _manualEntered || _loadingRate) return;
+    setState(() => _loadingRate = true);
+    final quote = await DeckPtaxRate.shared.refresh();
+    if (!mounted) return;
+    setState(() {
+      _quote = quote;
+      _loadingRate = false;
+    });
+  }
+
+  String _priceLabel(int? cents) {
+    final rate = _rate;
+    if (!_brl || rate == null || cents == null) return _usd(cents);
+    final brl =
+        ((BigInt.from(cents) * BigInt.from(rate) + BigInt.from(5000)) ~/
+                BigInt.from(10000))
+            .toInt();
+    return '${_usd(cents)} · ≈ R\$ ${brl ~/ 100},${(brl % 100).toString().padLeft(2, '0')}';
+  }
+
   List<String>? get _colors => _commander?.analysisMetadata?.colorIdentity;
   bool get _identified => hasConfirmedDeckIdentities(widget.deck);
   DeckRecommendationQuery? get _query {
@@ -348,10 +415,16 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
             Center(child: SizedBox(height: 270, child: widget.preview(card))),
             if (card.typeLine != null) Text(card.typeLine!),
             Text(_roles(card)),
-            Text('${_usd(item.usdCents)} · Scryfall (não foil)'),
+            Text('${_priceLabel(item.usdCents)} · Scryfall (não foil)'),
             const Text(
               'Cotação indicativa desta edição, não preço MYP Cards/LigaMagic em reais.',
             ),
+            if (widget.openArt != null && card.oracleId != null)
+              TextButton.icon(
+                onPressed: () => widget.openArt!(dialogContext, card),
+                icon: const Icon(Icons.image_outlined),
+                label: const Text('Outras artes'),
+              ),
             if (widget.openLiga != null)
               TextButton.icon(
                 onPressed: () => widget.openLiga!(card),
@@ -370,13 +443,15 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
               onPressed: () => Navigator.pop(dialogContext, 'considering'),
               child: const Text('Guardar para avaliar'),
             ),
+          if (widget.onReplace != null &&
+              replacementCards(widget.deck, card).isNotEmpty)
+            OutlinedButton(
+              onPressed: () => Navigator.pop(dialogContext, 'replace'),
+              child: const Text('Escolher troca'),
+            ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, 'deck'),
-            child: Text(
-              widget.deck.count >= recommendedCommanderDeckSize
-                  ? 'Escolher troca'
-                  : 'Adicionar ao deck',
-            ),
+            child: const Text('Adicionar ao deck'),
           ),
         ],
       ),
@@ -384,6 +459,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     if (!mounted) return;
     if (confirmed == 'considering') {
       widget.onConsidering?.call(card);
+      Navigator.pop(context);
+    } else if (confirmed == 'replace') {
+      widget.onReplace?.call(card);
       Navigator.pop(context);
     } else if (confirmed == 'deck') {
       Navigator.pop(context, card);
@@ -513,11 +591,65 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                             contentPadding: EdgeInsets.zero,
                             title: const Text('Limitar preço'),
                             value: _limitPrice,
-                            onChanged: (checked) => setState(() {
-                              _limitPrice = checked == true;
-                            }),
+                            onChanged: (checked) {
+                              setState(() => _limitPrice = checked == true);
+                              _refreshRate();
+                            },
                           ),
                           if (_limitPrice) ...[
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('USD'),
+                                  selected: !_brl,
+                                  onSelected: (_) =>
+                                      setState(() => _brl = false),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('R\$ (estimativa)'),
+                                  selected: _brl,
+                                  onSelected: (_) {
+                                    setState(() => _brl = true);
+                                    _refreshRate();
+                                  },
+                                ),
+                              ],
+                            ),
+                            if (_brl) ...[
+                              TextField(
+                                key: const Key('deck-improvement-manual-rate'),
+                                controller: _manualRate,
+                                maxLength: 10,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                decoration: InputDecoration(
+                                  labelText:
+                                      'Taxa manual BRL por USD (opcional)',
+                                  errorText: _manualEntered && _rate == null
+                                      ? 'Taxa inválida'
+                                      : null,
+                                ),
+                                onChanged: (_) {
+                                  setState(() {});
+                                  if (!_manualEntered) _refreshRate();
+                                },
+                              ),
+                              Text(
+                                _manualEntered && _rate != null
+                                    ? 'Cotação manual: R\$ ${formatDeckRate(_rate!)} por US\$ 1.'
+                                    : _loadingRate
+                                    ? 'Consultando a PTAX do Banco Central…'
+                                    : _rate != null && !_manualEntered
+                                    ? 'PTAX venda · ${_quote!.date} · R\$ ${formatDeckRate(_quote!.rate)} por US\$ 1.'
+                                    : 'PTAX indisponível. Informe uma taxa manual para estimar o teto.',
+                              ),
+                              const Text(
+                                'Conversão indicativa do preço internacional Scryfall; não é cotação de loja brasileira.',
+                              ),
+                            ],
                             TextField(
                               key: const Key('deck-improvement-price'),
                               controller: _budget,
@@ -527,9 +659,13 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                                     decimal: true,
                                   ),
                               decoration: InputDecoration(
-                                labelText: 'Preço máximo (USD, opcional)',
+                                labelText: _brl
+                                    ? 'Preço máximo (R\$, opcional)'
+                                    : 'Preço máximo (USD, opcional)',
                                 errorText: _invalidPrice
-                                    ? 'Valor inválido'
+                                    ? (_brl && _rate == null
+                                          ? 'Cotação indisponível'
+                                          : 'Valor inválido')
                                     : null,
                                 helperText: 'Filtro local das cotações Scryfall, por edição.',
                               ),
@@ -557,6 +693,30 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                             ),
                         ],
                       ],
+                      if (widget.copyEdhrec != null ||
+                          widget.openEdhrec != null) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            if (widget.copyEdhrec != null)
+                              OutlinedButton.icon(
+                                onPressed: widget.copyEdhrec,
+                                icon: const Icon(Icons.content_copy),
+                                label: const Text('Copiar lista para EDHREC'),
+                              ),
+                            if (widget.openEdhrec != null)
+                              TextButton.icon(
+                                onPressed: widget.openEdhrec,
+                                icon: const Icon(Icons.open_in_new),
+                                label: const Text('Abrir EDHREC Recs'),
+                              ),
+                          ],
+                        ),
+                        const Text(
+                          'Informe o comandante e cole a lista principal manualmente. O aplicativo não envia o deck ao EDHREC.',
+                        ),
+                      ],
                       if (_busy) const LinearProgressIndicator(),
                       if (_error != null) Text(_error!),
                       if (_searched && !_busy && results.isEmpty)
@@ -579,7 +739,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                       child: widget.preview(card),
                     ),
                     title: Text(card.name),
-                    subtitle: Text('${_roles(card)}\n${_usd(item.usdCents)}'),
+                    subtitle: Text(
+                      '${_roles(card)}\n${_priceLabel(item.usdCents)}',
+                    ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: _busy ? null : () => _details(item),
                   );

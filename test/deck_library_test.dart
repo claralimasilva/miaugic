@@ -223,7 +223,7 @@ void main() {
   );
 
   test(
-    'a full deck requires replacing a main card before moving a candidate',
+    'a full deck can grow or replace a main card when moving a candidate',
     () {
       final deck =
           LocalDeck(
@@ -234,10 +234,10 @@ void main() {
             anotherArt(oracleId: 'ab000000-0000-0000-0000-000000000002'),
           );
       final candidate = deck.considering.single;
-      expect(
-        () => moveConsideringToDeck(deck, candidate.id),
-        throwsFormatException,
-      );
+      final grown = moveConsideringToDeck(deck, candidate.id);
+      expect(grown.count, 101);
+      expect(grown.considering, isEmpty);
+      expect(grown.cards.last.id, candidate.id);
       expect(deck.consideringCount, 1);
       final next = moveConsideringToDeck(
         deck,
@@ -651,6 +651,16 @@ void main() {
         isNull,
       );
       for (final row in [removable, reserve]) {
+        if (checkbox(row).evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            checkbox(row),
+            70,
+            scrollable: find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(Scrollable),
+            ),
+          );
+        }
         await Scrollable.ensureVisible(
           tester.element(checkbox(row)),
           alignment: .5,
@@ -2111,6 +2121,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(result.hitTestable(), findsOneWidget);
     await tester.tap(result.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('deck-add-selection-confirm')));
     await tester.pumpAndSettle();
     final added = (await DeckLibrary.load()).single.cards.single;
     expect(added.card.name, 'Carta de teste');

@@ -18,12 +18,17 @@ internal class ResultsBackup(private val activity: FlutterActivity) {
             "com.clara.miaugic/results_backup",
         ).also { channel ->
             channel.setMethodCallHandler { call, reply ->
-                if (call.method != "createDocument") {
-                    reply.notImplemented()
-                    return@setMethodCallHandler
+                val (title, mime, limit) = when (call.method) {
+                    "createDocument" -> Triple("miaugic-vitorias.json", "application/json", 2 * 1024 * 1024)
+                    "createDeckJson" -> Triple("miaugic-decks.json", "application/json", 8 * 1024 * 1024)
+                    "createDeckTxt" -> Triple("miaugic-deck.txt", "text/plain", 192003)
+                    else -> {
+                        reply.notImplemented()
+                        return@setMethodCallHandler
+                    }
                 }
                 val bytes = (call.arguments as? String)?.toByteArray(Charsets.UTF_8)
-                if (bytes == null || bytes.size > 2 * 1024 * 1024) {
+                if (bytes == null || bytes.size > limit) {
                     reply.error("invalid_backup", "Invalid backup size.", null)
                     return@setMethodCallHandler
                 }
@@ -34,8 +39,8 @@ internal class ResultsBackup(private val activity: FlutterActivity) {
                 pending = Pending(bytes, reply)
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/json"
-                    putExtra(Intent.EXTRA_TITLE, "miaugic-vitorias.json")
+                    type = mime
+                    putExtra(Intent.EXTRA_TITLE, title)
                 }
                 try {
                     @Suppress("DEPRECATION")

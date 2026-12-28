@@ -35,10 +35,15 @@ void main() {
   );
 
   test('manual search can resolve an unseen Portuguese name', () async {
-    final requests = <String>[];
+    final requests = <Uri>[];
+    var now = DateTime.utc(2026, 12, 27);
     final catalog = MesaArtSearch(
+      now: () => now,
+      delay: (wait) async {
+        now = now.add(wait);
+      },
       get: (uri, _) async {
-        requests.add(uri.queryParameters['q']!);
+        requests.add(uri);
         if (requests.length == 1) return http.Response('', 404);
         return _cards('Sol Ring', printed: 'Anel Solar');
       },
@@ -46,11 +51,223 @@ void main() {
     final cards = await catalog.search('Anel Solar', catalog: true);
     expect(cards.single.name, 'Anel Solar');
     expect(cards.single.catalogName, 'Sol Ring');
-    expect(requests, [
+    expect(requests.map((uri) => uri.queryParameters['q']), [
       'name:"Anel Solar" (lang:pt OR lang:en)',
-      'name:"Anel Solar" lang:pt',
+      '"Anel Solar" lang:pt',
     ]);
+    expect(requests.last.queryParameters['include_multilingual'], 'true');
   });
+
+  test('Portuguese partial autocomplete suggests printed names', () async {
+    final requests = <Uri>[];
+    var now = DateTime.utc(2026, 12, 27);
+    final catalog = MesaArtSearch(
+      now: () => now,
+      delay: (wait) async {
+        now = now.add(wait);
+      },
+      get: (uri, _) async {
+        requests.add(uri);
+        if (uri.path == '/cards/autocomplete') {
+          return http.Response(
+            jsonEncode({'object': 'catalog', 'data': []}),
+            200,
+          );
+        }
+        return _cards('Sol Ring', printed: 'Anel Solar');
+      },
+    );
+    expect(await catalog.suggestCardNames('Anel'), ['Anel Solar']);
+    expect(requests.map((uri) => uri.path), [
+      '/cards/autocomplete',
+      '/cards/search',
+    ]);
+    expect(requests.last.queryParameters['q'], '"Anel" lang:pt');
+    expect(requests.last.queryParameters['include_multilingual'], 'true');
+    // A selected suggestion can immediately start a manual lookup without
+    // bypassing the normal spacing for search endpoints.
+    expect(
+      (await catalog.search('Anel Solar', catalog: true)).single.catalogName,
+      'Sol Ring',
+    );
+    expect(
+      requests.last.queryParameters['q'],
+      'name:"Sol Ring" (lang:pt OR lang:en)',
+    );
+  });
+
+  test(
+    'typo is a bounded named candidate after normal and Portuguese misses',
+    () async {
+      final requests = <Uri>[];
+      final waits = <Duration>[];
+      var now = DateTime.utc(2026, 12, 27);
+      final catalog = MesaArtSearch(
+        now: () => now,
+        delay: (wait) async {
+          waits.add(wait);
+          now = now.add(wait);
+        },
+        get: (uri, _) async {
+          requests.add(uri);
+          if (uri.path != '/cards/named') return http.Response('', 404);
+          final raw = jsonDecode(
+            utf8.decode(
+              _cards(
+                'Sol Ring',
+                oracle: 'ab000000-0000-0000-0000-000000000001',
+              ).bodyBytes,
+            ),
+          ) as Map;
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'object': 'card',
+                ...((raw['data'] as List).single as Map),
+              }),
+            ),
+            200,
+          );
+        },
+      );
+      final cards = await catalog.search('Sol Rign', catalog: true);
+      expect(cards.single.catalogName, 'Sol Ring');
+      expect(requests.map((uri) => uri.path), [
+        '/cards/search',
+        '/cards/search',
+        '/cards/named',
+      ]);
+      expect(requests.last.queryParameters, {'fuzzy': 'Sol Rign'});
+      expect(
+        waits,
+        everyElement(greaterThanOrEqualTo(const Duration(milliseconds: 500))),
+      );
+      expect(waits, hasLength(2));
+    },
+  );
+
+  test(
+    'a Portuguese fallback rate limit prevents named candidate lookup',
+    () async {
+      var now = DateTime.utc(2026, 12, 27);
+      final requests = <Uri>[];
+      final catalog = MesaArtSearch(
+        now: () => now,
+        delay: (wait) async {
+          now = now.add(wait);
+        },
+        get: (uri, _) async {
+          requests.add(uri);
+          return requests.length == 1
+              ? http.Response('', 404)
+              : http.Response('', 429, headers: {'retry-after': '90'});
+        },
+      );
+      await expectLater(
+        catalog.search('Anel Solar', catalog: true),
+        throwsA(isA<MesaArtSearchProblem>()),
+      );
+      expect(requests, hasLength(2));
+      await expectLater(
+        catalog.search('Raio', catalog: true),
+        throwsA(isA<MesaArtSearchProblem>()),
+      );
+      expect(requests, hasLength(2));
+    },
+  );
+
+  test(
+    'manual lookup waits for held Portuguese autocomplete and honors 429',
+    () async {
+      final requests = <Uri>[];
+      final heldPortuguese = Completer<http.Response>();
+      final enteredPortuguese = Completer<void>();
+      var now = DateTime.utc(2026, 12, 27);
+      final catalog = MesaArtSearch(
+        now: () => now,
+        delay: (wait) async {
+          now = now.add(wait);
+        },
+        get: (uri, _) async {
+          requests.add(uri);
+          if (uri.path == '/cards/autocomplete') {
+            return http.Response(
+              jsonEncode({'object': 'catalog', 'data': []}),
+              200,
+            );
+          }
+          if (!enteredPortuguese.isCompleted) {
+            enteredPortuguese.complete();
+            return heldPortuguese.future;
+          }
+          return _cards('Sol Ring');
+        },
+      );
+      final suggestion = catalog.suggestCardNames('Anel');
+      await enteredPortuguese.future;
+      now = now.add(const Duration(seconds: 1)); // past the short interval
+      final manual = catalog.search('Sol Ring', catalog: true);
+      final rejected = expectLater(
+        manual,
+        throwsA(isA<MesaArtSearchProblem>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        requests,
+        hasLength(2),
+      ); // No overlapping request despite elapsed spacing.
+      heldPortuguese.complete(
+        http.Response('', 429, headers: {'retry-after': '90'}),
+      );
+      expect(await suggestion, isEmpty);
+      await rejected;
+      expect(requests, hasLength(2));
+      await expectLater(
+        catalog.search('Raio', catalog: true),
+        throwsA(isA<MesaArtSearchProblem>()),
+      );
+      expect(await catalog.suggestCardNames('Rai'), isEmpty);
+      expect(requests, hasLength(2));
+      now = now.add(const Duration(seconds: 91));
+      expect(
+        (await catalog.search('Sol Ring', catalog: true)).single.catalogName,
+        'Sol Ring',
+      );
+      expect(requests, hasLength(3));
+    },
+  );
+
+  test(
+    'autocomplete stamps its outbound interval before a new search',
+    () async {
+      final times = <DateTime>[];
+      var now = DateTime.utc(2026, 12, 27);
+      final catalog = MesaArtSearch(
+        now: () => now,
+        delay: (wait) async {
+          now = now.add(wait);
+        },
+        get: (uri, _) async {
+          times.add(now);
+          return uri.path == '/cards/autocomplete'
+              ? _suggestions('Sol Ring')
+              : _cards('Sol Ring');
+        },
+      );
+      expect(await catalog.suggestCardNames('Sol'), ['Sol Ring']);
+      expect(await catalog.suggestCardNames('SOL'), ['Sol Ring']);
+      expect(times, hasLength(1)); // Cache does not advance the request gate.
+      expect(
+        (await catalog.search('Sol Ring', catalog: true)).single.catalogName,
+        'Sol Ring',
+      );
+      expect(times, hasLength(2));
+      expect(
+        times.last.difference(times.first),
+        greaterThanOrEqualTo(const Duration(milliseconds: 500)),
+      );
+    },
+  );
 
   test('suggestion outage is safe for repeated calls', () async {
     var requests = 0;

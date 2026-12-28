@@ -1,7 +1,10 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:miau_sdk/miau_sdk.dart';
 import 'package:miaugic/main.dart';
+import 'package:miaugic/miaugic_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 double _contrast(Color first, Color second) {
@@ -11,6 +14,58 @@ double _contrast(Color first, Color second) {
 }
 
 void main() {
+  test('all typography roles use the bundled Miau families in both modes', () {
+    for (final brightness in Brightness.values) {
+      final original = miauTheme(brightness, palette: MiauPalette.original);
+      final actual = miaugicTheme(brightness);
+      final theme = actual.textTheme;
+      for (final heading in [
+        theme.displayLarge,
+        theme.displayMedium,
+        theme.displaySmall,
+        theme.headlineLarge,
+        theme.headlineMedium,
+        theme.headlineSmall,
+        theme.titleLarge,
+        theme.titleMedium,
+        theme.titleSmall,
+      ]) {
+        expect(heading?.fontFamily, 'packages/miau_sdk/Quicksand');
+      }
+      for (final label in [
+        theme.bodyLarge,
+        theme.bodyMedium,
+        theme.bodySmall,
+        theme.labelLarge,
+        theme.labelMedium,
+        theme.labelSmall,
+      ]) {
+        expect(label?.fontFamily, 'packages/miau_sdk/Nunito');
+      }
+      expect(theme.bodyLarge?.fontSize, original.textTheme.bodyLarge?.fontSize);
+      expect(
+        theme.titleMedium?.fontWeight,
+        original.textTheme.titleMedium?.fontWeight,
+      );
+      expect(theme.titleLarge?.color, original.textTheme.titleLarge?.color);
+    }
+  });
+
+  testWidgets('both licensed fonts are available in the package asset bundle', (
+    tester,
+  ) async {
+    for (final font in ['Quicksand', 'Nunito']) {
+      final file = await rootBundle.load(
+        'packages/miau_sdk/assets/fonts/$font.ttf',
+      );
+      expect(file.lengthInBytes, greaterThan(0));
+      final license = await rootBundle.loadString(
+        'packages/miau_sdk/assets/fonts/$font-OFL.txt',
+      );
+      expect(license, contains('SIL OPEN FONT LICENSE'));
+    }
+  });
+
   testWidgets('Miaugic uses the original SDK palette in both modes', (
     tester,
   ) async {
@@ -29,6 +84,14 @@ void main() {
       final actual = Theme.of(context);
       final expected = miauTheme(brightness, palette: MiauPalette.original);
       expect(actual.brightness, brightness);
+      expect(
+        actual.textTheme.titleMedium?.fontFamily,
+        'packages/miau_sdk/Quicksand',
+      );
+      expect(
+        actual.textTheme.bodyMedium?.fontFamily,
+        'packages/miau_sdk/Nunito',
+      );
       expect(actual.primaryColor, expected.primaryColor);
       expect(actual.scaffoldBackgroundColor, expected.scaffoldBackgroundColor);
       expect(actual.cardTheme.color, expected.cardTheme.color);

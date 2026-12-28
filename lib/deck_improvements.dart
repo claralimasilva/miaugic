@@ -74,8 +74,8 @@ List<MesaImprovementCard> improvementMatches({
 }
 
 /// A replacement is a single local save: no intermediate state is persisted.
-/// Never replace the commander, reserve, or the same card. Existing drafts
-/// above 100 copies are preserved, but an add cannot increase their size.
+/// Never replace the commander, reserve, or the same card. Draft sizes are
+/// unrestricted by Commander rules; local storage bounds still apply.
 LocalDeck applyDeckCardAddition(
   LocalDeck deck,
   MesaCardArt incoming, {
@@ -87,10 +87,7 @@ LocalDeck applyDeckCardAddition(
       'Carta já presente ou identidade não confirmada.',
     );
   }
-  if (deck.count < recommendedCommanderDeckSize) {
-    if (removeRowId != null) {
-      throw const FormatException('Troca não necessária neste deck.');
-    }
+  if (removeRowId == null) {
     return deck.changeCard(incoming, 1);
   }
   final eligible = replacementCards(deck, incoming);
@@ -105,7 +102,9 @@ LocalDeck applyDeckCardAddition(
     throw const FormatException('Escolha uma carta principal para substituir.');
   }
   final next = deck.changeCard(selected.card, -1).changeCard(incoming, 1);
-  if (next.count != deck.count || next.commanderRowId != deck.commanderRowId) {
+  if (next.count != deck.count ||
+      next.commanderRowId != deck.commanderRowId ||
+      next.partnerRowId != deck.partnerRowId) {
     throw const FormatException(
       'Não foi possível preservar o deck durante a troca.',
     );
@@ -115,6 +114,7 @@ LocalDeck applyDeckCardAddition(
     name: deck.name,
     revision: deck.revision + 1,
     commanderRowId: deck.commanderRowId,
+    partnerRowId: deck.partnerRowId,
     cards: next.cards,
     sideboard: deck.sideboard,
     considering: deck.considering,
@@ -123,7 +123,8 @@ LocalDeck applyDeckCardAddition(
 
 List<DeckCard> replacementCards(LocalDeck deck, MesaCardArt incoming) => [
   for (final row in deck.cards)
-    if (row.id != deck.commanderRowId && row.key != deckCatalogKey(incoming))
+    if (!deck.commanderRowIds.contains(row.id) &&
+        row.key != deckCatalogKey(incoming))
       row,
 ];
 
@@ -145,6 +146,7 @@ LocalDeck moveConsideringToDeck(
       (row.alternateArt != null ||
           row.owned != null ||
           row.note != null ||
+          row.manualRoles != null ||
           existing.card.source != row.card.source)) {
     throw const FormatException(
       'Esta carta já está no deck com uma ficha distinta. Revise as duas fichas.',
@@ -165,6 +167,7 @@ LocalDeck moveConsideringToDeck(
           alternateArt: row.alternateArt,
           owned: row.owned == null ? null : (row.owned! > 0 ? 1 : 0),
           note: row.note,
+          manualRoles: row.manualRoles,
         )
       else
         added,
@@ -174,6 +177,7 @@ LocalDeck moveConsideringToDeck(
     name: deck.name,
     revision: deck.revision + 1,
     commanderRowId: next.commanderRowId,
+    partnerRowId: next.partnerRowId,
     cards: cards,
     sideboard: next.sideboard,
     considering: next.considering,

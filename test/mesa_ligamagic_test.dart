@@ -6,7 +6,11 @@ void main() {
   test('builds official link with the canonical card name', () {
     final url = ligaMagicCardUrl('Fire // Ice');
     expect(url.host, 'www.ligamagic.com.br');
-    expect(url.queryParameters, {'view': 'cards/card', 'card': 'Fire // Ice'});
+    expect(url.queryParameters, {
+      'view': 'cards/card',
+      'show': '1',
+      'card': 'Fire // Ice',
+    });
   });
 
   testWidgets('requests an exact foil edition only after tap', (tester) async {
@@ -137,6 +141,7 @@ void main() {
       );
       await tester.tap(find.text('Ver na LigaMagic'));
       expect(links.single.host, 'www.ligamagic.com.br');
+      expect(links.single.queryParameters['show'], '1');
       expect(quotes, 0);
     });
   }
