@@ -71,4 +71,19 @@ void main() {
     expect(enriched.tokenReferences!.single.hasDetails, isTrue);
     expect(MesaCardArt.fromJson(enriched.toJson())!.tokenReferences!.single.hasDetails, isTrue);
   });
+  test('token detail throttling never sends a second request early', () async {
+    var calls = 0;
+    final catalog = DeckImportCatalog(
+      now: () => DateTime.utc(2026, 12, 28),
+      delay: (_) async {},
+      post: (uri, headers, body) async {
+        calls++;
+        return http.Response('', 429, headers: {'retry-after': '120'});
+      },
+    );
+    await expectLater(catalog.tokenDetails([tokenId]), throwsFormatException);
+    await expectLater(catalog.tokenDetails([tokenId]), throwsFormatException);
+    expect(calls, 1);
+  });
+
 }

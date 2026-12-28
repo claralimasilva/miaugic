@@ -429,13 +429,22 @@ class _MiaugicDecksPageState extends State<MiaugicDecksPage> {
       // If the legacy lookup made no progress, stop rather than issuing
       // another catalog request after a possible network failure.
       if (!hasLegacy || confirmed.isNotEmpty) {
-        final fetched = await _importCatalog.tokenDetails(
-          deriveDeckTokens(enriched)
-              .where((row) => !known.containsKey(row.token.id))
-              .map((row) => row.token.id),
-          stillCurrent: () => _isCurrent(deck),
-        );
-        known.addAll(fetched);
+        try {
+          final fetched = await _importCatalog.tokenDetails(
+            deriveDeckTokens(enriched)
+                .where((row) => !known.containsKey(row.token.id))
+                .map((row) => row.token.id),
+            stillCurrent: () => _isCurrent(deck),
+          );
+          known.addAll(fetched);
+        } catch (_) {
+          if (!_isCurrent(deck)) return;
+          // Persist confirmed relationships even if the optional detail
+          // request fails or is rate-limited. Do not retry automatically.
+          if (!identical(enriched, deck)) await _replace(enriched);
+          if (mounted) _message('Fichas atualizadas parcialmente. Tente mais tarde.');
+          return;
+        }
       }
       if (!_isCurrent(deck)) return;
       final next = enriched.withAnalysisMetadata({
