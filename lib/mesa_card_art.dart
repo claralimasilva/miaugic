@@ -861,8 +861,14 @@ class MesaArtSearch {
               card.catalogName: card.name,
         };
         if (translated.isNotEmpty && stillCurrent?.call() != false) {
+          // A confirmed exact Portuguese spelling outranks unrelated
+          // English autocomplete guesses. Keep other relevant translations
+          // as choices, rather than silently selecting one.
+          final hasExact = translated.values.any(
+            (printed) => printed.toLowerCase() == key,
+          );
           return List<String>.unmodifiable(
-            {...translated.values, ...english}.take(5),
+            {...translated.values, if (!hasExact) ...english}.take(5),
           );
         }
       } catch (_) {

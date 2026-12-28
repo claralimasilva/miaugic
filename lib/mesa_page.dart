@@ -565,18 +565,15 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
 
   void _startLifeHold(int index, int direction) {
     _stopLifeHold();
-    if (!mounted ||
-        !_ready ||
-        index < 0 ||
-        index >= _table.players.length ||
-        _table.players[index].isEliminated) {
+    if (!mounted || !_ready || index < 0 || index >= _table.players.length) {
       return;
     }
+    final wasEliminated = _table.players[index].isEliminated;
     final delta = direction * 5;
     final hold = (index: index, delta: delta, match: _table.match);
     _lifeHold = hold;
     _life(index, delta, holding: true);
-    if (_table.players[index].isEliminated) {
+    if (wasEliminated || _table.players[index].isEliminated) {
       _stopLifeHold();
       return;
     }

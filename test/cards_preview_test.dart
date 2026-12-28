@@ -58,6 +58,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final queries = <String>[];
     final search = MesaArtSearch(
+      now: tester.binding.clock.now,
       get: (uri, _) async {
         queries.add(uri.queryParameters['q']!);
         if (uri.path == '/cards/autocomplete') {
@@ -94,7 +95,12 @@ void main() {
     final enlarge = find.byTooltip('Ampliar carta: Raio');
     await tester.enterText(field, 'raio');
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.pump(const Duration(milliseconds: 150));
+    // Outbound autocomplete and Portuguese lookup are separated by 550ms.
+    // Use the binding clock so pumping both timers advances the rate gate.
+    expect(queries, ['raio']);
+    await tester.pump(const Duration(milliseconds: 549));
+    expect(queries, ['raio']);
+    await tester.pump(const Duration(milliseconds: 1));
     await tester.pumpAndSettle();
     expect(
       find.descendant(of: panel, matching: find.text('Raio')),
@@ -106,9 +112,10 @@ void main() {
       findsNothing,
     );
     expect(quotes, 0);
-    expect(queries, ['raio', '!"raio" lang:pt']);
+    expect(queries, ['raio', '"raio" lang:pt']);
 
     await tester.tap(find.byKey(const ValueKey('miaugic-cards-submit')));
+    await tester.pump(const Duration(milliseconds: 550));
     await tester.pumpAndSettle();
     expect(enlarge, findsOneWidget);
     expect(

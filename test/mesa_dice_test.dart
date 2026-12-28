@@ -24,7 +24,11 @@ void main() {
     }
     await tester.tap(find.text('d12'));
     await tester.pump();
-    final plus = find.byTooltip('Aumentar quantidade de dados');
+    final plus = find.byWidgetPredicate(
+      (widget) =>
+          widget is IconButton &&
+          widget.tooltip == 'Aumentar quantidade de dados',
+    );
     await tester.tap(plus);
     await tester.pump();
     await tester.tap(plus);
