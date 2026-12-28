@@ -68,11 +68,12 @@ void main() {
       },
       get: (uri, _) async {
         requests.add(uri);
-        if (uri.path == '/cards/autocomplete')
+        if (uri.path == '/cards/autocomplete') {
           return http.Response(
             jsonEncode({'object': 'catalog', 'data': []}),
             200,
           );
+        }
         return _cards('Sol Ring', printed: 'Anel Solar');
       },
     );

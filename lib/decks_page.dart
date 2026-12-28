@@ -550,7 +550,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           : () => _copyEdhrec(deck),
       openEdhrec: widget.open == null ? null : _openEdhrec,
     );
-    if (!_isCurrent(deck)) return;
+    if (!mounted || !_isCurrent(deck)) return;
     if (considering != null) {
       await _addConsidering(deck, candidate: considering);
       return;
@@ -757,7 +757,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       final replace = deck.count >= recommendedCommanderDeckSize
           ? await _chooseAddOperation(deck, row.card.name)
           : false;
-      if (replace == null || !_isCurrent(deck)) return;
+      if (replace == null || !mounted || !_isCurrent(deck)) return;
       if (replace) {
         removeRowId = await confirmDeckReplacement(
           context,
@@ -1112,13 +1112,15 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   Future<void> _saveCardsWithUndo(LocalDeck before, LocalDeck after) async {
     if (!_stillStored(before) ||
         after.id != before.id ||
-        after.revision <= before.revision)
+        after.revision <= before.revision) {
       return;
+    }
     await _replace(after);
     if (!mounted ||
         !_stillStored(after) ||
-        !_decks.any((deck) => identical(deck, after)))
+        !_decks.any((deck) => identical(deck, after))) {
       return;
+    }
     final snapshot = DeckUndoSnapshot(before, after);
     setState(() => _lastCardUndo = snapshot);
     ScaffoldMessenger.of(context)
@@ -4062,8 +4064,9 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
     if (card == null ||
         !mounted ||
         generation != _generation ||
-        !identical(review, _review))
+        !identical(review, _review)) {
       return;
+    }
     try {
       final next = review.chooseCandidate(index, card);
       setState(() {
@@ -4114,8 +4117,9 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
         approved != true ||
         generation != _generation ||
         !identical(review, _review) ||
-        !_validName)
+        !_validName) {
       return;
+    }
     try {
       Navigator.pop(context, partial.newDeck(_name.text));
     } on FormatException catch (error) {

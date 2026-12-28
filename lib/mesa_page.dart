@@ -569,8 +569,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         !_ready ||
         index < 0 ||
         index >= _table.players.length ||
-        _table.players[index].isEliminated)
+        _table.players[index].isEliminated) {
       return;
+    }
     final delta = direction * 5;
     final hold = (index: index, delta: delta, match: _table.match);
     _lifeHold = hold;

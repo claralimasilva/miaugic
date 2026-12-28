@@ -862,7 +862,7 @@ class MesaArtSearch {
         };
         if (translated.isNotEmpty && stillCurrent?.call() != false) {
           return List<String>.unmodifiable(
-            [...translated.values, ...english].toSet().take(5),
+            {...translated.values, ...english}.take(5),
           );
         }
       } catch (_) {

@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/scheduler.dart' show TickerCanceled;
-
 import 'package:material_ui/material_ui.dart';
 
 class MesaDiceDialog extends StatefulWidget {
