@@ -15,7 +15,8 @@ MesaCardArt _card(int printing, {int oracle = 10, bool known = true}) =>
     MesaCardArt.fromJson({
       'name': 'Carta $oracle',
       'artist': 'Arte sintética',
-      'image': 'https://cards.scryfall.io/art_crop/front/a/b/${_id(printing)}.jpg',
+      'image':
+          'https://cards.scryfall.io/art_crop/front/a/b/${_id(printing)}.jpg',
       'source': 'https://scryfall.com/card/syn/$printing/teste',
       'editionName': 'Edição $printing',
       if (known) 'oracleId': _id(oracle),
@@ -51,140 +52,184 @@ class _Memory implements DeckStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('owned Considering move allocates exactly one copy only when confirmed', () async {
-    final card = _card(1);
-    final art = _card(2);
-    final candidate = DeckCard(
-      newDeckId(), card, 3, owned: 2, alternateArt: art, note: 'keep',
-    );
-    final deck = LocalDeck(
-      id: newDeckId(), name: 'Teste', considering: [candidate],
-    );
-    final old = DeckLibraryState(decks: [deck]).setBinderQuantity(art, 3);
-    final declined = moveConsideringWithBinder(old, deck.id, candidate.id);
-    expect(declined.available(card), 3);
-    expect(declined.decks.single.cards.single.owned, 1);
-    expect(declined.decks.single.considering.single.owned, 1);
-    final key = BinderCard(art, 1).key;
-    expect(
-      () => moveConsideringWithBinder(
-        old, deck.id, candidate.id, withdrawals: {key: 2},
-      ),
-      throwsFormatException,
-    );
-    final confirmed = moveConsideringWithBinder(
-      old, deck.id, candidate.id, withdrawals: {key: 1},
-    );
-    expect(confirmed.available(card), 2);
-    final added = confirmed.decks.single.cards.single;
-    expect(added.owned, 1);
-    expect(added.note, 'keep');
-    expect(added.alternateArt?.source, art.source);
-    expect(confirmed.decks.single.considering.single.quantity, 2);
-    expect(confirmed.decks.single.considering.single.owned, 1);
-    final raw = DeckLibrary.encodeState(old);
-    final disk = _Memory(raw)..fail = true;
-    await expectLater(
-      DeckLibrary.saveState(confirmed, expected: old, storage: disk),
-      throwsA(isA<DeckSaveUncertain>()),
-    );
-    expect(disk.raw, raw);
-    disk.fail = false;
-    await DeckLibrary.saveState(confirmed, expected: old, storage: disk);
-    expect((await DeckLibrary.loadState(storage: disk)).available(card), 2);
-    await expectLater(
-      DeckLibrary.saveState(confirmed, expected: old, storage: disk),
-      throwsA(isA<DeckSaveUncertain>()),
-    );
-    expect((await DeckLibrary.loadState(storage: disk)).available(card), 2);
-  });
+  test(
+    'owned Considering move allocates exactly one copy only when confirmed',
+    () async {
+      final card = _card(1);
+      final art = _card(2);
+      final candidate = DeckCard(
+        newDeckId(),
+        card,
+        3,
+        owned: 2,
+        alternateArt: art,
+        note: 'keep',
+      );
+      final deck = LocalDeck(
+        id: newDeckId(),
+        name: 'Teste',
+        considering: [candidate],
+      );
+      final old = DeckLibraryState(decks: [deck]).setBinderQuantity(art, 3);
+      final declined = moveConsideringWithBinder(old, deck.id, candidate.id);
+      expect(declined.available(card), 3);
+      expect(declined.decks.single.cards.single.owned, 1);
+      expect(declined.decks.single.considering.single.owned, 1);
+      final key = BinderCard(art, 1).key;
+      expect(
+        () => moveConsideringWithBinder(
+          old,
+          deck.id,
+          candidate.id,
+          withdrawals: {key: 2},
+        ),
+        throwsFormatException,
+      );
+      final confirmed = moveConsideringWithBinder(
+        old,
+        deck.id,
+        candidate.id,
+        withdrawals: {key: 1},
+      );
+      expect(confirmed.available(card), 2);
+      final added = confirmed.decks.single.cards.single;
+      expect(added.owned, 1);
+      expect(added.note, 'keep');
+      expect(added.alternateArt?.source, art.source);
+      expect(confirmed.decks.single.considering.single.quantity, 2);
+      expect(confirmed.decks.single.considering.single.owned, 1);
+      final raw = DeckLibrary.encodeState(old);
+      final disk = _Memory(raw)..fail = true;
+      await expectLater(
+        DeckLibrary.saveState(confirmed, expected: old, storage: disk),
+        throwsA(isA<DeckSaveUncertain>()),
+      );
+      expect(disk.raw, raw);
+      disk.fail = false;
+      await DeckLibrary.saveState(confirmed, expected: old, storage: disk);
+      expect((await DeckLibrary.loadState(storage: disk)).available(card), 2);
+      await expectLater(
+        DeckLibrary.saveState(confirmed, expected: old, storage: disk),
+        throwsA(isA<DeckSaveUncertain>()),
+      );
+      expect((await DeckLibrary.loadState(storage: disk)).available(card), 2);
+    },
+  );
 
+  test(
+    'legacy decks migrate to physical, printing-specific Binder without loss',
+    () async {
+      final first = _card(1);
+      final second = _card(2);
+      final other = _card(3, oracle: 11);
+      final row = DeckCard(newDeckId(), first, 4, owned: 1, note: 'keep');
+      final deck = LocalDeck(id: newDeckId(), name: 'Teste', cards: [row]);
+      final original = DeckLibrary.encode([deck]);
+      final disk = _Memory(original);
+      final old = await DeckLibrary.loadState(storage: disk);
+      expect(old.binder, isEmpty);
+      final next = old
+          .setBinderQuantity(first, 2)
+          .setBinderQuantity(second, 3)
+          .setBinderQuantity(other, 1);
+      expect(next.available(first), 5);
+      expect(next.available(_card(4, known: false)), 0);
+      expect(
+        () => old.setBinderQuantity(_card(4, known: false), 1),
+        throwsFormatException,
+      );
+      await DeckLibrary.saveState(next, expected: old, storage: disk);
+      expect(jsonDecode(disk.raw!)['schema'], 8);
+      expect(() => DeckLibrary.decode(disk.raw!), throwsFormatException);
+      final malformed = jsonDecode(disk.raw!) as Map;
+      (malformed['binder'] as List).add((malformed['binder'] as List).first);
+      expect(
+        () => DeckLibrary.decodeState(jsonEncode(malformed)),
+        throwsFormatException,
+      );
+      final reopened = await DeckLibrary.loadState(storage: disk);
+      expect(DeckLibrary.encode(reopened.decks), original);
+      expect(reopened.available(second), 5);
+      expect(reopened.binder.map((e) => e.card.editionName), [
+        'Edição 1',
+        'Edição 2',
+        'Edição 3',
+      ]);
+      // Old deck-only callers cannot erase the Binder upon a rename.
+      final renamed = deck.rename('Novo nome');
+      await DeckLibrary.save([renamed], expected: [deck], storage: disk);
+      expect((await DeckLibrary.loadState(storage: disk)).available(first), 5);
+    },
+  );
 
-  test('legacy decks migrate to physical, printing-specific Binder without loss', () async {
-    final first = _card(1);
-    final second = _card(2);
-    final other = _card(3, oracle: 11);
-    final row = DeckCard(newDeckId(), first, 4, owned: 1, note: 'keep');
-    final deck = LocalDeck(id: newDeckId(), name: 'Teste', cards: [row]);
-    final original = DeckLibrary.encode([deck]);
-    final disk = _Memory(original);
-    final old = await DeckLibrary.loadState(storage: disk);
-    expect(old.binder, isEmpty);
-    final next = old
-        .setBinderQuantity(first, 2)
-        .setBinderQuantity(second, 3)
-        .setBinderQuantity(other, 1);
-    expect(next.available(first), 5);
-    expect(next.available(_card(4, known: false)), 0);
-    expect(() => old.setBinderQuantity(_card(4, known: false), 1),
-        throwsFormatException);
-    await DeckLibrary.saveState(next, expected: old, storage: disk);
-    expect(jsonDecode(disk.raw!)['schema'], 8);
-    expect(() => DeckLibrary.decode(disk.raw!), throwsFormatException);
-    final malformed = jsonDecode(disk.raw!) as Map;
-    (malformed['binder'] as List).add((malformed['binder'] as List).first);
-    expect(() => DeckLibrary.decodeState(jsonEncode(malformed)),
-        throwsFormatException);
-    final reopened = await DeckLibrary.loadState(storage: disk);
-    expect(DeckLibrary.encode(reopened.decks), original);
-    expect(reopened.available(second), 5);
-    expect(reopened.binder.map((e) => e.card.editionName),
-        ['Edição 1', 'Edição 2', 'Edição 3']);
-    // Old deck-only callers cannot erase the Binder upon a rename.
-    final renamed = deck.rename('Novo nome');
-    await DeckLibrary.save([renamed], expected: [deck], storage: disk);
-    expect((await DeckLibrary.loadState(storage: disk)).available(first), 5);
-  });
-
-  test('explicit withdrawal consumes only selected copies in a single CAS', () async {
-    final first = _card(1);
-    final second = _card(2);
-    final row = DeckCard(newDeckId(), first, 4, owned: 1, note: 'keep');
-    final deck = LocalDeck(id: newDeckId(), name: 'Teste', cards: [row]);
-    final original = DeckLibraryState(decks: [deck])
-        .setBinderQuantity(first, 1)
-        .setBinderQuantity(second, 3);
-    final unchanged = original.setDeckOwned(deck.id, row.id, 3);
-    expect(unchanged.available(first), 4, reason: 'Declining takes no copies');
-    expect(unchanged.decks.single.cards.single.owned, 3);
-    final key = BinderCard(second, 1).key;
-    final next = original.setDeckOwned(
-      deck.id, row.id, 3, withdrawals: {key: 2},
-    );
-    expect(next.available(first), 2);
-    expect(next.binder.first.quantity, 1);
-    expect(next.binder.last.quantity, 1);
-    expect(next.decks.single.cards.single.owned, 3);
-    expect(next.decks.single.cards.single.note, 'keep');
-    expect(original.available(first), 4);
-    expect(original.decks.single.cards.single.owned, 1);
-    expect(
-      () => original.setDeckOwned(deck.id, row.id, 2, withdrawals: {key: 2}),
-      throwsFormatException,
-    );
-    expect(
-      () => original.setDeckOwned(deck.id, row.id, 3, withdrawals: {'other': 1}),
-      throwsFormatException,
-    );
-    final disk = _Memory(DeckLibrary.encodeState(original));
-    await DeckLibrary.saveState(next, expected: original, storage: disk);
-    expect(disk.writes, 1);
-    await expectLater(
-      DeckLibrary.saveState(next, expected: original, storage: disk),
-      throwsA(isA<DeckSaveUncertain>()),
-    );
-    expect(disk.writes, 1);
-    final actual = await DeckLibrary.loadState(storage: disk);
-    expect(DeckLibrary.encodeState(actual), DeckLibrary.encodeState(next));
-  });
+  test(
+    'explicit withdrawal consumes only selected copies in a single CAS',
+    () async {
+      final first = _card(1);
+      final second = _card(2);
+      final row = DeckCard(newDeckId(), first, 4, owned: 1, note: 'keep');
+      final deck = LocalDeck(id: newDeckId(), name: 'Teste', cards: [row]);
+      final original = DeckLibraryState(decks: [deck])
+          .setBinderQuantity(first, 1)
+          .setBinderQuantity(second, 3);
+      final unchanged = original.setDeckOwned(deck.id, row.id, 3);
+      expect(
+        unchanged.available(first),
+        4,
+        reason: 'Declining takes no copies',
+      );
+      expect(unchanged.decks.single.cards.single.owned, 3);
+      final key = BinderCard(second, 1).key;
+      final next = original.setDeckOwned(
+        deck.id,
+        row.id,
+        3,
+        withdrawals: {key: 2},
+      );
+      expect(next.available(first), 2);
+      expect(next.binder.first.quantity, 1);
+      expect(next.binder.last.quantity, 1);
+      expect(next.decks.single.cards.single.owned, 3);
+      expect(next.decks.single.cards.single.note, 'keep');
+      expect(original.available(first), 4);
+      expect(original.decks.single.cards.single.owned, 1);
+      expect(
+        () => original.setDeckOwned(deck.id, row.id, 2, withdrawals: {key: 2}),
+        throwsFormatException,
+      );
+      expect(
+        () => original.setDeckOwned(
+          deck.id,
+          row.id,
+          3,
+          withdrawals: {'other': 1},
+        ),
+        throwsFormatException,
+      );
+      final disk = _Memory(DeckLibrary.encodeState(original));
+      await DeckLibrary.saveState(next, expected: original, storage: disk);
+      expect(disk.writes, 1);
+      await expectLater(
+        DeckLibrary.saveState(next, expected: original, storage: disk),
+        throwsA(isA<DeckSaveUncertain>()),
+      );
+      expect(disk.writes, 1);
+      final actual = await DeckLibrary.loadState(storage: disk);
+      expect(DeckLibrary.encodeState(actual), DeckLibrary.encodeState(next));
+    },
+  );
 
   test('write failure keeps both old values; competing writers cannot double-spend', () async {
     final card = _card(1);
     final row = DeckCard(newDeckId(), card, 2, owned: 0);
     final deck = LocalDeck(id: newDeckId(), name: 'Teste', cards: [row]);
     final old = DeckLibraryState(decks: [deck]).setBinderQuantity(card, 1);
-    final next = old.setDeckOwned(deck.id, row.id, 1,
-        withdrawals: {BinderCard(card, 1).key: 1});
+    final next = old.setDeckOwned(
+      deck.id,
+      row.id,
+      1,
+      withdrawals: {BinderCard(card, 1).key: 1},
+    );
     final raw = DeckLibrary.encodeState(old);
     final disk = _Memory(raw)..fail = true;
     await expectLater(
@@ -196,7 +241,15 @@ void main() {
     disk.throwAfterWrite = true;
     await DeckLibrary.saveState(next, expected: old, storage: disk);
     expect((await DeckLibrary.loadState(storage: disk)).binder, isEmpty);
-    expect((await DeckLibrary.loadState(storage: disk)).decks.single.cards.single.owned, 1);
+    expect(
+      (await DeckLibrary.loadState(storage: disk))
+          .decks
+          .single
+          .cards
+          .single
+          .owned,
+      1,
+    );
     disk.raw = raw;
     disk.throwAfterWrite = false;
     Future<bool> attempt() async {
@@ -207,12 +260,23 @@ void main() {
         return false;
       }
     }
+
     final results = await Future.wait([attempt(), attempt()]);
     expect(results.where((ok) => ok), hasLength(1));
-    expect((await DeckLibrary.loadState(storage: disk)).decks.single.cards.single.owned, 1);
+    expect(
+      (await DeckLibrary.loadState(storage: disk))
+          .decks
+          .single
+          .cards
+          .single
+          .owned,
+      1,
+    );
   });
 
-  testWidgets('Minha coleção opens local physical copies and persists edits', (tester) async {
+  testWidgets('Minha coleção opens local physical copies and persists edits', (
+    tester,
+  ) async {
     final card = _card(1);
     final state = DeckLibraryState().setBinderQuantity(card, 2);
     SharedPreferences.setMockInitialValues({
@@ -250,14 +314,16 @@ void main() {
     SharedPreferences.setMockInitialValues({
       DeckLibrary.storageKey: DeckLibrary.encodeState(initial),
     });
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: MiaugicDecksPage(
-          search: MesaArtSearch(get: (_, _) async => http.Response('', 500)),
-          artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MiaugicDecksPage(
+            search: MesaArtSearch(get: (_, _) async => http.Response('', 500)),
+            artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
+          ),
         ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text(deck.name));
     await tester.pumpAndSettle();
@@ -280,6 +346,7 @@ void main() {
       await tester.tap(owned.hitTestable());
       await tester.pumpAndSettle();
     }
+
     await tapOwned();
     expect(find.text('Retirou cartas da coleção?'), findsOneWidget);
     await tester.tap(find.text('Cancelar'));
@@ -301,68 +368,81 @@ void main() {
     expect((await DeckLibrary.load()).single.cards.single.owned, 1);
   });
 
-  testWidgets('owned Considering move asks, declines, undoes safely or withdraws without undo', (tester) async {
-    tester.view
-      ..devicePixelRatio = 1
-      ..physicalSize = const Size(390, 844);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final card = _card(1);
-    final row = DeckCard(newDeckId(), card, 1, owned: 1);
-    final deck = LocalDeck(id: newDeckId(), name: 'Deck teste', considering: [row]);
-    final initial = DeckLibraryState(decks: [deck]).setBinderQuantity(card, 2);
-    SharedPreferences.setMockInitialValues({
-      DeckLibrary.storageKey: DeckLibrary.encodeState(initial),
-    });
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: MiaugicDecksPage(
-          search: MesaArtSearch(get: (_, _) async => http.Response('', 500)),
-          artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
-        ),
-      ),
-    ));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(deck.name));
-    await tester.pumpAndSettle();
-    Future<void> move() async {
-      final button = find.text('Mover para o deck');
-      await tester.scrollUntilVisible(
-        button,
-        160,
-        scrollable: find.descendant(
-          of: find.byKey(PageStorageKey<String>('deck-list-${deck.id}')),
-          matching: find.byType(Scrollable),
+  testWidgets(
+    'owned Considering move asks, declines, undoes safely or withdraws without undo',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final card = _card(1);
+      final row = DeckCard(newDeckId(), card, 1, owned: 1);
+      final deck = LocalDeck(
+        id: newDeckId(),
+        name: 'Deck teste',
+        considering: [row],
+      );
+      final initial = DeckLibraryState(decks: [deck])
+          .setBinderQuantity(card, 2);
+      SharedPreferences.setMockInitialValues({
+        DeckLibrary.storageKey: DeckLibrary.encodeState(initial),
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MiaugicDecksPage(
+              search: MesaArtSearch(
+                get: (_, _) async => http.Response('', 500),
+              ),
+              artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
+            ),
+          ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(button.hitTestable());
+      await tester.tap(find.text(deck.name));
       await tester.pumpAndSettle();
-      expect(find.text('Retirou cartas da coleção?'), findsOneWidget);
-    }
-    await move();
-    await tester.tap(find.text('Cancelar'));
-    await tester.pumpAndSettle();
-    expect((await DeckLibrary.loadState()).available(card), 2);
-    expect((await DeckLibrary.load()).single.considering.single.owned, 1);
-    expect((await DeckLibrary.load()).single.cards, isEmpty);
-    await move();
-    await tester.tap(find.text('Não, vieram de outro lugar'));
-    await tester.pumpAndSettle();
-    expect((await DeckLibrary.loadState()).available(card), 2);
-    expect((await DeckLibrary.load()).single.cards.single.owned, 1);
-    await tester.tap(find.text('Desfazer'));
-    await tester.pumpAndSettle();
-    expect((await DeckLibrary.load()).single.considering.single.owned, 1);
-    expect((await DeckLibrary.loadState()).available(card), 2);
-    await move();
-    await tester.tap(find.byTooltip('Aumentar retirada'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Retirar 1'));
-    await tester.pumpAndSettle();
-    expect((await DeckLibrary.loadState()).available(card), 1);
-    expect((await DeckLibrary.load()).single.cards.single.owned, 1);
-    expect((await DeckLibrary.load()).single.considering, isEmpty);
-    expect(find.text('Desfazer'), findsNothing);
-  });
+      Future<void> move() async {
+        final button = find.text('Mover para o deck');
+        await tester.scrollUntilVisible(
+          button,
+          160,
+          scrollable: find.descendant(
+            of: find.byKey(PageStorageKey<String>('deck-list-${deck.id}')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(button.hitTestable());
+        await tester.pumpAndSettle();
+        expect(find.text('Retirou cartas da coleção?'), findsOneWidget);
+      }
+
+      await move();
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect((await DeckLibrary.loadState()).available(card), 2);
+      expect((await DeckLibrary.load()).single.considering.single.owned, 1);
+      expect((await DeckLibrary.load()).single.cards, isEmpty);
+      await move();
+      await tester.tap(find.text('Não, vieram de outro lugar'));
+      await tester.pumpAndSettle();
+      expect((await DeckLibrary.loadState()).available(card), 2);
+      expect((await DeckLibrary.load()).single.cards.single.owned, 1);
+      await tester.tap(find.text('Desfazer'));
+      await tester.pumpAndSettle();
+      expect((await DeckLibrary.load()).single.considering.single.owned, 1);
+      expect((await DeckLibrary.loadState()).available(card), 2);
+      await move();
+      await tester.tap(find.byTooltip('Aumentar retirada'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retirar 1'));
+      await tester.pumpAndSettle();
+      expect((await DeckLibrary.loadState()).available(card), 1);
+      expect((await DeckLibrary.load()).single.cards.single.owned, 1);
+      expect((await DeckLibrary.load()).single.considering, isEmpty);
+      expect(find.text('Desfazer'), findsNothing);
+    },
+  );
 }

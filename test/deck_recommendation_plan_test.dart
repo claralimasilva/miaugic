@@ -49,7 +49,6 @@ LocalDeck _fixture({bool missingId = false, bool missingColors = false}) {
 }
 
 void main() {
-
   test('fetchlands with impossible target colors are not recommended', () {
     final leader = DeckCard(
       'leader',
@@ -79,10 +78,7 @@ void main() {
       '{T}, Sacrifice this land: Search your library for a basic land card, '
       'put it onto the battlefield tapped, then shuffle.',
     );
-    final utility = land(
-      54,
-      '{T}, Sacrifice this land: Draw a card.',
-    );
+    final utility = land(54, '{T}, Sacrifice this land: Draw a card.');
     final multiAbility = land(
       55,
       '{T}: Add {C}.\n'
@@ -96,20 +92,30 @@ void main() {
     expect(hasCompatibleFetchTarget(utility, ['B']), isTrue);
     expect(hasCompatibleFetchTarget(multiAbility, ['B']), isTrue);
     final candidates = [
-      for (final card in [incompatible, compatible, generic, utility, multiAbility])
+      for (final card in [
+        incompatible,
+        compatible,
+        generic,
+        utility,
+        multiAbility,
+      ])
         MesaImprovementCard(card, 10),
     ];
     final plan = planDeckRecommendations(deck);
     final query = plan.query(MesaImprovementCue.sacrifice)!;
     expect(
-      plan.matches(query: query, candidates: candidates)
+      plan
+          .matches(query: query, candidates: candidates)
           .map((item) => item.card.oracleId),
       [_oracleId(52), _oracleId(53), _oracleId(54), _oracleId(55)],
     );
     expect(
-      improvementMatches(deck: deck, cue: MesaImprovementCue.sacrifice,
-          candidates: candidates, commanderColors: ['B'])
-          .map((item) => item.card.oracleId),
+      improvementMatches(
+        deck: deck,
+        cue: MesaImprovementCue.sacrifice,
+        candidates: candidates,
+        commanderColors: ['B'],
+      ).map((item) => item.card.oracleId),
       [_oracleId(52), _oracleId(53), _oracleId(54), _oracleId(55)],
     );
     // Manual editing is independent of the recommendation heuristic.

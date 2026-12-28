@@ -16,14 +16,10 @@ String _oracleText(MesaCardArt card) {
         ].join(' ').toLowerCase();
 }
 
-
 /// Restrict this recommendation heuristic to the single fully recognized
 /// fetch ability. Generic land search, additional utility, missing metadata
 /// and manual deck editing are deliberately unaffected.
-bool hasCompatibleFetchTarget(
-  MesaCardArt card,
-  List<String> commanderColors,
-) {
+bool hasCompatibleFetchTarget(MesaCardArt card, List<String> commanderColors) {
   final metadata = card.oracleMetadata;
   if (card.typeLine != 'Land' ||
       metadata == null ||
@@ -49,9 +45,10 @@ bool hasCompatibleFetchTarget(
   );
   final match = pattern.firstMatch(metadata.text!.trim());
   if (match == null) return true;
-  return [match.group(1)!, match.group(2)!].any(
-    (type) => commanderColors.contains(types[type.toLowerCase()]),
-  );
+  return [
+    match.group(1)!,
+    match.group(2)!,
+  ].any((type) => commanderColors.contains(types[type.toLowerCase()]));
 }
 
 bool matchesImprovementCue(MesaCardArt card, MesaImprovementCue cue) {

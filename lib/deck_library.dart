@@ -776,7 +776,6 @@ class DeckSaveUncertain implements Exception {
   const DeckSaveUncertain();
 }
 
-
 /// Physical, unassigned copies. Printing-specific rows retain the selected
 /// art and edition; totals are combined only when the Oracle ID is known.
 class BinderCard {
@@ -857,9 +856,11 @@ class DeckLibraryState {
     final deck = decks.where((entry) => entry.id == deckId).firstOrNull;
     final row = deck == null
         ? null
-        : [...deck.cards, ...deck.sideboard, ...deck.considering]
-              .where((entry) => entry.id == rowId)
-              .firstOrNull;
+        : [
+            ...deck.cards,
+            ...deck.sideboard,
+            ...deck.considering,
+          ].where((entry) => entry.id == rowId).firstOrNull;
     if (deck == null || row == null) {
       throw const FormatException('Carta indisponível.');
     }
@@ -906,9 +907,7 @@ class DeckLibraryState {
       throw const FormatException('Retirada do fichário inválida.');
     }
     for (final entry in withdrawals.entries) {
-      final stored = binder
-          .where((item) => item.key == entry.key)
-          .firstOrNull;
+      final stored = binder.where((item) => item.key == entry.key).firstOrNull;
       if (stored == null ||
           stored.card.oracleId != card.oracleId ||
           entry.value <= 0 ||
@@ -925,7 +924,6 @@ class DeckLibraryState {
           ),
     ]);
   }
-
 }
 
 class DeckLibrary {
@@ -995,7 +993,6 @@ class DeckLibrary {
     }
     throw const FormatException('Formato de decks não reconhecido.');
   }
-
 
   static const maxBinderRows = 5000;
   static Future<void> _pendingWrite = Future<void>.value();
