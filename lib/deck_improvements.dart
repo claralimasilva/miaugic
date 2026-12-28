@@ -16,6 +16,44 @@ String _oracleText(MesaCardArt card) {
         ].join(' ').toLowerCase();
 }
 
+
+/// Restrict this recommendation heuristic to the single fully recognized
+/// fetch ability. Generic land search, additional utility, missing metadata
+/// and manual deck editing are deliberately unaffected.
+bool hasCompatibleFetchTarget(
+  MesaCardArt card,
+  List<String> commanderColors,
+) {
+  final metadata = card.oracleMetadata;
+  if (card.typeLine != 'Land' ||
+      metadata == null ||
+      metadata.faces.isNotEmpty ||
+      metadata.text == null) {
+    return true;
+  }
+  const types = {
+    'plains': 'W',
+    'island': 'U',
+    'swamp': 'B',
+    'mountain': 'R',
+    'forest': 'G',
+  };
+  const landType = '(Plains|Island|Swamp|Mountain|Forest)';
+  final name = RegExp.escape(card.catalogName);
+  final pattern = RegExp(
+    r'^\{T\}, Pay 1 life, Sacrifice (?:this land|' +
+        name +
+        '): Search your library for a $landType or $landType card, ' +
+        r'put it onto the battlefield, then shuffle\.$',
+    caseSensitive: false,
+  );
+  final match = pattern.firstMatch(metadata.text!.trim());
+  if (match == null) return true;
+  return [match.group(1)!, match.group(2)!].any(
+    (type) => commanderColors.contains(types[type.toLowerCase()]),
+  );
+}
+
 bool matchesImprovementCue(MesaCardArt card, MesaImprovementCue cue) {
   if (cue.role case final role?) {
     return estimatedRoles(card)?.contains(role) == true;
@@ -65,6 +103,7 @@ List<MesaImprovementCard> improvementMatches({
           item.card.analysisMetadata!.colorIdentity!.every(
             commanderColors.contains,
           ) &&
+          hasCompatibleFetchTarget(item.card, commanderColors) &&
           matchesImprovementCue(item.card, cue) &&
           (maximumUsdCents == null ||
               (item.usdCents != null && item.usdCents! <= maximumUsdCents)) &&

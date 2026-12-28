@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miaugic/deck_library.dart';
+import 'package:miaugic/deck_improvements.dart';
 import 'package:miaugic/deck_recommendation_plan.dart';
 import 'package:miaugic/mesa_card_art.dart';
 
@@ -48,6 +49,73 @@ LocalDeck _fixture({bool missingId = false, bool missingColors = false}) {
 }
 
 void main() {
+
+  test('fetchlands with impossible target colors are not recommended', () {
+    final leader = DeckCard(
+      'leader',
+      _card(50, oracle: 'Sacrifice a creature.', identity: ['B']),
+      1,
+    );
+    final deck = LocalDeck(
+      id: 'mono-black',
+      name: 'Mono preta',
+      commanderRowId: leader.id,
+      cards: [leader],
+    );
+    MesaCardArt land(int id, String oracle) =>
+        _card(id, oracle: oracle, type: 'Land', identity: []);
+    final incompatible = land(
+      51,
+      '{T}, Pay 1 life, Sacrifice this land: Search your library for a Plains '
+      'or Island card, put it onto the battlefield, then shuffle.',
+    );
+    final compatible = land(
+      52,
+      '{T}, Pay 1 life, Sacrifice this land: Search your library for a Swamp '
+      'or Island card, put it onto the battlefield, then shuffle.',
+    );
+    final generic = land(
+      53,
+      '{T}, Sacrifice this land: Search your library for a basic land card, '
+      'put it onto the battlefield tapped, then shuffle.',
+    );
+    final utility = land(
+      54,
+      '{T}, Sacrifice this land: Draw a card.',
+    );
+    final multiAbility = land(
+      55,
+      '{T}: Add {C}.\n'
+      '{T}, Pay 1 life, Sacrifice this land: Search your library for a Plains '
+      'or Island card, put it onto the battlefield, then shuffle.',
+    );
+    expect(hasCompatibleFetchTarget(incompatible, ['B']), isFalse);
+    expect(hasCompatibleFetchTarget(incompatible, ['U', 'B']), isTrue);
+    expect(hasCompatibleFetchTarget(compatible, ['B']), isTrue);
+    expect(hasCompatibleFetchTarget(generic, ['B']), isTrue);
+    expect(hasCompatibleFetchTarget(utility, ['B']), isTrue);
+    expect(hasCompatibleFetchTarget(multiAbility, ['B']), isTrue);
+    final candidates = [
+      for (final card in [incompatible, compatible, generic, utility, multiAbility])
+        MesaImprovementCard(card, 10),
+    ];
+    final plan = planDeckRecommendations(deck);
+    final query = plan.query(MesaImprovementCue.sacrifice)!;
+    expect(
+      plan.matches(query: query, candidates: candidates)
+          .map((item) => item.card.oracleId),
+      [_oracleId(52), _oracleId(53), _oracleId(54), _oracleId(55)],
+    );
+    expect(
+      improvementMatches(deck: deck, cue: MesaImprovementCue.sacrifice,
+          candidates: candidates, commanderColors: ['B'])
+          .map((item) => item.card.oracleId),
+      [_oracleId(52), _oracleId(53), _oracleId(54), _oracleId(55)],
+    );
+    // Manual editing is independent of the recommendation heuristic.
+    expect(applyDeckCardAddition(deck, incompatible).cards.length, 2);
+  });
+
   test('contagens ponderadas e desconhecidas, sem somar reserva ou duplicar comandante', () {
     final deck = _fixture();
     final before = deck.toJson();

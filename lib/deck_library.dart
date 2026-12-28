@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -775,6 +776,141 @@ class DeckSaveUncertain implements Exception {
   const DeckSaveUncertain();
 }
 
+
+/// Physical, unassigned copies. Printing-specific rows retain the selected
+/// art and edition; totals are combined only when the Oracle ID is known.
+class BinderCard {
+  const BinderCard(this.card, this.quantity);
+  final MesaCardArt card;
+  final int quantity;
+
+  String get key => '${card.oracleId}|${deckPrintingKey(card)}';
+
+  Map<String, Object> toJson() => {
+    'key': key,
+    'card': card.toJson(),
+    'quantity': quantity,
+  };
+
+  static BinderCard decode(Object? value) {
+    if (value case {
+      'key': final String key,
+      'card': final Object raw,
+      'quantity': final int quantity,
+    }) {
+      final card = MesaCardArt.fromJson(raw);
+      if (card != null &&
+          card.oracleId != null &&
+          quantity >= 1 &&
+          quantity <= 999) {
+        final entry = BinderCard(card, quantity);
+        if (entry.key == key) return entry;
+      }
+    }
+    throw const FormatException('Carta inválida no fichário.');
+  }
+}
+
+class DeckLibraryState {
+  DeckLibraryState({
+    List<LocalDeck> decks = const [],
+    List<BinderCard> binder = const [],
+  }) : decks = List.unmodifiable(decks),
+       binder = List.unmodifiable(binder);
+
+  final List<LocalDeck> decks;
+  final List<BinderCard> binder;
+
+  int available(MesaCardArt card) => card.oracleId == null
+      ? 0
+      : binder
+            .where((entry) => entry.card.oracleId == card.oracleId)
+            .fold<int>(0, (sum, entry) => sum + entry.quantity);
+
+  DeckLibraryState setBinderQuantity(MesaCardArt card, int quantity) {
+    if (card.oracleId == null || quantity < 0 || quantity > 999) {
+      throw const FormatException('Quantidade ou carta inválida no fichário.');
+    }
+    final key = BinderCard(card, 1).key;
+    final found = binder.where((entry) => entry.key == key).firstOrNull;
+    return DeckLibraryState(
+      decks: decks,
+      binder: [
+        for (final entry in binder)
+          if (entry.key != key)
+            entry
+          else if (quantity > 0)
+            BinderCard(entry.card, quantity),
+        if (found == null && quantity > 0) BinderCard(card, quantity),
+      ],
+    );
+  }
+
+  /// Explicit allocation by printing. Empty allocations leave the Binder
+  /// unchanged, preserving the distinct meaning of a deck's owned quantity.
+  DeckLibraryState setDeckOwned(
+    String deckId,
+    String rowId,
+    int value, {
+    Map<String, int> withdrawals = const {},
+  }) {
+    final deck = decks.where((entry) => entry.id == deckId).firstOrNull;
+    final row = deck == null
+        ? null
+        : [...deck.cards, ...deck.sideboard, ...deck.considering]
+              .where((entry) => entry.id == rowId)
+              .firstOrNull;
+    if (deck == null || row == null) {
+      throw const FormatException('Carta indisponível.');
+    }
+    final next = deck.setOwned(rowId, value);
+    if (withdrawals.isEmpty) {
+      return DeckLibraryState(
+        decks: [
+          for (final entry in decks)
+            if (entry.id == deckId) next else entry,
+        ],
+        binder: binder,
+      );
+    }
+
+    final increase = value - (row.owned ?? 0);
+    final total = withdrawals.values.fold<int>(0, (sum, n) => sum + n);
+    if (row.card.oracleId == null ||
+        deck.considering.any((entry) => entry.id == rowId) ||
+        increase <= 0 ||
+        total <= 0 ||
+        total > increase) {
+      throw const FormatException('Retirada do fichário inválida.');
+    }
+    for (final entry in withdrawals.entries) {
+      final stored = binder
+          .where((item) => item.key == entry.key)
+          .firstOrNull;
+      if (stored == null ||
+          stored.card.oracleId != row.card.oracleId ||
+          entry.value <= 0 ||
+          entry.value > stored.quantity) {
+        throw const FormatException('Quantidade no fichário insuficiente.');
+      }
+    }
+    return DeckLibraryState(
+      decks: [
+        for (final entry in decks)
+          if (entry.id == deckId) next else entry,
+      ],
+      binder: [
+        for (final entry in binder)
+          if (entry.quantity > (withdrawals[entry.key] ?? 0))
+            BinderCard(
+              entry.card,
+              entry.quantity - (withdrawals[entry.key] ?? 0),
+            ),
+      ],
+    );
+  }
+}
+
 class DeckLibrary {
   static const storageKey = 'miaugic.decks.local.v1';
   static const maxDecks = 200;
@@ -843,36 +979,124 @@ class DeckLibrary {
     throw const FormatException('Formato de decks não reconhecido.');
   }
 
-  static Future<List<LocalDeck>> load({DeckStorage? storage}) async {
-    final raw = await (storage ?? _PreferencesDeckStorage()).read();
-    return raw == null ? const [] : decode(raw);
+
+  static const maxBinderRows = 5000;
+  static Future<void> _pendingWrite = Future<void>.value();
+
+  static String encodeState(DeckLibraryState state) => state.binder.isEmpty
+      ? encode(state.decks)
+      : jsonEncode({
+          'schema': 8,
+          'decks': state.decks.map((deck) => deck.toJson()).toList(),
+          'binder': state.binder.map((entry) => entry.toJson()).toList(),
+        });
+
+  static DeckLibraryState decodeState(String raw) {
+    if (raw.length > 16000000) {
+      throw const FormatException('Biblioteca muito grande.');
+    }
+    final json = jsonDecode(raw);
+    if (json is! Map || json['schema'] is! int || json['schema'] != 8) {
+      return DeckLibraryState(decks: decode(raw));
+    }
+    final rows = json['decks'];
+    final binderRows = json['binder'];
+    if (rows is! List ||
+        rows.length > maxDecks ||
+        binderRows is! List ||
+        binderRows.isEmpty ||
+        binderRows.length > maxBinderRows) {
+      throw const FormatException('Biblioteca ou fichário inválido.');
+    }
+    final decks = rows.map(LocalDeck.decode).toList();
+    // Reuse the full existing deck validation, including duplicate IDs.
+    decode(encode(decks));
+    final binder = binderRows.map(BinderCard.decode).toList();
+    if (binder.map((entry) => entry.key).toSet().length != binder.length) {
+      throw const FormatException('Cartas duplicadas no fichário.');
+    }
+    return DeckLibraryState(decks: decks, binder: binder);
   }
 
+  static Future<DeckLibraryState> loadState({DeckStorage? storage}) async {
+    final raw = await (storage ?? _PreferencesDeckStorage()).read();
+    return raw == null ? DeckLibraryState() : decodeState(raw);
+  }
+
+  static Future<List<LocalDeck>> load({DeckStorage? storage}) async =>
+      (await loadState(storage: storage)).decks;
+
+  // Same-isolate writers are serialized. A single persisted string holds both
+  // decks and physical Binder copies, with full-state CAS and readback.
+  // This does not claim a cross-process database transaction.
+  static Future<void> _serializeWrite(Future<void> Function() write) async {
+    final previous = _pendingWrite;
+    final completion = Completer<void>();
+    _pendingWrite = completion.future;
+    await previous;
+    try {
+      await write();
+    } finally {
+      completion.complete();
+    }
+  }
+
+  static Future<void> _writeState(
+    DeckStorage backend,
+    DeckLibraryState next,
+  ) async {
+    final raw = encodeState(next);
+    decodeState(raw);
+    try {
+      await backend.write(raw);
+    } catch (_) {
+      // Readback is authoritative even if the backend threw after writing.
+    }
+    if (await backend.read() != raw) throw const DeckSaveUncertain();
+  }
+
+  static Future<void> saveState(
+    DeckLibraryState next, {
+    required DeckLibraryState expected,
+    DeckStorage? storage,
+  }) async {
+    decodeState(encodeState(next));
+    return _serializeWrite(() async {
+      final backend = storage ?? _PreferencesDeckStorage();
+      try {
+        final current = await loadState(storage: backend);
+        if (encodeState(current) != encodeState(expected)) {
+          throw const DeckSaveUncertain();
+        }
+        await _writeState(backend, next);
+      } catch (_) {
+        throw const DeckSaveUncertain();
+      }
+    });
+  }
+
+  /// Legacy callers updating only decks must preserve the Binder snapshot.
   static Future<void> save(
     List<LocalDeck> decks, {
     required List<LocalDeck> expected,
     DeckStorage? storage,
   }) async {
     final raw = encode(decks);
-    decode(raw); // All-or-nothing validation, including capacity.
-    final backend = storage ?? _PreferencesDeckStorage();
-    try {
-      final persisted = await backend.read();
-      final current = persisted == null
-          ? const <LocalDeck>[]
-          : decode(persisted);
-      if (encode(current) != encode(expected)) throw const DeckSaveUncertain();
-      // A backend may mutate its cache before reporting failure. Always
-      // verify the persisted document after the write, including on failure.
+    decode(raw);
+    return _serializeWrite(() async {
+      final backend = storage ?? _PreferencesDeckStorage();
       try {
-        await backend.write(raw);
+        final current = await loadState(storage: backend);
+        if (encode(current.decks) != encode(expected)) {
+          throw const DeckSaveUncertain();
+        }
+        await _writeState(
+          backend,
+          DeckLibraryState(decks: decks, binder: current.binder),
+        );
       } catch (_) {
-        // Readback determines whether the requested state was persisted.
+        throw const DeckSaveUncertain();
       }
-      if (await backend.read() != raw) throw const DeckSaveUncertain();
-    } catch (_) {
-      // A failed or unverifiable write requires a reload before more edits.
-      throw const DeckSaveUncertain();
-    }
+    });
   }
 }

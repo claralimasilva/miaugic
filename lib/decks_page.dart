@@ -57,6 +57,14 @@ enum _DeckMenuAction {
 
 class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   List<LocalDeck> _decks = const [];
+  List<BinderCard> _binder = const [];
+  bool _showBinder = false;
+
+  DeckLibraryState get _library => DeckLibraryState(decks: _decks, binder: _binder);
+  int _binderAvailable(MesaCardArt card) => card.oracleId == null
+      ? 0
+      : _binder.where((entry) => entry.card.oracleId == card.oracleId)
+            .fold<int>(0, (sum, entry) => sum + entry.quantity);
   String? _selected;
   bool _busy = true;
   bool _loadFailed = false;
@@ -183,8 +191,13 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       });
     }
     try {
-      final decks = await DeckLibrary.load();
-      if (mounted) setState(() => _decks = decks);
+      final state = await DeckLibrary.loadState();
+      if (mounted) {
+        setState(() {
+          _decks = state.decks;
+          _binder = state.binder;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _loadFailed = true);
     } finally {
@@ -198,14 +211,21 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
   }
 
-  Future<void> _commit(List<LocalDeck> next, {String? select}) async {
+  Future<void> _commit(
+    List<LocalDeck> next, {
+    String? select,
+    List<BinderCard>? binder,
+  }) async {
     if (_busy || _loadFailed) return;
     setState(() => _busy = true);
     try {
-      await DeckLibrary.save(next, expected: _decks);
+      final expected = _library;
+      final state = DeckLibraryState(decks: next, binder: binder ?? _binder);
+      await DeckLibrary.saveState(state, expected: expected);
       if (mounted) {
         setState(() {
-          _decks = List.unmodifiable(next);
+          _decks = state.decks;
+          _binder = state.binder;
           final selected = select ?? _selected;
           _selected = next.any((deck) => deck.id == selected) ? selected : null;
         });
@@ -226,6 +246,243 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     return showDialog<String>(
       context: context,
       builder: (_) => _DeckNameDialog(title: title, initial: current),
+    );
+  }
+
+
+  Future<int?> _askBinderQuantity(MesaCardArt card, int initial) async {
+    var input = '$initial';
+    return showDialog<int>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (_, update) {
+          final quantity = int.tryParse(input.trim());
+          final valid = quantity != null && quantity >= 0 && quantity <= 999;
+          return AlertDialog(
+            title: Text(card.name),
+            content: TextFormField(
+              key: const Key('binder-quantity'),
+              initialValue: input,
+              keyboardType: TextInputType.number,
+              maxLength: 3,
+              decoration: InputDecoration(
+                labelText: 'Cópias no fichário (0 a 999)',
+                errorText: valid ? null : 'Quantidade inválida.',
+              ),
+              onChanged: (text) => update(() => input = text),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: valid ? () => Navigator.pop(dialogContext, quantity) : null,
+                child: const Text('Salvar'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _editBinder(MesaCardArt card, {bool adding = false}) async {
+    if (_busy || _loadFailed || card.oracleId == null) return;
+    final expected = DeckLibrary.encodeState(_library);
+    final key = BinderCard(card, 1).key;
+    final old = _binder.where((item) => item.key == key).firstOrNull;
+    final initial = (old?.quantity ?? 0) + (adding ? 1 : 0);
+    final quantity = await _askBinderQuantity(card, initial.clamp(0, 999).toInt());
+    if (!mounted ||
+        _busy ||
+        _loadFailed ||
+        quantity == null ||
+        DeckLibrary.encodeState(_library) != expected) {
+      return;
+    }
+    try {
+      final next = _library.setBinderQuantity(card, quantity);
+      await _commit(next.decks, binder: next.binder);
+    } on FormatException catch (error) {
+      _message(error.message);
+    }
+  }
+
+  Future<void> _addBinder() async {
+    if (_busy || _loadFailed) return;
+    final card = await showDialog<MesaCardArt>(
+      context: context,
+      builder: (_) => _DeckCardSearch(
+        catalog: _catalog,
+        preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+        openLiga: widget.open == null ? null : _openLigaCard,
+      ),
+    );
+    if (!mounted || card == null || _busy || _loadFailed) return;
+    if (card.oracleId == null) {
+      _message('Escolha uma carta com identidade confirmada.');
+      return;
+    }
+    await _editBinder(card, adding: true);
+  }
+
+  Future<void> _removeBinder(BinderCard entry) async {
+    final expected = DeckLibrary.encodeState(_library);
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remover do fichário?'),
+        content: Text('${entry.quantity} × ${entry.card.name}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(dialogContext).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Remover'),
+          ),
+        ],
+      ),
+    );
+    if (approved != true ||
+        !mounted ||
+        _busy ||
+        _loadFailed ||
+        DeckLibrary.encodeState(_library) != expected) {
+      return;
+    }
+    final next = _library.setBinderQuantity(entry.card, 0);
+    await _commit(next.decks, binder: next.binder);
+  }
+
+  Widget _binderPage() => ListView(
+    padding: const EdgeInsets.all(16),
+    children: [
+      TextButton.icon(
+        onPressed: _busy ? null : () => setState(() => _showBinder = false),
+        icon: const Icon(Icons.arrow_back),
+        label: const Text('Meus decks'),
+      ),
+      Text('Minha coleção', style: Theme.of(context).textTheme.headlineSmall),
+      const Text(
+        'Cartas físicas no fichário, livres para usar. As cartas marcadas '
+        'como Tenho em um deck ficam separadas. O backup JSON de decks '
+        'não inclui o fichário.',
+      ),
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        onPressed: _busy ? null : _addBinder,
+        icon: const Icon(Icons.search),
+        label: const Text('Adicionar carta à coleção'),
+      ),
+      if (_busy) const LinearProgressIndicator(),
+      if (_binder.isEmpty) const ListTile(title: Text('Sua coleção está vazia.')),
+      for (final entry in _binder)
+        Card(
+          child: ListTile(
+            key: ValueKey('binder-${entry.key}'),
+            leading: SizedBox(
+              width: 38,
+              height: 54,
+              child: _deckArtPreview(entry.card, widget.artPreviewBuilder),
+            ),
+            title: Text(entry.card.name),
+            subtitle: Text(
+              '${entry.quantity} cópia(s)'
+              '${entry.card.editionName == null ? '' : ' · ${entry.card.editionName}'}',
+            ),
+            onTap: _busy ? null : () => _editBinder(entry.card),
+            trailing: IconButton(
+              tooltip: 'Remover ${entry.card.name} da coleção',
+              color: Theme.of(context).colorScheme.error,
+              onPressed: _busy ? null : () => _removeBinder(entry),
+              icon: const Icon(Icons.delete_outline),
+            ),
+          ),
+        ),
+    ],
+  );
+
+  Future<Map<String, int>?> _askBinderWithdrawal(DeckCard row, int increase) {
+    final matches = _binder
+        .where((entry) => entry.card.oracleId == row.card.oracleId)
+        .toList();
+    final selected = <String, int>{};
+    return showDialog<Map<String, int>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (_, update) {
+          final total = selected.values.fold<int>(0, (sum, n) => sum + n);
+          return AlertDialog(
+            title: const Text('Retirou cartas da coleção?'),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Há ${_binderAvailable(row.card)} cópia(s) livres. '
+                  'Escolha até $increase para retirar do fichário.',
+                ),
+                for (final entry in matches)
+                  ListTile(
+                    title: Text(entry.card.editionName ?? entry.card.name),
+                    leading: SizedBox(
+                      width: 30,
+                      height: 42,
+                      child: _deckArtPreview(entry.card, widget.artPreviewBuilder),
+                    ),
+                    subtitle: Text('${entry.quantity} disponível(is)'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Diminuir retirada',
+                          onPressed: (selected[entry.key] ?? 0) == 0
+                              ? null
+                              : () => update(() => selected[entry.key] = selected[entry.key]! - 1),
+                          icon: const Icon(Icons.remove_circle_outline),
+                        ),
+                        Text('${selected[entry.key] ?? 0}'),
+                        IconButton(
+                          tooltip: 'Aumentar retirada',
+                          onPressed: total >= increase ||
+                                  (selected[entry.key] ?? 0) >= entry.quantity
+                              ? null
+                              : () => update(() => selected[entry.key] = (selected[entry.key] ?? 0) + 1),
+                          icon: const Icon(Icons.add_circle_outline),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancelar'),
+              ),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(dialogContext, <String, int>{}),
+                child: const Text('Não, vieram de outro lugar'),
+              ),
+              FilledButton(
+                onPressed: total == 0
+                    ? null
+                    : () => Navigator.pop(dialogContext, {
+                          for (final entry in selected.entries)
+                            if (entry.value > 0) entry.key: entry.value,
+                        }),
+                child: Text('Retirar $total'),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -537,6 +794,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       onReplace: (candidate) => replacement = candidate,
       openLiga: widget.open == null ? null : _openLigaCard,
       cache: _recommendationCache,
+      binderAvailable: _binderAvailable,
       openArt: (previewContext, card) => showStandaloneCardArt(
         previewContext,
         card: card,
@@ -1243,10 +1501,21 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         ),
       );
     }
-    if (value == null || !_isCurrent(deck)) return;
+    if (value == null || !_isCurrent(deck) || row.owned == value) return;
+    final expected = DeckLibrary.encodeState(_library);
+    final increase = value - owned;
+    Map<String, int> withdrawals = const {};
+    if (increase > 0 &&
+        !deck.considering.any((entry) => entry.id == row.id) &&
+        _binderAvailable(row.card) > 0) {
+      final choice = await _askBinderWithdrawal(row, increase);
+      if (choice == null || !_isCurrent(deck) ||
+          DeckLibrary.encodeState(_library) != expected) return;
+      withdrawals = choice;
+    }
     try {
-      final next = deck.setOwned(row.id, value);
-      if (!identical(next, deck)) await _replace(next);
+      final next = _library.setDeckOwned(deck.id, row.id, value, withdrawals: withdrawals);
+      await _commit(next.decks, binder: next.binder);
     } on FormatException catch (error) {
       _message(error.message);
     }
@@ -1673,6 +1942,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     ),
                     if (row.card.editionName case final edition?) Text(edition),
                     if (row.card.typeLine case final type?) Text(type),
+                    if (_binderAvailable(row.card) > 0)
+                      Text('Na coleção: ${_binderAvailable(row.card)}'),
                     if (row.alternateArt != null)
                       const Text(
                         'Arte escolhida separadamente da edição da carta.',
@@ -2016,6 +2287,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           ),
           if (row.card.editionName case final edition?) Text(edition),
           if (row.card.typeLine case final type?) Text(type),
+          if (_binderAvailable(row.card) > 0)
+            Text('Na coleção: ${_binderAvailable(row.card)}'),
           Wrap(
             spacing: 4,
             children: [
@@ -2130,7 +2403,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('$owned/${deck.count} na coleção · ${deck.count - owned} faltam'),
+        Text('$owned/${deck.count} neste deck · ${deck.count - owned} faltam'),
         Wrap(
           spacing: 6,
           children: [
@@ -2174,12 +2447,18 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (_busy && _decks.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
+    if (_showBinder) return _binderPage();
     if (deck == null) {
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Text('Meus decks', style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => setState(() => _showBinder = true),
+            icon: const Icon(Icons.inventory_2_outlined),
+            label: const Text('Minha coleção'),
+          ),
           FilledButton.icon(
             onPressed: _busy ? null : _create,
             icon: const Icon(Icons.add),
@@ -2774,6 +3053,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text('×${row.quantity}', style: textStyle, maxLines: 1),
+                if (_binderAvailable(row.card) > 0)
+                  Text('Na coleção: ${_binderAvailable(row.card)}', style: textStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
               ],
             ),
           ),
@@ -2947,6 +3228,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       child: DeckCardStack(
         rows: rows,
         enabled: !_busy,
+        binderAvailable: (row) => _binderAvailable(row.card),
         preview: (row) =>
             _deckArtPreview(row.displayedArt, widget.artPreviewBuilder),
         onOpen: (row) => _cardDetails(deck, row, reserve: reserve),
