@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'card_functional_roles.dart';
 import 'deck_analysis.dart';
 import 'deck_library.dart';
+import 'deck_improvements.dart';
 
 typedef DeckAnalysisOpenCard = Future<void> Function(DeckAnalysisEntry entry);
 typedef DeckAnalysisComplete = Future<LocalDeck?> Function(LocalDeck deck);
@@ -209,6 +210,14 @@ class _DeckAnalysisPanelState extends State<DeckAnalysisPanel> {
           '${result.active.total} cartas no deck ativo',
           style: theme.textTheme.titleMedium,
         ),
+        if (_deck.commander != null &&
+            result.active.total != recommendedCommanderDeckSize)
+          Text(
+            'Commander exige $recommendedCommanderDeckSize cartas no deck ativo. '
+            'Este rascunho pode ser editado e salvo.',
+            key: const Key('deck-commander-size-warning'),
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
         const SizedBox(height: 4),
         Text(
           'Principal: ${result.main.total} · Comandante: '

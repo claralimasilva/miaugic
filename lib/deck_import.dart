@@ -229,6 +229,46 @@ class DeckImportResolved {
   final String? problem;
 }
 
+const _importConflict =
+    'O deck local não representa edições distintas da mesma carta ou comandante repetido.';
+
+void _markImportConflicts(List<DeckImportResolved> result) {
+  for (final (index, row) in result.indexed) {
+    if (row.problem == _importConflict) {
+      result[index] = DeckImportResolved(row.line, row.card, null);
+    }
+  }
+  // Review within each independent section before confirmation.
+  final byOracle = <(bool, bool, String), List<int>>{};
+  for (final (index, row) in result.indexed) {
+    if (row.card != null) {
+      byOracle
+          .putIfAbsent((
+            row.line.sideboard,
+            row.line.considering,
+            deckCatalogKey(row.card!),
+          ), () => [])
+          .add(index);
+    }
+  }
+  for (final indexes in byOracle.values) {
+    if (indexes.length < 2) continue;
+    final rows = indexes.map((index) => result[index]).toList();
+    if (rows.any((row) => row.line.commander) ||
+        rows.map((row) => deckPrintingKey(row.card!)).toSet().length != 1 ||
+        rows.fold<int>(0, (sum, row) => sum + row.line.quantity) > 999) {
+      for (final index in indexes) {
+        final row = result[index];
+        result[index] = DeckImportResolved(
+          row.line,
+          row.card,
+          _importConflict,
+        );
+      }
+    }
+  }
+}
+
 class DeckImportReview {
   DeckImportReview(
     List<DeckImportResolved> rows, {
@@ -241,6 +281,40 @@ class DeckImportReview {
       rows.isNotEmpty &&
       rows.every((row) => row.card != null && row.problem == null);
   int get count => rows.fold(0, (total, row) => total + row.line.quantity);
+
+  List<DeckImportResolved> get unresolved =>
+      rows.where((row) => row.card == null || row.problem != null).toList();
+
+  /// Explicit resolution may choose another printing or a corrected name.
+  /// The original quantity and section always remain unchanged.
+  DeckImportReview chooseCandidate(int index, MesaCardArt candidate) {
+    if (index < 0 || index >= rows.length ||
+        rows[index].card != null || candidate.oracleId == null) {
+      throw const FormatException('Seleção inválida.');
+    }
+    final path = candidate.source.pathSegments;
+    if (path.length < 4 || path[0] != 'card' ||
+        !RegExp(r'^[a-z0-9]{2,8}$').hasMatch(path[1]) ||
+        !RegExp(r'^[a-zA-Z0-9]{1,20}$').hasMatch(path[2])) {
+      throw const FormatException('Edição não confirmada.');
+    }
+    final next = [...rows];
+    next[index] = DeckImportResolved(rows[index].line, candidate, null);
+    _markImportConflicts(next);
+    return DeckImportReview(next, namedAttempted: _namedAttempted);
+  }
+
+  /// A partial import is permitted only after the omitted rows are shown
+  /// and confirmed. Never omit an unresolved commander implicitly.
+  DeckImportReview? get resolvedOnly {
+    if (complete || unresolved.any((row) => row.line.commander)) return null;
+    final confirmed = rows.where((row) =>
+        row.card != null && row.problem == null).toList();
+    if (!confirmed.any((row) => !row.line.sideboard && !row.line.considering)) {
+      return null;
+    }
+    return DeckImportReview(confirmed);
+  }
 
   LocalDeck newDeck(String name) {
     if (!complete) {
@@ -542,18 +616,23 @@ class DeckImportCatalog {
     _busy = true;
     // Only reuse individually confirmed cards from this dialog. Re-check
     // the full merged list below, including commander and edition conflicts.
-    final reusable = <String, DeckImportResolved>{
+    final reusable = <int, DeckImportResolved>{
       for (final row in previous?.rows ?? const <DeckImportResolved>[])
         if (row.card != null && row.problem == null)
-          _identifierKey(row.line.identifier): row,
+          row.line.lineNumber: row,
     };
+    final confirmed = <int, DeckImportResolved>{};
     final result = <DeckImportResolved>[];
     final unique = <String, DeckImportLine>{};
     for (final line in input.lines) {
       final key = _identifierKey(line.identifier);
-      final old = reusable[key];
-      if (old != null && _normalized(old.line.name) == _normalized(line.name)) {
-        result.add(DeckImportResolved(line, old.card, null));
+      final old = reusable[line.lineNumber];
+      if (old != null && _identifierKey(old.line.identifier) == key &&
+          _normalized(old.line.name) == _normalized(line.name) &&
+          old.line.commander == line.commander &&
+          old.line.sideboard == line.sideboard &&
+          old.line.considering == line.considering) {
+        confirmed[line.lineNumber] = DeckImportResolved(line, old.card, null);
       } else {
         unique[key] = line;
       }
@@ -696,39 +775,11 @@ class DeckImportCatalog {
           for (final line in input.lines)
             DeckImportResolved(
               line,
-              resolved[_identifierKey(line.identifier)]?.card,
-              resolved[_identifierKey(line.identifier)]?.problem,
+              confirmed[line.lineNumber]?.card ?? resolved[_identifierKey(line.identifier)]?.card,
+              confirmed.containsKey(line.lineNumber) ? null : resolved[_identifierKey(line.identifier)]?.problem,
             ),
         ]);
-      // Review within each independent section before confirmation.
-      final byOracle = <(bool, bool, String), List<int>>{};
-      for (final (index, row) in result.indexed) {
-        if (row.card != null) {
-          byOracle
-              .putIfAbsent((
-                row.line.sideboard,
-                row.line.considering,
-                deckCatalogKey(row.card!),
-              ), () => [])
-              .add(index);
-        }
-      }
-      for (final indexes in byOracle.values) {
-        if (indexes.length < 2) continue;
-        final rows = indexes.map((index) => result[index]).toList();
-        if (rows.any((row) => row.line.commander) ||
-            rows.map((row) => deckPrintingKey(row.card!)).toSet().length != 1 ||
-            rows.fold<int>(0, (sum, row) => sum + row.line.quantity) > 999) {
-          for (final index in indexes) {
-            final row = result[index];
-            result[index] = DeckImportResolved(
-              row.line,
-              row.card,
-              'O deck local não representa edições distintas da mesma carta ou comandante repetido.',
-            );
-          }
-        }
-      }
+      _markImportConflicts(result);
       return DeckImportReview(result, namedAttempted: namedAttempted);
     } finally {
       _busy = false;

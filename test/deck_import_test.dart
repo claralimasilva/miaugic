@@ -302,6 +302,46 @@ void main() {
     expect((await DeckLibrary.load(storage: storage)).last.id, imported.id);
   });
 
+  test('explicit candidate or confirmed partial import may save 99 or 101', () async {
+    final input = DeckImportList.parse(
+      'Commander\n1 Carta 1\nDeck\n98 Carta 2\n2 Nome incompleto',
+    );
+    final review = await DeckImportCatalog(
+      post: (_, _, body) async {
+        final items = identifiers(body);
+        return reply(items.take(2).map(resolveFake).toList(), missing: [items.last]);
+      },
+    ).resolve(input);
+    expect(review.complete, isFalse);
+    expect(review.unresolved.single.line.quantity, 2);
+    final partial = review.resolvedOnly!.newDeck('Parcial');
+    expect(partial.count, 99);
+    final raw = fakeCard('Carta 3', 3);
+    final selected = (await DeckImportCatalog(
+      post: (_, _, _) async => reply([raw]),
+    ).resolve(DeckImportList.parse('1 Carta 3'))).rows.single.card!;
+    final full = review.chooseCandidate(2, selected).newDeck('Completo');
+    expect(full.count, 101);
+    expect(full.commander?.card.catalogName, 'Carta 1');
+    expect(full.cards.last.quantity, 2);
+    expect(review.rows.last.card, isNull);
+    expect(DeckLibrary.decode(DeckLibrary.encode([partial, full])).map((d) => d.count), [99, 101]);
+  });
+
+  test('partial import cannot silently omit a commander or all active cards', () {
+    for (final raw in [
+      'Commander\n1 Falta\nDeck\n1 Carta 2',
+      'Deck\n1 Falta\nSideboard\n1 Carta 2',
+    ]) {
+      final input = DeckImportList.parse(raw);
+      final review = DeckImportReview([
+        DeckImportResolved(input.lines.first, null, 'Carta não encontrada'),
+        DeckImportResolved(input.lines.last, sample(), null),
+      ]);
+      expect(review.resolvedOnly, isNull);
+    }
+  });
+
   test('different printings of one Oracle in a section are blocked, across sections preserved', () async {
     Future<DeckImportReview> run(String raw) => DeckImportCatalog(
       post: (_, _, body) async {
@@ -586,6 +626,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(await DeckLibrary.load(), isEmpty);
     expect(find.text('Importado'), findsNothing);
+  });
+
+  testWidgets('partial import lists omitted quantities and requires confirmation', (tester) async {
+    final catalog = DeckImportCatalog(
+      post: (_, _, body) async {
+        final items = identifiers(body);
+        return reply([resolveFake(items.first)], missing: [items.last]);
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: MiaugicDecksPage(importCatalog: catalog))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Importar lista de deck'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('deck-import-name')), 'Parcial');
+    await tester.enterText(find.byKey(const Key('deck-import-list')), '99 Carta 1\n2 Carta 2');
+    final consult = find.text('Consultar cartas');
+    await tester.ensureVisible(consult);
+    await tester.tap(consult);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Salvar novo deck')).onPressed, isNull);
+    await tester.tap(find.text('Salvar cartas resolvidas'));
+    await tester.pumpAndSettle();
+    expect(find.text('Salvar apenas cartas resolvidas?'), findsOneWidget);
+    expect(find.widgetWithText(SelectableText, '2 Carta 2'), findsOneWidget);
+    expect(await DeckLibrary.load(), isEmpty);
+    await tester.tap(find.text('Voltar'));
+    await tester.pumpAndSettle();
+    expect(await DeckLibrary.load(), isEmpty);
+    await tester.tap(find.text('Salvar cartas resolvidas'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirmar importação parcial'));
+    await tester.pumpAndSettle();
+    expect((await DeckLibrary.load()).single.count, 99);
   });
 
   testWidgets('preview then explicit save imports a new deck', (tester) async {

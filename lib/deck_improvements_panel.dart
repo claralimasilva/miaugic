@@ -105,6 +105,7 @@ Future<MesaCardArt?> showDeckImprovements(
   required MesaArtSearch catalog,
   required ImprovementPreview preview,
   ValueChanged<MesaCardArt>? onConsidering,
+  ValueChanged<MesaCardArt>? onReplace,
   Future<void> Function(MesaCardArt)? openLiga,
   DeckImprovementCache? cache,
 }) => showDialog<MesaCardArt>(
@@ -114,6 +115,7 @@ Future<MesaCardArt?> showDeckImprovements(
     catalog: catalog,
     preview: preview,
     onConsidering: onConsidering,
+    onReplace: onReplace,
     openLiga: openLiga,
     cache: cache,
   ),
@@ -125,6 +127,7 @@ class _ImprovementDialog extends StatefulWidget {
     required this.catalog,
     required this.preview,
     this.onConsidering,
+    this.onReplace,
     this.openLiga,
     this.cache,
   });
@@ -132,6 +135,7 @@ class _ImprovementDialog extends StatefulWidget {
   final MesaArtSearch catalog;
   final ImprovementPreview preview;
   final ValueChanged<MesaCardArt>? onConsidering;
+  final ValueChanged<MesaCardArt>? onReplace;
   final Future<void> Function(MesaCardArt)? openLiga;
   final DeckImprovementCache? cache;
 
@@ -422,13 +426,14 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
               onPressed: () => Navigator.pop(dialogContext, 'considering'),
               child: const Text('Guardar para avaliar'),
             ),
+          if (widget.onReplace != null && replacementCards(widget.deck, card).isNotEmpty)
+            OutlinedButton(
+              onPressed: () => Navigator.pop(dialogContext, 'replace'),
+              child: const Text('Escolher troca'),
+            ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, 'deck'),
-            child: Text(
-              widget.deck.count >= recommendedCommanderDeckSize
-                  ? 'Escolher troca'
-                  : 'Adicionar ao deck',
-            ),
+            child: const Text('Adicionar ao deck'),
           ),
         ],
       ),
@@ -436,6 +441,9 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
     if (!mounted) return;
     if (confirmed == 'considering') {
       widget.onConsidering?.call(card);
+      Navigator.pop(context);
+    } else if (confirmed == 'replace') {
+      widget.onReplace?.call(card);
       Navigator.pop(context);
     } else if (confirmed == 'deck') {
       Navigator.pop(context, card);

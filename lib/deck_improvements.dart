@@ -74,8 +74,8 @@ List<MesaImprovementCard> improvementMatches({
 }
 
 /// A replacement is a single local save: no intermediate state is persisted.
-/// Never replace the commander, reserve, or the same card. Existing drafts
-/// above 100 copies are preserved, but an add cannot increase their size.
+/// Never replace the commander, reserve, or the same card. Draft sizes are
+/// unrestricted by Commander rules; local storage bounds still apply.
 LocalDeck applyDeckCardAddition(
   LocalDeck deck,
   MesaCardArt incoming, {
@@ -87,7 +87,7 @@ LocalDeck applyDeckCardAddition(
       'Carta já presente ou identidade não confirmada.',
     );
   }
-  if (deck.count < recommendedCommanderDeckSize && removeRowId == null) {
+  if (removeRowId == null) {
     return deck.changeCard(incoming, 1);
   }
   final eligible = replacementCards(deck, incoming);

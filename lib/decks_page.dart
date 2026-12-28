@@ -245,7 +245,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
     final deck = await showDialog<LocalDeck>(
       context: context,
-      builder: (_) => _DeckImportDialog(catalog: _importCatalog),
+      builder: (_) => _DeckImportDialog(
+        catalog: _importCatalog,
+        search: _catalog,
+        preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+      ),
     );
     if (!mounted ||
         deck == null ||
@@ -505,21 +509,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         await _replace(deck.changeCard(card, delta));
         return;
       }
-      String? removeRowId;
-      if (deck.count >= recommendedCommanderDeckSize) {
-        removeRowId = await confirmDeckReplacement(
-          context,
-          deck,
-          card,
-          preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
-          openLiga: widget.open == null ? null : _openLigaCard,
-        );
-        if (removeRowId == null || !_isCurrent(deck)) return;
-      }
       final next = applyDeckCardAddition(
         deck,
         card,
-        removeRowId: removeRowId,
         requireMissing: requireMissing,
       );
       await _replace(next);
@@ -531,18 +523,39 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   Future<void> _improvements(LocalDeck deck) async {
     if (!_isCurrent(deck)) return;
     MesaCardArt? considering;
+    MesaCardArt? replacement;
     final card = await showDeckImprovements(
       context,
       deck,
       catalog: _catalog,
       preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
       onConsidering: (candidate) => considering = candidate,
+      onReplace: (candidate) => replacement = candidate,
       openLiga: widget.open == null ? null : _openLigaCard,
       cache: _recommendationCache,
     );
     if (!_isCurrent(deck)) return;
     if (considering != null) {
       await _addConsidering(deck, candidate: considering);
+      return;
+    }
+    if (replacement != null) {
+      try {
+        final incoming = replacement!;
+        final remove = await confirmDeckReplacement(
+          context,
+          deck,
+          incoming,
+          preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
+          openLiga: widget.open == null ? null : _openLigaCard,
+        );
+        if (remove == null || !_isCurrent(deck)) return;
+        await _replace(applyDeckCardAddition(
+          deck, incoming, removeRowId: remove, requireMissing: true,
+        ));
+      } on FormatException catch (error) {
+        _message(error.message);
+      }
       return;
     }
     if (card == null) return;
@@ -559,7 +572,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       ),
     );
     if (cards == null || !_isCurrent(deck)) return;
-    await _applyCardSelection(deck, cards);
+    final operation = deck.count + cards.length > recommendedCommanderDeckSize
+        ? await _chooseAddOperation(deck, '${cards.length} cartas')
+        : false;
+    if (operation == null || !_isCurrent(deck)) return;
+    await _applyCardSelection(deck, cards, replace: operation);
   }
 
   // One final CAS save only: if any replacement is cancelled, none of the
@@ -582,7 +599,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     try {
       for (final card in cards) {
         String? removeRowId;
-        if (replace || next.count >= recommendedCommanderDeckSize) {
+        if (replace) {
           removeRowId = await confirmDeckReplacement(
             context,
             next,
@@ -635,18 +652,40 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       ),
     );
     if (!mounted || target == null || !_stillStored(target)) return;
-    bool replace = target.count >= recommendedCommanderDeckSize;
-    if (!replace) {
-      final action = await showDialog<bool>(
+    final replace = await _chooseAddOperation(target, card.name, consideringCard: card);
+    if (replace == null || !_stillStored(target)) return;
+    await _applyCardSelection(target, [card], replace: replace);
+  }
+
+  Future<bool?> _chooseAddOperation(LocalDeck target, String label, {MesaCardArt? consideringCard}) =>
+      showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text(target.name),
-          content: Text(card.name),
+          content: Text(label),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
               child: const Text('Cancelar'),
             ),
+            if (consideringCard != null)
+              OutlinedButton(
+                onPressed: () async {
+                  Navigator.pop(dialogContext);
+                  if (!_stillStored(target)) return;
+                  try {
+                    final next = target.addConsidering(consideringCard);
+                    if (identical(next, target)) {
+                      _message('Carta já está em avaliação.');
+                    } else {
+                      await _replace(next);
+                    }
+                  } on FormatException catch (error) {
+                    _message(error.message);
+                  }
+                },
+                child: const Text('Guardar para avaliar'),
+              ),
             OutlinedButton(
               onPressed: () => Navigator.pop(dialogContext, true),
               child: const Text('Trocar carta'),
@@ -658,11 +697,6 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           ],
         ),
       );
-      if (action == null || !_stillStored(target)) return;
-      replace = action;
-    }
-    await _applyCardSelection(target, [card], replace: replace);
-  }
 
   Future<void> _addConsidering(LocalDeck deck, {MesaCardArt? candidate}) async {
     final card =
@@ -691,7 +725,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (!_isCurrent(deck)) return;
     try {
       String? removeRowId;
-      if (deck.count >= recommendedCommanderDeckSize) {
+      final replace = deck.count >= recommendedCommanderDeckSize
+          ? await _chooseAddOperation(deck, row.card.name)
+          : false;
+      if (replace == null || !_isCurrent(deck)) return;
+      if (replace) {
         removeRowId = await confirmDeckReplacement(
           context,
           deck,
@@ -3489,8 +3527,12 @@ class _DeckCardSearch extends StatefulWidget {
     required this.catalog,
     this.openLiga,
     this.multiple = false,
+    this.initialQuery = '',
+    this.preview,
   });
   final MesaArtSearch catalog;
+  final String initialQuery;
+  final Widget Function(MesaCardArt)? preview;
   final Future<void> Function(MesaCardArt)? openLiga;
   final bool multiple;
   @override
@@ -3511,7 +3553,7 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
     });
   }
 
-  final _query = TextEditingController();
+  late final _query = TextEditingController(text: widget.initialQuery);
   bool _busy = false;
   String? _error;
   bool _searched = false;
@@ -3549,6 +3591,30 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _confirmCandidate(MesaCardArt card) async {
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(card.name),
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(height: 260, child: widget.preview!(card)),
+            Text(card.editionName ?? card.source.path),
+            Text(card.typeLine ?? ''),
+            const Text('Substituir o nome ou a edição da linha pendente por esta carta? A quantidade e a seção não mudam.'),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Voltar')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Usar esta carta')),
+        ],
+      ),
+    );
+    if (mounted && approved == true) Navigator.pop(context, card);
   }
 
   @override
@@ -3610,7 +3676,9 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
                                 card.source,
                             onChanged: _busy ? null : (_) => _toggle(card),
                           )
-                        : null,
+                        : widget.preview == null
+                        ? null
+                        : SizedBox(width: 44, height: 60, child: widget.preview!(card)),
                     title: Text(card.name),
                     subtitle: Text(
                       [
@@ -3631,7 +3699,11 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
                             if (widget.multiple) {
                               _toggle(card);
                             } else {
-                              Navigator.pop(context, card);
+                              if (widget.preview == null) {
+                                Navigator.pop(context, card);
+                              } else {
+                                _confirmCandidate(card);
+                              }
                             }
                           },
                   ),
@@ -3662,8 +3734,14 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
 }
 
 class _DeckImportDialog extends StatefulWidget {
-  const _DeckImportDialog({required this.catalog});
+  const _DeckImportDialog({
+    required this.catalog,
+    required this.search,
+    required this.preview,
+  });
   final DeckImportCatalog catalog;
+  final MesaArtSearch search;
+  final Widget Function(MesaCardArt) preview;
 
   @override
   State<_DeckImportDialog> createState() => _DeckImportDialogState();
@@ -3759,6 +3837,65 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
     }
   }
 
+  Future<void> _resolveRow(int index) async {
+    final review = _review;
+    if (_busy || review == null || review.rows[index].card != null) return;
+    final generation = _generation;
+    final card = await showDialog<MesaCardArt>(
+      context: context,
+      builder: (_) => _DeckCardSearch(
+        catalog: widget.search,
+        initialQuery: review.rows[index].line.name,
+        preview: widget.preview,
+      ),
+    );
+    if (card == null || !mounted || generation != _generation ||
+        !identical(review, _review)) return;
+    try {
+      final next = review.chooseCandidate(index, card);
+      setState(() {
+        _review = next;
+        _error = null;
+      });
+    } on FormatException catch (error) {
+      setState(() => _error = error.message);
+    }
+  }
+
+  Future<void> _saveResolved() async {
+    final review = _review;
+    final partial = review?.resolvedOnly;
+    if (_busy || !_validName || review == null || partial == null) return;
+    final generation = _generation;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Salvar apenas cartas resolvidas?'),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('${partial.count} cartas serão importadas. As linhas abaixo ficarão de fora; copie-as se quiser resolver depois.'),
+            const SizedBox(height: 8),
+            SelectableText(review.unresolved.map((row) => row.line.label).join('\n')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Voltar')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Confirmar importação parcial')),
+        ],
+      ),
+    );
+    if (!mounted || approved != true || generation != _generation ||
+        !identical(review, _review) || !_validName) return;
+    try {
+      Navigator.pop(context, partial.newDeck(_name.text));
+    } on FormatException catch (error) {
+      setState(() => _error = error.message);
+    }
+  }
+
   void _save() {
     if (_busy || !_validName || _review?.complete != true) return;
     try {
@@ -3840,7 +3977,10 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
                 '${review.count} cartas na lista. '
                 '${review.complete ? 'Confira antes de salvar.' : 'Há itens a resolver. Consulte novamente só os pendentes ou edite a lista.'}',
               ),
-              for (final row in review.rows)
+              if (!_validName) const Text('Informe um nome de até 80 caracteres para salvar.'),
+              if (!review.complete && review.resolvedOnly == null)
+                const Text('Resolva os comandantes pendentes e confirme ao menos uma carta do deck ativo.'),
+              for (final (index, row) in review.rows.indexed)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Column(
@@ -3867,6 +4007,12 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
                             color: Theme.of(context).colorScheme.error,
                           ),
                         ),
+                      if (row.card == null)
+                        TextButton.icon(
+                          onPressed: _busy ? null : () => _resolveRow(index),
+                          icon: const Icon(Icons.search),
+                          label: const Text('Escolher carta'),
+                        ),
                     ],
                   ),
                 ),
@@ -3879,6 +4025,11 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
           onPressed: () => Navigator.pop(context),
           child: const Text('Cancelar'),
         ),
+        if (review?.resolvedOnly != null)
+          OutlinedButton(
+            onPressed: _busy || !_validName ? null : _saveResolved,
+            child: const Text('Salvar cartas resolvidas'),
+          ),
         FilledButton(
           onPressed: !_busy && _validName && review?.complete == true
               ? _save

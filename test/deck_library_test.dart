@@ -223,7 +223,7 @@ void main() {
   );
 
   test(
-    'a full deck requires replacing a main card before moving a candidate',
+    'a full deck can grow or replace a main card when moving a candidate',
     () {
       final deck =
           LocalDeck(
@@ -234,10 +234,10 @@ void main() {
             anotherArt(oracleId: 'ab000000-0000-0000-0000-000000000002'),
           );
       final candidate = deck.considering.single;
-      expect(
-        () => moveConsideringToDeck(deck, candidate.id),
-        throwsFormatException,
-      );
+      final grown = moveConsideringToDeck(deck, candidate.id);
+      expect(grown.count, 101);
+      expect(grown.considering, isEmpty);
+      expect(grown.cards.last.id, candidate.id);
       expect(deck.consideringCount, 1);
       final next = moveConsideringToDeck(
         deck,
