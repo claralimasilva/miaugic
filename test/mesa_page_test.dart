@@ -54,14 +54,24 @@ void main() {
     expect(grip.hitTestable(), findsOneWidget);
     final gesture = await tester.startGesture(tester.getCenter(grip));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(
-      find.byKey(const ValueKey('mesa-player-drag-feedback-1')),
-      findsOneWidget,
+    final feedback = find.byKey(
+      const ValueKey('mesa-player-drag-feedback-1'),
     );
+    expect(feedback, findsOneWidget);
+    final material = find.descendant(
+      of: feedback,
+      matching: find.byType(Material),
+    );
+    expect(material, findsOneWidget);
+    final initialElevation = tester.widget<Material>(material).elevation;
+    await tester.pump(const Duration(milliseconds: 170));
+    expect(tester.widget<Material>(material).elevation, 12);
+    expect(initialElevation, lessThan(12));
     await gesture.moveTo(third);
     await tester.pump();
     await gesture.up();
     await tester.pumpAndSettle();
+    expect(feedback, findsNothing);
     expect(tester.getCenter(_orientation(1)), third);
     expect(tester.getCenter(_orientation(3)), first);
     expect(tester.widget<RotatedBox>(_orientation(1)).quarterTurns, turns);

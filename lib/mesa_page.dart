@@ -1466,13 +1466,11 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 key: ValueKey('mesa-player-drag-${index + 1}'),
                 data: index,
                 dragAnchorStrategy: pointerDragAnchorStrategy,
-                feedback: Material(
-                  key: ValueKey('mesa-player-drag-feedback-${index + 1}'),
-                  elevation: 4,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(_displayName(index)),
+                feedback: _floatingPlayerFeedback(
+                  index,
+                  context,
+                  above: {1, 2}.contains(
+                    (_facing.turns ?? automaticTurns) % 4,
                   ),
                 ),
                 child: Tooltip(
@@ -1507,6 +1505,64 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       ],
     ),
   );
+
+  Widget _floatingPlayerFeedback(
+    int index,
+    BuildContext context, {
+    required bool above,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('mesa-player-drag-feedback-${index + 1}'),
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      tween: Tween(begin: reduceMotion ? 1.0 : 0.0, end: 1.0),
+      curve: Curves.easeOutCubic,
+      builder: (context, lift, child) => Transform.translate(
+        // Lift away from the grip edge; the DragTarget still uses the
+        // original pointer position and logical player index.
+        offset: Offset(-70, above ? -66 - 12 * lift : 4 - 8 * lift),
+        child: Transform.scale(
+          scale: 1 + 0.05 * lift,
+          child: Material(
+            elevation: 2 + 10 * lift,
+            borderRadius: BorderRadius.circular(14),
+            color: Color.alphaBlend(
+              _seats[index].withValues(alpha: .30),
+              colors.surface,
+            ),
+            child: child,
+          ),
+        ),
+      ),
+      child: SizedBox(
+        width: 140,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _displayName(index),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              Text(
+                '${_table.players[index].life}',
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _orientedSeat(int index, int automaticTurns) {
     final selected = _commanderTarget;

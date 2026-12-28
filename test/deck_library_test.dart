@@ -288,7 +288,9 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Carta de teste');
       await tester.tap(find.text('Pesquisar'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Carta de teste'));
+      final result = find.widgetWithText(ListTile, 'Carta de teste');
+      expect(result.hitTestable(), findsOneWidget);
+      await tester.tap(result.hitTestable());
       await tester.pumpAndSettle();
       var saved = (await DeckLibrary.load()).single;
       expect(saved.count, 0);
