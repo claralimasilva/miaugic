@@ -1469,9 +1469,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                 feedback: _floatingPlayerFeedback(
                   index,
                   context,
-                  above: {1, 2}.contains(
-                    (_facing.turns ?? automaticTurns) % 4,
-                  ),
+                  above: {1, 2}.contains((_facing.turns ?? automaticTurns) % 4),
                 ),
                 child: Tooltip(
                   // A long-press tooltip would compete with LongPressDraggable.

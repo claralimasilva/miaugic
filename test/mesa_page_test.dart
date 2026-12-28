@@ -54,9 +54,7 @@ void main() {
     expect(grip.hitTestable(), findsOneWidget);
     final gesture = await tester.startGesture(tester.getCenter(grip));
     await tester.pump(const Duration(milliseconds: 600));
-    final feedback = find.byKey(
-      const ValueKey('mesa-player-drag-feedback-1'),
-    );
+    final feedback = find.byKey(const ValueKey('mesa-player-drag-feedback-1'));
     expect(feedback, findsOneWidget);
     final material = find.descendant(
       of: feedback,

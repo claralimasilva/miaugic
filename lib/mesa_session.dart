@@ -206,7 +206,8 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
                 : IconButton(
                     tooltip: 'Escolher este deck salvo',
                     icon: const Icon(Icons.style_outlined),
-                    onPressed: () => _selectDeck(seat, recent: recent.use!.deck),
+                    onPressed: () =>
+                        _selectDeck(seat, recent: recent.use!.deck),
                   ),
             onTap:
                 recent.use?.profile.art != null ||
