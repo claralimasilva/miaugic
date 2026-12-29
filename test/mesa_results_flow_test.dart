@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,9 @@ import 'package:miaugic/mesa_seat_profiles.dart';
 import 'package:miaugic/mesa_session_record.dart';
 import 'package:miaugic/mesa_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Exercise the actual preferences readback even when its cache reports a write.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 const _prefsKey = 'miaugic.mesao.v1';
 
@@ -48,7 +52,8 @@ Future<void> _rename(WidgetTester tester, int player, String name) async {
 }
 
 Future<void> _reset(WidgetTester tester) async {
-  await _tap(tester, find.byTooltip('Configurar mesa'));
+  await _tap(tester, find.byTooltip('Opções da mesa'));
+  await _tap(tester, find.text('Configurar mesa'));
   await _tap(tester, find.text('Reiniciar mesa'));
   await _tap(tester, find.widgetWithText(FilledButton, 'Reiniciar'));
 }
@@ -60,7 +65,204 @@ Map<String, String> _card(String name) => {
   'source': 'https://scryfall.com/card/fixture/1',
 };
 
+class _ResultWriteStore extends InMemorySharedPreferencesStore {
+  _ResultWriteStore(String before)
+    : super.withData({'flutter.$_prefsKey': before});
+
+  final firstWrite = Completer<void>();
+  final attempts = <String>[];
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (key == 'flutter.$_prefsKey' &&
+        value is String &&
+        (jsonDecode(value) as Map)['matchFinished'] == true) {
+      attempts.add(value);
+      if (attempts.length == 1) {
+        await firstWrite.future;
+        return false;
+      }
+      // A negative acknowledgment can also follow a committed write.
+      await super.setValue(valueType, key, value);
+      return false;
+    }
+    return super.setValue(valueType, key, value);
+  }
+}
+
 void main() {
+  for (final mode in [Brightness.light, Brightness.dark]) {
+    testWidgets('controls and artist credit remain usable in ${mode.name}', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 740);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      SharedPreferences.setMockInitialValues({
+        _prefsKey: jsonEncode({
+          'table': {
+            'startingLife': 40,
+            'players': List.generate(
+              2,
+              (_) => {'life': 40, 'poison': 0, 'damage': <String, int>{}},
+            ),
+          },
+          'seatArt': {'0': _card('Comandante')},
+          'playerNames': ['Ana', 'Pedro'],
+          'undo': [],
+        }),
+      });
+      Future<void> show({required bool landscape}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(brightness: mode),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(1.5)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: MiaugicMesaPage(onOpenRules: () {}, fullTable: landscape),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await show(landscape: false);
+      expect(find.byTooltip('Rolar dados').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Desfazer').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Configurar mesa'), findsNothing);
+      await _tap(tester, find.byTooltip('Opções da mesa'));
+      expect(find.text('Configurar mesa'), findsOneWidget);
+      expect(find.text('Mesões salvos'), findsOneWidget);
+      await _dismiss(tester, find.text('Configurar mesa'));
+
+      tester.view.physicalSize = const Size(740, 320);
+      await show(landscape: true);
+      final credit = find.textContaining('Arte: Arte de teste');
+      expect(credit, findsOneWidget);
+      final ink = tester.widget<Text>(credit).style!.color!;
+      final background =
+          tester
+                  .widget<DecoratedBox>(
+                    find
+                        .ancestor(
+                          of: credit,
+                          matching: find.byType(DecoratedBox),
+                        )
+                        .first,
+                  )
+                  .decoration
+              as BoxDecoration;
+      final luminances = [
+        ink.computeLuminance(),
+        background.color!.computeLuminance(),
+      ]..sort();
+      expect(
+        (luminances.last + .05) / (luminances.first + .05),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        tester.getRect(credit).overlaps(tester.getRect(find.text('Ana'))),
+        isFalse,
+      );
+      await _tap(tester, find.byTooltip('Opções da mesa'));
+      expect(find.text('Rolar dados'), findsOneWidget);
+      expect(find.text('Desfazer'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('result stays pending and retries the same session once', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 740);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final started = DateTime.now().toUtc().subtract(
+      const Duration(minutes: 10),
+    );
+    final before = jsonEncode({
+      'table': {
+        'startingLife': 40,
+        'match': 1,
+        'players': [
+          {'life': 25, 'poison': 0, 'damage': <String, int>{}},
+          {'life': 12, 'poison': 0, 'damage': <String, int>{}},
+        ],
+      },
+      'matchSequence': 1,
+      'matchFinished': false,
+      'sessionManaged': true,
+      'sessionStartedAt': started.toIso8601String(),
+      'eliminatedSeats': [],
+      'playerNames': ['Ana', 'Pedro'],
+      'undo': [],
+      'results': [],
+    });
+    final previousStore = SharedPreferencesStorePlatform.instance;
+    SharedPreferences.setMockInitialValues({});
+    final store = _ResultWriteStore(before);
+    SharedPreferencesStorePlatform.instance = store;
+    addTearDown(() {
+      SharedPreferences.setMockInitialValues({});
+      SharedPreferencesStorePlatform.instance = previousStore;
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(1.4)),
+          child: child!,
+        ),
+        home: Scaffold(body: MiaugicMesaPage(onOpenRules: () {})),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('Encerrar partida'));
+    final save = find.widgetWithText(FilledButton, 'Salvar resultado');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Salvando resultado…'), findsOneWidget);
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    expect(find.text('Resultado salvo neste dispositivo.'), findsNothing);
+    expect(store.attempts, hasLength(1));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('Salvando resultado…'), findsOneWidget);
+
+    store.firstWrite.complete();
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Não foi possível confirmar a gravação'),
+      findsOneWidget,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    expect(prefs.getString(_prefsKey), before);
+    expect(find.text('Resultado salvo neste dispositivo.'), findsNothing);
+
+    await _tap(tester, find.text('Tentar salvar novamente'));
+    expect(find.text('Resultado salvo neste dispositivo.'), findsOneWidget);
+    expect(store.attempts, [store.attempts.first, store.attempts.first]);
+    await prefs.reload();
+    final saved = jsonDecode(prefs.getString(_prefsKey)!) as Map;
+    expect(saved['matchFinished'], true);
+    expect(saved['sessionStartedAt'], isNull);
+    expect(saved['table'], (jsonDecode(before) as Map)['table']);
+    final rows = saved['results'] as List;
+    final result = MesaMatchResult.tryFromJson(rows.single)!;
+    expect(result.session!.startedAt, started);
+    expect(result.id, 'mesa-1');
+    expect(result.playerNames, ['Ana', 'Pedro']);
+  });
+
   testWidgets(
     'edit winner deck in a saved match without changing outcome or other players',
     (tester) async {
@@ -213,7 +415,8 @@ void main() {
       await _tap(tester, find.byKey(const ValueKey('player-plus-1')));
       await _rename(tester, 1, 'Maju');
       await _tap(tester, find.byTooltip('Desfazer'));
-      await _tap(tester, find.byTooltip('Histórico da mesa'));
+      await _tap(tester, find.byTooltip('Opções da mesa'));
+      await _tap(tester, find.text('Histórico da mesa'));
       expect(find.text('Lia · Vida'), findsOneWidget);
       expect(find.text('Desfeito: Lia · Vida'), findsOneWidget);
       await _dismiss(tester, find.text('Histórico da mesa'));
@@ -267,7 +470,9 @@ void main() {
       await _rename(tester, 1, 'Clara');
       await _reset(tester);
 
-      await _tap(tester, find.byTooltip('Histórico da mesa'));
+      await _tap(tester, find.byTooltip('Opções da mesa'));
+
+      await _tap(tester, find.text('Histórico da mesa'));
       expect(find.text('Ainda não há alterações registradas.'), findsOneWidget);
       await _dismiss(tester, find.text('Histórico da mesa'));
       expect(

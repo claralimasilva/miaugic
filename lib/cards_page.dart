@@ -52,6 +52,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   int _scanEpoch = 0;
   String? _error;
   List<MesaCardArt>? _cards;
+  Future<List<MesaCardArt>>? _catalogSearch;
   int _generation = 0;
   bool _allowed = false;
   bool _denied = false;
@@ -69,6 +70,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   final _prices = <String, CardsGuidePrice>{};
   final _history = <String, List<PriceSample>>{};
   final _historyLoading = <String>{};
+  final _historySaveFailed = <String>{};
 
   String? _historyKey;
   Timer? _historyExpiry;
@@ -98,6 +100,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     _historyKey = null;
     _history.clear();
     _historyLoading.clear();
+    _historySaveFailed.clear();
   }
 
   void _enableHistory() {
@@ -150,6 +153,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
 
   void _invalidate() {
     _generation++;
+    _busy = false;
     _allowed = false;
     _denied = false;
     _suggestions = const [];
@@ -361,13 +365,25 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       _cards = null;
     });
     final generation = _generation;
+    final query = _query.text;
+    final previous = _catalogSearch;
+    if (previous != null) {
+      try {
+        await previous;
+      } catch (_) {
+        // This response belongs to an obsolete query.
+      }
+    }
+    if (!mounted || generation != _generation) return;
+    final request = _catalog.search(
+      query,
+      catalog: true,
+      includeOracleText: widget.onUseInDeck != null,
+    );
+    _catalogSearch = request;
     List<MesaCardArt>? found;
     try {
-      found = await _catalog.search(
-        _query.text,
-        catalog: true,
-        includeOracleText: widget.onUseInDeck != null,
-      );
+      found = await request;
       if (mounted && generation == _generation) {
         setState(() => _cards = found);
       }
@@ -380,7 +396,10 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (identical(_catalogSearch, request)) _catalogSearch = null;
+      if (mounted && generation == _generation) {
+        setState(() => _busy = false);
+      }
     }
     if (!mounted ||
         generation != _generation ||
@@ -458,7 +477,10 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
             PriceHistory.fromGuide(price),
             stillAllowed: allowed,
           );
-          if (saved != null && allowed()) {
+          if (!allowed()) return;
+          if (saved == null) {
+            setState(() => _historySaveFailed.add(name));
+          } else {
             setState(
               () => _history[name] = PriceHistory.compact([
                 ...saved,
@@ -467,7 +489,7 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
             );
           }
         } catch (_) {
-          // History is best-effort, including quota/invalid local storage.
+          if (allowed()) setState(() => _historySaveFailed.add(name));
         }
       }
     } catch (_) {
@@ -689,6 +711,13 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                 child: const Text('Consultar preço'),
               ),
             ],
+            if (_historySaveFailed.contains(card.catalogName))
+              Semantics(
+                liveRegion: true,
+                child: const Text(
+                  'Preço consultado. Não foi possível salvar no histórico.',
+                ),
+              ),
             _localHistory(card),
             if (widget.onUseInDeck != null)
               TextButton.icon(
@@ -889,78 +918,87 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
   Widget _searchList(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return ListView(
+    final cards = _cards ?? const <MesaCardArt>[];
+    return ListView.builder(
       padding: const EdgeInsets.all(16),
-      children: [
-        Row(
+      itemCount: cards.length + 2,
+      itemBuilder: (context, index) {
+        if (index == cards.length + 1) return _notice(context);
+        if (index > 0) {
+          return _card(context, cards[index - 1], showPreview: true);
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: Text('Buscar cartas', style: theme.textTheme.titleLarge),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Buscar cartas',
+                    style: theme.textTheme.titleLarge,
+                  ),
+                ),
+                if (widget.captureCard != null || cardScannerSupported)
+                  IconButton(
+                    key: const ValueKey('miaugic-card-scan'),
+                    tooltip: 'Fotografar carta',
+                    onPressed: _busy || _scanBusy ? null : _scanCard,
+                    icon: const Icon(Icons.photo_camera_outlined),
+                  ),
+              ],
             ),
-            if (widget.captureCard != null || cardScannerSupported)
-              IconButton(
-                key: const ValueKey('miaugic-card-scan'),
-                tooltip: 'Fotografar carta',
-                onPressed: _busy || _scanBusy ? null : _scanCard,
-                icon: const Icon(Icons.photo_camera_outlined),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('miaugic-cards-search'),
+              controller: _query,
+              maxLength: 80,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                labelText: 'Nome da carta',
+                floatingLabelBehavior: FloatingLabelBehavior.always,
+                hintText: 'Ex.: Yuriko ou Anel Solar',
+                helperText: 'Português ou inglês',
+                hintStyle: TextStyle(color: colors.onSurfaceVariant),
+                floatingLabelStyle: TextStyle(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+                prefixIcon: const Icon(Icons.search),
+                counterText: '',
+                filled: true,
+                fillColor: colors.surfaceContainerHighest,
+                border: const OutlineInputBorder(),
+                enabledBorder: OutlineInputBorder(
+                  borderSide: BorderSide(color: colors.outline),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderSide: BorderSide(color: colors.primary, width: 2),
+                ),
+              ),
+              onChanged: _editQuery,
+              onSubmitted: (_) => _search(),
+            ),
+            if (_suggesting || _suggestions.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _suggestionPanel(context),
+            ],
+            const SizedBox(height: 8),
+            FilledButton(
+              key: const ValueKey('miaugic-cards-submit'),
+              onPressed: _busy ? null : _search,
+              child: const Text('Buscar carta'),
+            ),
+            const SizedBox(height: 12),
+            if (_busy)
+              const LinearProgressIndicator(semanticsLabel: 'Buscando cartas'),
+            if (_error case final error?) Text(error),
+            if (_cards?.isEmpty == true)
+              const Text(
+                'Nenhuma carta encontrada. Confira o nome e tente novamente.',
               ),
           ],
-        ),
-        const SizedBox(height: 8),
-        const Text('Busque em português ou inglês no Scryfall.'),
-        const SizedBox(height: 12),
-        TextField(
-          key: const ValueKey('miaugic-cards-search'),
-          controller: _query,
-          enabled: !_busy,
-          maxLength: 80,
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            labelText: 'Nome da carta',
-            floatingLabelBehavior: FloatingLabelBehavior.always,
-            hintText: 'Ex.: Yuriko ou Anel Solar',
-            hintStyle: TextStyle(color: colors.onSurfaceVariant),
-            floatingLabelStyle: TextStyle(
-              color: colors.onSurface,
-              fontWeight: FontWeight.w700,
-            ),
-            prefixIcon: const Icon(Icons.search),
-            counterText: '',
-            filled: true,
-            fillColor: colors.surfaceContainerHighest,
-            border: const OutlineInputBorder(),
-            enabledBorder: OutlineInputBorder(
-              borderSide: BorderSide(color: colors.outline),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderSide: BorderSide(color: colors.primary, width: 2),
-            ),
-          ),
-          onChanged: _editQuery,
-          onSubmitted: (_) => _search(),
-        ),
-        if (_suggesting || _suggestions.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          _suggestionPanel(context),
-        ],
-        const SizedBox(height: 8),
-        FilledButton(
-          key: const ValueKey('miaugic-cards-submit'),
-          onPressed: _busy ? null : _search,
-          child: const Text('Buscar carta'),
-        ),
-        const SizedBox(height: 12),
-        if (_busy)
-          const LinearProgressIndicator(semanticsLabel: 'Buscando cartas'),
-        if (_error case final error?) Text(error),
-        if (_cards?.isEmpty == true)
-          const Text(
-            'Nenhuma carta encontrada. Confira o nome e tente novamente.',
-          ),
-        for (final card in _cards ?? const <MesaCardArt>[])
-          _card(context, card, showPreview: true),
-        _notice(context),
-      ],
+        );
+      },
     );
   }
 }

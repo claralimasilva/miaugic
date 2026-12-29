@@ -4,10 +4,74 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'package:miaugic/mesa_results.dart';
 import 'package:miaugic/victory_cloud_backup.dart';
+import 'package:miaugic/victory_cloud_dialog.dart';
+
+class _DialogCloud extends Fake implements VictoryCloudBackup {
+  final upload = Completer<void>();
+  final revisions = <int?>[];
+
+  @override
+  String get email => 'a@example.test';
+
+  @override
+  Future<bool> restoreSession() async => true;
+
+  @override
+  Future<({int revision, List<MesaMatchResult> results})> read() async =>
+      (revision: 2, results: const <MesaMatchResult>[]);
+
+  @override
+  Future<void> save(String payload, {int? expectedRevision}) {
+    revisions.add(expectedRevision);
+    return upload.future;
+  }
+}
 
 void main() {
+  testWidgets('backup names the pending action and confirms replacement', (
+    tester,
+  ) async {
+    final cloud = _DialogCloud();
+    const payload =
+        '{"format":"miaugic.match-results","version":1,"results":[]}';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: VictoryCloudDialog(
+            cloud: cloud,
+            exportResults: () => payload,
+            restore: (_) async => 'Restaurado',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Fazer backup na nuvem');
+    expect(save, findsOneWidget);
+    expect(
+      find.widgetWithText(OutlinedButton, 'Restaurar backup'),
+      findsOneWidget,
+    );
+    await tester.tap(save);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(cloud.revisions, isEmpty);
+    await tester.tap(find.widgetWithText(FilledButton, 'Substituir backup'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Enviando backup…'), findsOneWidget);
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    expect(cloud.revisions, [2]);
+    cloud.upload.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Cópia salva na Conta Miau.'), findsOneWidget);
+  });
+
   test('signup does not upload; backup uses only the confirmed account', () async {
     final requestMethods = <String>[];
     late VictoryCloudBackup cloud;

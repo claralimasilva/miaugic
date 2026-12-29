@@ -25,8 +25,10 @@ Future<void> _close(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _history(WidgetTester tester) =>
-    _tap(tester, find.byTooltip('Histórico da mesa'));
+Future<void> _history(WidgetTester tester) async {
+  await _tap(tester, find.byTooltip('Opções da mesa'));
+  await _tap(tester, find.text('Histórico da mesa'));
+}
 
 Finder _seatControl(String name, int n) =>
     find.byKey(ValueKey('player-$name-$n'));

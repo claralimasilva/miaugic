@@ -74,7 +74,8 @@ void main() {
         closeTo(tester.getRect(_seat(2)).width, 1),
       );
       await _tap(tester, find.byKey(const ValueKey('player-plus-1')));
-      await _tap(tester, find.byTooltip('Configurar mesa'));
+      await _tap(tester, find.byTooltip('Opções da mesa'));
+      await _tap(tester, find.text('Configurar mesa'));
       await _tap(tester, find.text('Disposição dos jogadores'));
       expect(find.text('Disposição · 4 jogadores'), findsOneWidget);
       final top = find.byKey(const ValueKey('mesa-layout-wide-top'));

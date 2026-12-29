@@ -46,6 +46,7 @@ enum _TableAction {
   groups,
   dice,
   normalScreen,
+  fullScreen,
 }
 
 class MiaugicMesaPage extends StatefulWidget {
@@ -199,6 +200,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   bool _matchFinished = false;
+  bool _finishDialogOpen = false;
   bool _sessionManaged = false;
   DateTime? _sessionStartedAt;
   final _sessionEliminations = <int>[];
@@ -459,41 +461,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       return;
     }
     _pruneRecent();
-    final snapshot = jsonEncode({
-      'table': _table.toJson(),
-      'matchSequence': _matchSequence,
-      'playerNames': _playerNames,
-      'matchFinished': _matchFinished,
-      if (_sessionManaged) 'sessionManaged': true,
-      if (_sessionActive)
-        'sessionStartedAt': _sessionStartedAt!.toUtc().toIso8601String(),
-      if (_sessionActive) 'eliminatedSeats': _sessionEliminations,
-      'results': _results.toJson(),
-      'recentUses': _recent.map((use) => use.toJson()).toList(),
-      'activeDecks': {
-        for (final entry in _activeDecks.entries)
-          entry.key.toString(): {
-            'id': entry.value.id,
-            'label': entry.value.label,
-          },
-      },
-      'layout': _layoutId,
-      'seatOrder': _seatOrder,
-      'seatArt': {
-        for (final entry in _seatArt.entries)
-          entry.key.toString(): entry.value.toJson(),
-      },
-      'partnerArt': {
-        for (final entry in _partnerArt.entries)
-          entry.key.toString(): entry.value.toJson(),
-      },
-      'partnerSeats': _partnerSeats.toList(),
-      'facing': _facing.name,
-      'undo': _undo.map((table) => table.toJson()).toList(),
-      'undoEvents': _undoEvents.map((event) => event?.toJson()).toList(),
-      'history': _history.toJson(),
-      'historyTruncated': _history.truncated,
-    });
+    final snapshot = _snapshot();
     _writes = _writes.then((_) async {
       try {
         final prefs = _preferences ??= await SharedPreferences.getInstance();
@@ -506,6 +474,47 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       }
     });
   }
+
+  String _snapshot({
+    ({MesaMatchResults results, List<MesaRecentUse> recent})? completion,
+  }) => jsonEncode({
+    'table': _table.toJson(),
+    'matchSequence': _matchSequence,
+    'playerNames': _playerNames,
+    'matchFinished': completion != null || _matchFinished,
+    if (_sessionManaged) 'sessionManaged': true,
+    if (completion == null && _sessionActive)
+      'sessionStartedAt': _sessionStartedAt!.toUtc().toIso8601String(),
+    if (completion == null && _sessionActive)
+      'eliminatedSeats': _sessionEliminations,
+    'results': (completion?.results ?? _results).toJson(),
+    'recentUses': (completion?.recent ?? _recent)
+        .map((use) => use.toJson())
+        .toList(),
+    'activeDecks': {
+      for (final entry in _activeDecks.entries)
+        entry.key.toString(): {
+          'id': entry.value.id,
+          'label': entry.value.label,
+        },
+    },
+    'layout': _layoutId,
+    'seatOrder': _seatOrder,
+    'seatArt': {
+      for (final entry in _seatArt.entries)
+        entry.key.toString(): entry.value.toJson(),
+    },
+    'partnerArt': {
+      for (final entry in _partnerArt.entries)
+        entry.key.toString(): entry.value.toJson(),
+    },
+    'partnerSeats': _partnerSeats.toList(),
+    'facing': _facing.name,
+    'undo': _undo.map((table) => table.toJson()).toList(),
+    'undoEvents': _undoEvents.map((event) => event?.toJson()).toList(),
+    'history': _history.toJson(),
+    'historyTruncated': _history.truncated,
+  });
 
   void _change(_Table table, MesaHistoryEntry event) {
     setState(() {
@@ -816,48 +825,120 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
 
   Future<void> _finishMatch() async {
     final survivors = _survivors;
-    final startedAt = _sessionStartedAt;
     final endedEarly = survivors.length > 1;
-    if (_matchFinished || (endedEarly && !_sessionActive)) return;
-    final match = _matchId;
+    if (_finishDialogOpen ||
+        _matchFinished ||
+        (endedEarly && !_sessionActive)) {
+      return;
+    }
+    _finishDialogOpen = true;
+    _stopLifeHold();
     final winner = survivors.length == 1 ? survivors.single : null;
+    final match = _matchId;
+    final summary = endedEarly
+        ? 'Ainda há jogadores na partida. Encerrar e salvar sem vencedor?'
+        : winner == null
+        ? 'Todos foram eliminados. Registrar empate?'
+        : '${_displayName(winner)} foi o único jogador não eliminado. '
+              'Comandante: ${_commanderFromArt(winner) ?? 'Sem fundo escolhido'}.';
+    var saving = false;
+    var failed = false;
+    MesaMatchResult? result;
+
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => StatefulBuilder(
+          builder: (context, refresh) => PopScope(
+            canPop: !saving,
+            child: AlertDialog(
+              scrollable: true,
+              title: const Text('Confirmar resultado?'),
+              content: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(summary),
+                  if (saving) ...[
+                    const SizedBox(height: 12),
+                    Semantics(
+                      liveRegion: true,
+                      child: const Text('Salvando resultado…'),
+                    ),
+                    const LinearProgressIndicator(),
+                  ] else if (failed) ...[
+                    const SizedBox(height: 12),
+                    Semantics(
+                      liveRegion: true,
+                      child: const Text(
+                        'Não foi possível confirmar a gravação. '
+                        'O resultado e a sessão continuam disponíveis aqui.',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.pop(context),
+                  child: Text(failed ? 'Voltar à partida' : 'Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          if (saving || match != _matchId || _matchFinished) {
+                            return;
+                          }
+                          final stillAlive = _survivors;
+                          if (stillAlive.length != survivors.length ||
+                              !stillAlive.every(survivors.contains)) {
+                            Navigator.pop(context);
+                            return;
+                          }
+                          final candidate = result ??= _captureResult(
+                            match,
+                            winner,
+                            endedEarly,
+                          );
+                          refresh(() => saving = true);
+                          final saved = await _saveMatchResult(candidate);
+                          if (!context.mounted) return;
+                          if (saved) {
+                            Navigator.pop(context, true);
+                          } else {
+                            refresh(() {
+                              saving = false;
+                              failed = true;
+                            });
+                          }
+                        },
+                  child: Text(
+                    failed ? 'Tentar salvar novamente' : 'Salvar resultado',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (mounted && saved == true) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Resultado salvo neste dispositivo.')),
+        );
+      }
+    } finally {
+      _finishDialogOpen = false;
+    }
+  }
+
+  MesaMatchResult _captureResult(String match, int? winner, bool endedEarly) {
+    final startedAt = _sessionStartedAt;
     final names = _playerNames.take(_table.players.length).toList();
     final commanders = List.generate(_table.players.length, _commanderFromArt);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: const Text('Confirmar resultado?'),
-        content: Text(
-          endedEarly
-              ? 'Ainda há jogadores na partida. Encerrar e salvar sem vencedor?'
-              : winner == null
-              ? 'Todos foram eliminados. Registrar empate?'
-              : '${_displayName(winner)} foi o único jogador não eliminado. '
-                    'Comandante: ${commanders[winner] ?? 'Sem fundo escolhido'}.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Salvar resultado'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || confirmed != true || match != _matchId || _matchFinished) {
-      return;
-    }
-    final stillAlive = _survivors;
-    if (stillAlive.length != survivors.length ||
-        !stillAlive.every(survivors.contains)) {
-      return;
-    }
     final endedAt = DateTime.now();
-    final result = MesaMatchResult(
+    return MesaMatchResult(
       id: match,
       playedAt: endedAt,
       playerNames: names,
@@ -881,30 +962,72 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               endedEarly: endedEarly,
             ),
     );
-    if (!_results.record(result)) return;
-    setState(() {
-      for (var seat = 0; seat < names.length; seat++) {
-        final name = normalizeMesaPlayerName(names[seat]);
-        if (name == null) continue;
-        _recent.add(
-          MesaRecentUse(
-            matchId: result.id,
-            seat: seat,
-            profile: MesaSeatProfile(
-              name: name,
-              art: _seatArt[seat],
-              partnerArt: _partnerArt[seat],
-              hasPartner: _partnerSeats.contains(seat),
-            ),
-            deck: _activeDecks[seat],
-          ),
-        );
+  }
+
+  Future<bool> _saveMatchResult(MesaMatchResult result) async {
+    if (_resultEditPending || _resultEditUncertain) return false;
+    _resultEditPending = true;
+    try {
+      await _writes;
+      if (!mounted || _matchFinished || result.id != _matchId) return false;
+      final staged = MesaMatchResults();
+      for (final entry in _results.newestFirst) {
+        staged.record(entry);
       }
-      _matchFinished = true;
-      _sessionStartedAt = null;
-      _sessionEliminations.clear();
-    });
-    _persist();
+      if (!staged.record(result)) return false;
+
+      final ids = staged.newestFirst.map((entry) => entry.id).toSet();
+      final recent = [
+        ..._recent.where((use) => ids.contains(use.matchId)),
+        for (final (seat, name)
+            in _playerNames.take(result.playerNames.length).indexed)
+          if (normalizeMesaPlayerName(name) case final normalized?)
+            MesaRecentUse(
+              matchId: result.id,
+              seat: seat,
+              profile: MesaSeatProfile(
+                name: normalized,
+                art: _seatArt[seat],
+                partnerArt: _partnerArt[seat],
+                hasPartner: _partnerSeats.contains(seat),
+              ),
+              deck: _activeDecks[seat],
+            ),
+      ];
+      final snapshot = _snapshot(completion: (results: staged, recent: recent));
+      final prefs = _preferences ??= await SharedPreferences.getInstance();
+      try {
+        await prefs.setString(_storeKey, snapshot);
+      } catch (_) {
+        // A failed response can arrive after storage applied the write.
+      }
+      await prefs.reload();
+      if (prefs.getString(_storeKey) != snapshot || !mounted) return false;
+
+      setState(() {
+        _results.record(result);
+        _recent
+          ..clear()
+          ..addAll(recent);
+        _matchFinished = true;
+        _sessionStartedAt = null;
+        _sessionEliminations.clear();
+        _storageError = false;
+      });
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _resumeMesaWrites();
+    }
+  }
+
+  void _resumeMesaWrites() {
+    _resultEditPending = false;
+    if (_deferredPersist && !_resultEditUncertain) {
+      _deferredPersist = false;
+      _persist();
+    }
   }
 
   Future<MesaMatchResult?> _editResult(MesaMatchResult result) async {
@@ -1082,11 +1205,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     } catch (_) {
       return null;
     } finally {
-      _resultEditPending = false;
-      if (_deferredPersist && !_resultEditUncertain) {
-        _deferredPersist = false;
-        _persist();
-      }
+      _resumeMesaWrites();
     }
   }
 
@@ -1235,10 +1354,12 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
             commander: _survivors.length == 1
                 ? _commanderFromArt(_survivors.single)
                 : null,
-            onFinish: () async {
-              await _finishMatch();
-              if (context.mounted) refresh(() {});
-            },
+            onFinish: backupBusy
+                ? null
+                : () async {
+                    await _finishMatch();
+                    if (context.mounted) refresh(() {});
+                  },
             onOpen: (result) async {
               await Navigator.of(context).push<void>(
                 MaterialPageRoute<void>(
@@ -2095,6 +2216,121 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     );
   }
 
+  Widget _tableMenu({bool fullTable = false}) => PopupMenuButton<_TableAction>(
+    enabled: _ready,
+    tooltip: 'Opções da mesa',
+    onSelected: (action) {
+      switch (action) {
+        case _TableAction.undo:
+          _undoMove();
+        case _TableAction.settings:
+          unawaited(_openSettings());
+        case _TableAction.history:
+          unawaited(_openHistory());
+        case _TableAction.art:
+          unawaited(_openArt());
+        case _TableAction.results:
+          unawaited(showResults());
+        case _TableAction.names:
+          unawaited(_chooseSeatToRename());
+        case _TableAction.session:
+          _toggleSession();
+        case _TableAction.groups:
+          unawaited(_openGroups());
+        case _TableAction.dice:
+          unawaited(_openDice());
+        case _TableAction.fullScreen:
+          _stopLifeHold();
+          widget.onEnterFullTable?.call();
+        case _TableAction.normalScreen:
+          _stopLifeHold();
+          widget.onExitFullTable?.call();
+      }
+    },
+    itemBuilder: (context) => [
+      if (fullTable && widget.onExitFullTable != null)
+        const PopupMenuItem(
+          value: _TableAction.normalScreen,
+          child: Text('Voltar para tela normal'),
+        ),
+      if (!fullTable && widget.onEnterFullTable != null)
+        const PopupMenuItem(
+          value: _TableAction.fullScreen,
+          child: Text('Tela cheia horizontal'),
+        ),
+      if (fullTable)
+        PopupMenuItem(
+          value: _TableAction.session,
+          child: _sessionActive
+              ? Wrap(
+                  spacing: 8,
+                  children: [
+                    const Text('Encerrar partida'),
+                    MesaSessionClock(startedAt: _sessionStartedAt!),
+                  ],
+                )
+              : const Text('Iniciar partida'),
+        ),
+      if (fullTable)
+        PopupMenuItem(
+          value: _TableAction.undo,
+          enabled: _undo.isNotEmpty,
+          child: const Text('Desfazer'),
+        ),
+      const PopupMenuItem(
+        value: _TableAction.settings,
+        child: Text('Configurar mesa'),
+      ),
+      if (fullTable)
+        const PopupMenuItem(
+          value: _TableAction.dice,
+          child: Row(
+            children: [
+              Icon(Icons.casino_outlined),
+              SizedBox(width: 8),
+              Flexible(child: Text('Rolar dados')),
+            ],
+          ),
+        ),
+      const PopupMenuItem(
+        value: _TableAction.groups,
+        child: Text('Mesões salvos'),
+      ),
+      const PopupMenuItem(
+        value: _TableAction.history,
+        child: Text('Histórico da mesa'),
+      ),
+      if (fullTable)
+        const PopupMenuItem(
+          value: _TableAction.results,
+          child: Text('Resultados das partidas'),
+        ),
+      if (fullTable)
+        const PopupMenuItem(
+          value: _TableAction.names,
+          child: Text('Nomes dos jogadores'),
+        ),
+      if (fullTable)
+        const PopupMenuItem(
+          value: _TableAction.art,
+          child: Text('Arte dos jogadores'),
+        ),
+    ],
+    icon: fullTable ? null : const Icon(Icons.more_horiz_rounded),
+    child: !fullTable
+        ? null
+        : Material(
+            color: Theme.of(context).colorScheme.surface,
+            shape: const CircleBorder(),
+            elevation: 2,
+            child: const SizedBox(
+              width: 44,
+              height: 44,
+              child: Icon(Icons.more_horiz_rounded, size: 23),
+            ),
+          ),
+  );
+
   Widget _fullTable(int across, int count) {
     return Stack(
       fit: StackFit.expand,
@@ -2103,104 +2339,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           padding: const EdgeInsets.all(4),
           child: _board(across, count, 4),
         ),
-        Center(
-          child: PopupMenuButton<_TableAction>(
-            tooltip: 'Opções da mesa',
-            onSelected: (action) {
-              switch (action) {
-                case _TableAction.undo:
-                  _undoMove();
-                case _TableAction.settings:
-                  unawaited(_openSettings());
-                case _TableAction.history:
-                  unawaited(_openHistory());
-                case _TableAction.art:
-                  unawaited(_openArt());
-                case _TableAction.results:
-                  unawaited(showResults());
-                case _TableAction.names:
-                  unawaited(_chooseSeatToRename());
-                case _TableAction.session:
-                  _toggleSession();
-                case _TableAction.groups:
-                  unawaited(_openGroups());
-                case _TableAction.dice:
-                  unawaited(_openDice());
-                case _TableAction.normalScreen:
-                  _stopLifeHold();
-                  widget.onExitFullTable?.call();
-              }
-            },
-            itemBuilder: (context) => [
-              if (widget.onExitFullTable != null)
-                const PopupMenuItem(
-                  value: _TableAction.normalScreen,
-                  child: Text('Voltar para tela normal'),
-                ),
-              PopupMenuItem(
-                value: _TableAction.session,
-                child: _sessionActive
-                    ? Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Encerrar partida'),
-                          MesaSessionClock(startedAt: _sessionStartedAt!),
-                        ],
-                      )
-                    : const Text('Iniciar partida'),
-              ),
-              PopupMenuItem(
-                value: _TableAction.undo,
-                enabled: _undo.isNotEmpty,
-                child: const Text('Desfazer'),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.settings,
-                child: Text('Configurar mesa'),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.dice,
-                child: Row(
-                  children: [
-                    Icon(Icons.casino_outlined),
-                    SizedBox(width: 8),
-                    Text('Rolar dados'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.groups,
-                child: Text('Mesões salvos'),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.history,
-                child: Text('Histórico da mesa'),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.results,
-                child: Text('Resultados das partidas'),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.names,
-                child: Text('Nomes dos jogadores'),
-              ),
-              const PopupMenuItem(
-                value: _TableAction.art,
-                child: Text('Arte dos jogadores'),
-              ),
-            ],
-            child: Material(
-              color: Theme.of(context).colorScheme.surface,
-              shape: const CircleBorder(),
-              elevation: 2,
-              child: const SizedBox(
-                width: 44,
-                height: 44,
-                child: Icon(Icons.more_horiz_rounded, size: 23),
-              ),
-            ),
-          ),
-        ),
+        Center(child: _tableMenu(fullTable: true)),
       ],
     );
   }
@@ -2236,11 +2375,6 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                           onPressed: _undo.isEmpty ? null : _undoMove,
                           icon: const Icon(Icons.undo_rounded),
                         ),
-                        IconButton(
-                          tooltip: 'Histórico da mesa',
-                          onPressed: _ready ? _openHistory : null,
-                          icon: const Icon(Icons.history_rounded),
-                        ),
                         if (!widget.resultsInParent)
                           IconButton(
                             tooltip: 'Resultados das partidas',
@@ -2248,31 +2382,16 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                             icon: const Icon(Icons.emoji_events_outlined),
                           ),
                         IconButton(
-                          tooltip: 'Configurar mesa',
-                          onPressed: _ready ? _openSettings : null,
-                          icon: const Icon(Icons.tune_rounded),
-                        ),
-                        IconButton(
                           tooltip: 'Rolar dados',
                           onPressed: _ready ? _openDice : null,
                           icon: const Icon(Icons.casino_outlined),
                         ),
-                        if (widget.onEnterFullTable != null)
-                          IconButton(
-                            tooltip: 'Tela cheia horizontal',
-                            onPressed: _ready
-                                ? () {
-                                    _stopLifeHold();
-                                    widget.onEnterFullTable?.call();
-                                  }
-                                : null,
-                            icon: const Icon(Icons.screen_rotation_outlined),
-                          ),
                         IconButton(
                           tooltip: 'Consultar regras',
                           onPressed: widget.onOpenRules,
                           icon: const Icon(Icons.menu_book_rounded),
                         ),
+                        _tableMenu(),
                       ],
                     ),
                   ),
@@ -2293,11 +2412,6 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                                 MesaSessionClock(startedAt: _sessionStartedAt!),
                               ],
                             ),
-                          TextButton.icon(
-                            onPressed: _openGroups,
-                            icon: const Icon(Icons.groups_outlined),
-                            label: const Text('Mesões salvos'),
-                          ),
                           TextButton.icon(
                             onPressed: _toggleSession,
                             icon: Icon(
@@ -2411,16 +2525,28 @@ class _Seat extends StatelessWidget {
             right: fullTable ? 6 : 5,
             child: IgnorePointer(
               child: Center(
-                child: Text(
-                  'Arte: ${card.artist}'
-                  '${art != null && partnerArt != null ? ' / ${partnerArt!.artist}' : ''}'
-                  ' · ©Wizards',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 9,
-                    height: 1,
-                    color: background == null ? ink : Colors.white,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surface,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1,
+                    ),
+                    child: Text(
+                      'Arte: ${card.artist}'
+                      '${art != null && partnerArt != null ? ' / ${partnerArt!.artist}' : ''}'
+                      ' · ©Wizards',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        height: 1.2,
+                        color: scheme.onSurface,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -2517,7 +2643,7 @@ class _Seat extends StatelessWidget {
 
   Widget _controls(Color ink, int highest) => LayoutBuilder(
     builder: (context, bounds) {
-      if (fullTable) return _lifeStage(bounds, ink, highest);
+      if (fullTable) return _lifeStage(context, bounds, ink, highest);
       final compact = bounds.maxWidth < 130 || bounds.maxHeight < 148;
       final detailHeight = math.min(45.0, bounds.maxHeight * .27);
       final markerHeight = math.min(44.0, bounds.maxHeight * .34);
@@ -2636,7 +2762,12 @@ class _Seat extends StatelessWidget {
     },
   );
 
-  Widget _lifeStage(BoxConstraints bounds, Color ink, int highest) {
+  Widget _lifeStage(
+    BuildContext context,
+    BoxConstraints bounds,
+    Color ink,
+    int highest,
+  ) {
     final edgeHeight = math.min(44.0, bounds.maxHeight * .24);
     final compact = bounds.maxWidth < 190 || bounds.maxHeight < 150;
     final markerWidth = math.min(
@@ -2687,7 +2818,9 @@ class _Seat extends StatelessWidget {
         ),
         if (name case final label?)
           Positioned(
-            top: art != null || partnerArt != null ? 12 : 3,
+            top: art != null || partnerArt != null
+                ? MediaQuery.textScalerOf(context).scale(10) * 1.2 + 5
+                : 3,
             left: bounds.maxWidth * .23,
             right: bounds.maxWidth * .23,
             child: IgnorePointer(
@@ -3253,7 +3386,7 @@ class _ResultsSheet extends StatelessWidget {
   final bool sessionActive;
   final int survivors;
   final String? winner, commander;
-  final VoidCallback onFinish;
+  final VoidCallback? onFinish;
   final ValueChanged<MesaMatchResult> onDelete, onOpen, onEdit;
   final VoidCallback? onExport, onImport, onCloud;
   final String? backupNotice;

@@ -50,6 +50,7 @@ void main() {
     });
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
+    await _tap(tester, find.byTooltip('Opções da mesa'));
     await _tap(tester, find.text('Mesões salvos'));
     await _tap(tester, find.text('Salvar mesa atual'));
     await tester.enterText(find.byType(TextFormField), 'Sexta');
@@ -74,6 +75,7 @@ void main() {
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('player-life-3')), findsOneWidget);
+    await _tap(tester, find.byTooltip('Opções da mesa'));
     await _tap(tester, find.text('Mesões salvos'));
     await _tap(tester, find.widgetWithText(TextButton, 'Usar'));
     await _tap(tester, find.text('Trocar mesão'));
@@ -104,6 +106,7 @@ void main() {
     });
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
+    await _tap(tester, find.byTooltip('Opções da mesa'));
     await _tap(tester, find.text('Mesões salvos'));
     expect(
       find.text('Encerre a partida atual para trocar de mesão.'),
