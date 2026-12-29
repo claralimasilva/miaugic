@@ -114,7 +114,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.widget<Text>(life).data, '41');
-      expect(find.byTooltip('Opções da mesa'), findsNothing);
+      await tester.tap(find.byTooltip('Opções da mesa'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tela cheia horizontal'), findsOneWidget);
+      expect(find.text('Voltar para tela normal'), findsNothing);
+      expect(find.text('Configurar mesa'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
     skip: kIsWeb,
