@@ -848,13 +848,93 @@ void main() {
     expect(find.text('Ver na LigaMagic'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('editing during search discards the obsolete response', (
+    tester,
+  ) async {
+    final requests = <String, Completer<http.Response>>{};
+    await tester.pumpWidget(
+      _screen(
+        get: (uri, _) => requests
+            .putIfAbsent(
+              uri.queryParameters['q']!,
+              Completer<http.Response>.new,
+            )
+            .future,
+        lookup: (_) async => null,
+      ),
+    );
+    final search = find.text('Buscar carta');
+    await tester.enterText(_searchField, 'Deadpool');
+    await tester.tap(search);
+    await tester.pump();
+    final obsolete = requests.values.single;
+    await tester.enterText(_searchField, 'Sol Ring');
+    await tester.pump();
+    await tester.tap(search);
+    await tester.pump();
+    expect(requests, hasLength(1));
+
+    obsolete.complete(_cards('Deadpool'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(requests, hasLength(2));
+    expect(find.text('Deadpool'), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    requests.values.last.complete(_cards('Sol Ring'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sol Ring'), findsWidgets);
+    expect(find.text('Deadpool'), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  testWidgets('long search results build on scroll', (tester) async {
+    final response = jsonDecode(_cards('Carta').body) as Map;
+    final template = (response['data'] as List).single as Map;
+    response['data'] = [
+      for (var index = 0; index < 8; index++)
+        {
+          ...template,
+          'name': 'Carta $index',
+          'scryfall_uri': 'https://scryfall.com/card/sld/$index/carta',
+        },
+    ];
+    await tester.pumpWidget(
+      _screen(
+        get: (_, _) async => http.Response(jsonEncode(response), 200),
+        lookup: (_) async => null,
+      ),
+    );
+    await tester.enterText(_searchField, 'Carta');
+    await tester.tap(find.text('Buscar carta'));
+    await tester.pumpAndSettle();
+    expect(find.text('Carta 0'), findsOneWidget);
+    final last = find.text('Carta 7');
+    expect(last, findsNothing);
+    await tester.scrollUntilVisible(
+      last,
+      390,
+      scrollable: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(last.hitTestable(), findsOneWidget);
+  });
+
   testWidgets(
-    'history is hidden until pilot authorization, isolated across accounts',
+    'history respects account scope and reports a failed save without hiding price',
     (tester) async {
       const ownerA =
           'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
       const ownerB =
           'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      const ownerWithInvalidHistory =
+          'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+      final invalidKey = PriceHistory.keyFor(ownerWithInvalidHistory);
+      SharedPreferences.setMockInitialValues({
+        invalidKey: 'histórico inválido',
+      });
       final scope = ValueNotifier<Object>(Object());
       addTearDown(scope.dispose);
       var owner = ownerA;
@@ -911,6 +991,24 @@ void main() {
       permit = false;
       await tester.pumpAndSettle();
       expect(find.byType(PriceHistorySection), findsNothing);
+
+      owner = ownerWithInvalidHistory;
+      permit = true;
+      scope.value = Object();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Consultar preço'));
+      await tester.pumpAndSettle();
+      expect(lookups, 2);
+      expect(find.text('Normal · R\$ 7,50'), findsOneWidget);
+      expect(
+        find.text('Preço consultado. Não foi possível salvar no histórico.'),
+        findsOneWidget,
+      );
+      expect(
+        (await SharedPreferences.getInstance()).getString(invalidKey),
+        'histórico inválido',
+      );
+      expect(find.text('Ver na LigaMagic'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

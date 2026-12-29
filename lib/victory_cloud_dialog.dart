@@ -65,7 +65,8 @@ class VictoryCloudDialog extends StatefulWidget {
 }
 
 class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
-  bool _busy = false;
+  String? _operation;
+  bool get _busy => _operation != null;
   bool _awaiting = false;
   String? _notice;
 
@@ -73,7 +74,7 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _run(_reconnect);
+      if (mounted) _run('Verificando a conta…', _reconnect);
     });
   }
 
@@ -88,10 +89,10 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
     return null;
   }
 
-  Future<void> _run(Future<String?> Function() action) async {
+  Future<void> _run(String operation, Future<String?> Function() action) async {
     if (_busy) return;
     setState(() {
-      _busy = true;
+      _operation = operation;
       _notice = null;
     });
     String? notice;
@@ -107,7 +108,7 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
     } finally {
       if (mounted) {
         setState(() {
-          _busy = false;
+          _operation = null;
           _notice = notice;
         });
       }
@@ -135,10 +136,16 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
     return null;
   }
 
-  Future<bool> _confirm(String title, String message) async =>
+  Future<bool> _confirm(
+    String title,
+    String message,
+    String action, {
+    bool destructive = false,
+  }) async =>
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: Text(title),
           content: Text(message),
           actions: [
@@ -148,7 +155,13 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Confirmar'),
+              style: destructive
+                  ? FilledButton.styleFrom(
+                      backgroundColor: Theme.of(context).colorScheme.error,
+                      foregroundColor: Theme.of(context).colorScheme.onError,
+                    )
+                  : null,
+              child: Text(action),
             ),
           ],
         ),
@@ -163,10 +176,12 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
     if (!await _confirm(
       existing == null ? 'Salvar vitórias?' : 'Substituir a cópia na nuvem?',
       'Somente as vitórias do histórico serão enviadas para esta conta.',
+      existing == null ? 'Enviar backup' : 'Substituir backup',
     )) {
       return null;
     }
     if (!mounted) return null;
+    setState(() => _operation = 'Enviando backup…');
     await widget.cloud.save(payload, expectedRevision: existing?.revision);
     return 'Cópia salva na Conta Miau.';
   }
@@ -183,12 +198,15 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
     if (!mounted) return null;
     if (existing == null) return 'Não há backup nesta conta.';
     if (!await _confirm(
-      'Apagar cópia?',
+      'Apagar backup da nuvem?',
       'As vitórias no celular serão mantidas.',
+      'Apagar backup',
+      destructive: true,
     )) {
       return null;
     }
     if (!mounted) return null;
+    setState(() => _operation = 'Apagando backup da nuvem…');
     await widget.cloud.delete(existing.revision);
     return 'Cópia na nuvem apagada.';
   }
@@ -211,39 +229,68 @@ class _VictoryCloudDialogState extends State<VictoryCloudDialog> {
               const SizedBox(height: 12),
               Text(_notice!),
             ],
-            if (_busy) const LinearProgressIndicator(),
+            if (_operation case final operation?) ...[
+              const SizedBox(height: 12),
+              Semantics(liveRegion: true, child: Text(operation)),
+              LinearProgressIndicator(semanticsLabel: operation),
+            ],
+            const SizedBox(height: 12),
             if (email == null) ...[
-              TextButton(
-                onPressed: _busy ? null : () => _run(_begin),
-                child: const Text('Entrar na Conta Miau'),
-              ),
-              if (!_awaiting && _notice != null)
-                TextButton(
-                  onPressed: _busy ? null : () => _run(_reconnect),
-                  child: const Text('Tentar reconectar'),
+              FilledButton(
+                onPressed: _busy
+                    ? null
+                    : _awaiting
+                    ? () => _run('Concluindo entrada…', _complete)
+                    : () => _run('Abrindo o navegador…', _begin),
+                child: Text(
+                  _awaiting ? 'Concluir entrada' : 'Entrar na Conta Miau',
                 ),
+              ),
               if (_awaiting)
                 TextButton(
-                  onPressed: _busy ? null : () => _run(_complete),
-                  child: const Text('Concluir entrada'),
+                  onPressed: _busy
+                      ? null
+                      : () => _run('Abrindo o navegador…', _begin),
+                  child: const Text('Abrir navegador novamente'),
+                ),
+              if (!_awaiting && _notice != null)
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _run('Reconectando à conta…', _reconnect),
+                  child: const Text('Tentar reconectar'),
                 ),
             ] else ...[
               Text(email),
-              TextButton(
-                onPressed: _busy ? null : () => _run(_save),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: _busy
+                    ? null
+                    : () => _run('Preparando envio…', _save),
                 child: const Text('Fazer backup na nuvem'),
               ),
-              TextButton(
-                onPressed: _busy ? null : () => _run(_restore),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: _busy
+                    ? null
+                    : () => _run('Restaurando backup…', _restore),
                 child: const Text('Restaurar backup'),
               ),
+              const SizedBox(height: 12),
               TextButton(
-                onPressed: _busy ? null : () => _run(_delete),
-                child: const Text('Apagar backup da nuvem'),
+                onPressed: _busy
+                    ? null
+                    : () => _run('Saindo da Conta Miau…', _signOut),
+                child: const Text('Sair da Conta Miau'),
               ),
               TextButton(
-                onPressed: _busy ? null : () => _run(_signOut),
-                child: const Text('Sair da Conta Miau'),
+                onPressed: _busy
+                    ? null
+                    : () => _run('Verificando backup na nuvem…', _delete),
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+                child: const Text('Apagar backup da nuvem'),
               ),
             ],
           ],

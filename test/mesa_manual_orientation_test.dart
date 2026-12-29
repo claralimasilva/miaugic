@@ -43,7 +43,9 @@ void main() {
         '41',
       );
 
-      await tester.tap(find.byTooltip('Tela cheia horizontal'));
+      await tester.tap(find.byTooltip('Opções da mesa'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tela cheia horizontal'));
       await tester.pumpAndSettle();
       expect(orientations.last, [
         'DeviceOrientation.landscapeLeft',
@@ -68,7 +70,12 @@ void main() {
 
       // A physical rotation or ignored platform request doesn't re-enter
       // fullscreen while the explicit normal screen is selected.
-      expect(find.byTooltip('Tela cheia horizontal'), findsOneWidget);
+      await tester.tap(find.byTooltip('Opções da mesa'));
+      await tester.pumpAndSettle();
+      final landscape = find.text('Tela cheia horizontal');
+      expect(landscape, findsOneWidget);
+      Navigator.of(tester.element(landscape)).pop();
+      await tester.pumpAndSettle();
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cartas'));

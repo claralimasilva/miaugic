@@ -175,7 +175,8 @@ void main() {
     await tester.tap(_plus(1));
     await tester.pump();
     expect(signed(1), '+1');
-    await _tap(tester, find.byTooltip('Configurar mesa'));
+    await _tap(tester, find.byTooltip('Opções da mesa'));
+    await _tap(tester, find.text('Configurar mesa'));
     expect(badge(1), findsNothing);
   });
 
@@ -447,7 +448,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     await _show(tester);
-    await _tap(tester, find.byTooltip('Configurar mesa'));
+    await _tap(tester, find.byTooltip('Opções da mesa'));
+    await _tap(tester, find.text('Configurar mesa'));
     await _tap(tester, find.widgetWithText(ChoiceChip, '6'));
     await tester.enterText(find.byType(TextField), '30');
     await _tap(tester, find.text('Aplicar'));
@@ -462,7 +464,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(_shownLife(tester, 6), '31');
     expect(tester.takeException(), isNull);
-    await _tap(tester, find.byTooltip('Configurar mesa'));
+    await _tap(tester, find.byTooltip('Opções da mesa'));
+    await _tap(tester, find.text('Configurar mesa'));
     final reset = find.text('Reiniciar mesa');
     await tester.ensureVisible(reset);
     await _tap(tester, reset);
