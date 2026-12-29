@@ -1880,44 +1880,6 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       fit: StackFit.expand,
       children: [
         _orientedSeat(index, automaticTurns),
-        if (_commanderMatch != _matchId ||
-            _commanderTarget == null ||
-            _commanderTarget! >= _table.players.length)
-          Align(
-            alignment: switch ((_facing.turns ?? automaticTurns) % 4) {
-              1 => Alignment.bottomRight,
-              2 => Alignment.bottomLeft,
-              3 => Alignment.topLeft,
-              _ => Alignment.topRight,
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: LongPressDraggable<int>(
-                key: ValueKey('mesa-player-drag-${index + 1}'),
-                data: index,
-                dragAnchorStrategy: pointerDragAnchorStrategy,
-                feedback: _floatingPlayerFeedback(
-                  index,
-                  context,
-                  above: {1, 2}.contains((_facing.turns ?? automaticTurns) % 4),
-                ),
-                child: Tooltip(
-                  // A long-press tooltip would compete with LongPressDraggable.
-                  triggerMode: TooltipTriggerMode.manual,
-                  message: 'Segure e arraste para mover ${_displayName(index)}',
-                  child: Material(
-                    color: Theme.of(context).colorScheme.surface,
-                    shape: const CircleBorder(),
-                    child: const SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: Icon(Icons.drag_indicator, size: 18),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
         if (candidate.isNotEmpty)
           IgnorePointer(
             child: DecoratedBox(
@@ -1933,6 +1895,23 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       ],
     ),
   );
+
+  Widget _draggablePlayerName(int index, int automaticTurns, Widget child) =>
+      LongPressDraggable<int>(
+        key: ValueKey('mesa-player-drag-${index + 1}'),
+        data: index,
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: _floatingPlayerFeedback(
+          index,
+          context,
+          above: {1, 2}.contains((_facing.turns ?? automaticTurns) % 4),
+        ),
+        child: Tooltip(
+          triggerMode: TooltipTriggerMode.manual,
+          message: 'Segure e arraste para mover ${_displayName(index)}',
+          child: child,
+        ),
+      );
 
   Widget _floatingPlayerFeedback(
     int index,
@@ -2053,7 +2032,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
             child: KeyedSubtree(
               key: ValueKey(('commander-table', target)),
               child: target == null
-                  ? _normalSeat(index)
+                  ? _normalSeat(index, automaticTurns)
                   : _commanderTableSeat(index, target),
             ),
           ),
@@ -2141,7 +2120,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     );
   }
 
-  Widget _normalSeat(int index) => _Seat(
+  Widget _normalSeat(int index, int automaticTurns) => _Seat(
     match: _table.match,
     number: index + 1,
     name: _playerNames[index],
@@ -2153,6 +2132,8 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     startHold: (direction) => _startLifeHold(index, direction),
     stopHold: (direction) => _stopLifeHold(index, direction * 5),
     openDetails: () => _openDetails(index),
+    draggableName: (child) =>
+        _draggablePlayerName(index, automaticTurns, child),
     art: _seatArt[index],
     partnerArt: _partnerSeats.contains(index) ? _partnerArt[index] : null,
     artTools: _artToolsSeat == index,
@@ -2319,30 +2300,91 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     icon: fullTable ? null : const Icon(Icons.more_horiz_rounded),
     child: !fullTable
         ? null
-        : Material(
-            color: Theme.of(context).colorScheme.surface,
-            shape: const CircleBorder(),
-            elevation: 2,
-            child: const SizedBox(
-              width: 44,
-              height: 44,
-              child: Icon(Icons.more_horiz_rounded, size: 23),
-            ),
+        : const SizedBox(
+            width: 48,
+            height: 48,
+            child: Icon(Icons.more_horiz_rounded, color: Color(0xff54283e)),
           ),
   );
 
+  // The four-seat board has a natural junction for the shared controls.
+  // Reserve a strip for other arrangements so the controls never cover a seat.
   Widget _fullTable(int across, int count) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(4),
-          child: _board(across, count, 4),
-        ),
-        Center(child: _tableMenu(fullTable: true)),
-      ],
+    final junction =
+        count == 4 &&
+        _layoutId == 'default' &&
+        (_facing == MesaFacing.across ||
+            _facing == MesaFacing.upright ||
+            _facing == MesaFacing.flipped);
+    final toolbar = _sharedTableControls();
+    final board = Padding(
+      padding: const EdgeInsets.all(4),
+      child: _board(across, count, 4),
     );
+    return junction
+        ? Stack(
+            fit: StackFit.expand,
+            children: [
+              board,
+              Center(child: toolbar),
+            ],
+          )
+        : Column(
+            children: [
+              Center(child: toolbar),
+              Expanded(child: board),
+            ],
+          );
   }
+
+  Widget _sharedTableControls() => Material(
+    key: const ValueKey('mesa-shared-controls'),
+    color: const Color(0xffffd4d9),
+    elevation: 3,
+    borderRadius: BorderRadius.circular(28),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: 'Rolar dados',
+            onPressed: _ready ? _openDice : null,
+            icon: Image.asset(
+              'assets/dice/d20/icon.png',
+              width: 30,
+              height: 30,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.none,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) =>
+                  const Icon(Icons.casino_outlined, color: Color(0xff54283e)),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Desfazer',
+            onPressed: _undo.isEmpty ? null : _undoMove,
+            style: IconButton.styleFrom(
+              foregroundColor: const Color(0xff54283e),
+              disabledForegroundColor: const Color(0xff987181),
+            ),
+            icon: const Icon(Icons.undo_rounded),
+          ),
+          _tableMenu(fullTable: true),
+          const IgnorePointer(
+            child: Padding(
+              padding: EdgeInsets.only(right: 3),
+              child: Icon(
+                Icons.pets_rounded,
+                size: 15,
+                color: Color(0xffa74b76),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -2466,6 +2508,7 @@ class _Seat extends StatelessWidget {
     required this.startHold,
     required this.stopHold,
     required this.openDetails,
+    required this.draggableName,
     required this.openPoison,
     required this.openCommander,
     required this.art,
@@ -2486,6 +2529,7 @@ class _Seat extends StatelessWidget {
   final int? lifeStreak;
   final ValueChanged<int> change, startHold, stopHold;
   final VoidCallback openDetails, openPoison, openCommander;
+  final Widget Function(Widget) draggableName;
   final MesaCardArt? art, partnerArt;
   final bool artTools;
   final VoidCallback openArt,
@@ -2499,8 +2543,8 @@ class _Seat extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final dark = scheme.brightness == Brightness.dark;
     final normalSurface = Color.alphaBlend(
-      color.withValues(alpha: dark ? .54 : .84),
-      scheme.surface,
+      color.withValues(alpha: dark ? .54 : .76),
+      const Color(0xff251a2a),
     );
     final surface = player.isEliminated
         ? Color.alphaBlend(const Color(0xaa000000), normalSurface)
@@ -2517,41 +2561,6 @@ class _Seat extends StatelessWidget {
       children: [
         if (background != null) background,
         _controls(background == null ? ink : Colors.white, highest),
-        if ((art ?? partnerArt) case final card?)
-          Positioned(
-            top: fullTable ? 2 : null,
-            bottom: fullTable ? null : 2,
-            left: fullTable ? 6 : 5,
-            right: fullTable ? 6 : 5,
-            child: IgnorePointer(
-              child: Center(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.surface,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 1,
-                    ),
-                    child: Text(
-                      'Arte: ${card.artist}'
-                      '${art != null && partnerArt != null ? ' / ${partnerArt!.artist}' : ''}'
-                      ' · ©Wizards',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10,
-                        height: 1.2,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
       ],
     );
     final card = art ?? partnerArt;
@@ -2643,245 +2652,199 @@ class _Seat extends StatelessWidget {
 
   Widget _controls(Color ink, int highest) => LayoutBuilder(
     builder: (context, bounds) {
-      if (fullTable) return _lifeStage(context, bounds, ink, highest);
-      final compact = bounds.maxWidth < 130 || bounds.maxHeight < 148;
-      final detailHeight = math.min(45.0, bounds.maxHeight * .27);
-      final markerHeight = math.min(44.0, bounds.maxHeight * .34);
-      return Column(
-        children: [
-          SizedBox(
-            height: detailHeight,
-            child: SizedBox.expand(
-              child: Tooltip(
-                message: 'Detalhes do jogador $number',
-                child: InkWell(
-                  key: ValueKey('player-details-$number'),
-                  onTap: openDetails,
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          children: [
-                            Text(
-                              name ?? 'Jogador $number',
-                              style: TextStyle(
-                                color: ink,
-                                fontSize: compact ? 12 : 16,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(width: 3),
-                            Icon(Icons.more_horiz, color: ink, size: 18),
+      final compact = bounds.maxWidth < 190 || bounds.maxHeight < 150;
+      final hasArt = art != null || partnerArt != null;
+      final creditHeight = hasArt
+          ? math.min(
+              bounds.maxHeight * .12,
+              MediaQuery.textScalerOf(context).scale(10) * 1.2 + 5,
+            )
+          : 0.0;
+      final header = math.min(42.0, bounds.maxHeight * .20);
+      final marker = math.min(40.0, bounds.maxHeight * .24);
+      final narrow = bounds.maxWidth < 180;
+      final sideWidth = math.min(86.0, math.max(44.0, bounds.maxWidth * .24));
+      final life = IgnorePointer(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: player.isEliminated
+              ? MesaZeroLifeCue(
+                  seat: number,
+                  life: player.life,
+                  match: match,
+                  lostToCommander: player.lostToCommander,
+                )
+              : Center(
+                  child: Semantics(
+                    label: 'Vida do jogador $number: ${player.life}',
+                    excludeSemantics: true,
+                    child: FittedBox(
+                      fit: BoxFit.contain,
+                      child: Text(
+                        '${player.life}',
+                        key: ValueKey('player-life-$number'),
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: 160,
+                          height: 1,
+                          letterSpacing: -3,
+                          fontWeight: FontWeight.w900,
+                          shadows: const [
+                            Shadow(color: Colors.black54, blurRadius: 6),
                           ],
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: _step(-1, ink, compact)),
-                    Expanded(child: _step(1, ink, compact)),
-                  ],
-                ),
-                IgnorePointer(
-                  child: Center(
-                    child: FractionallySizedBox(
-                      widthFactor: player.isEliminated ? .66 : .55,
-                      child: player.isEliminated
-                          ? MesaZeroLifeCue(
-                              seat: number,
-                              life: player.life,
-                              match: match,
-                              lostToCommander: player.lostToCommander,
-                            )
-                          : Semantics(
-                              label: 'Vida do jogador $number: ${player.life}',
-                              excludeSemantics: true,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  '${player.life}',
-                                  key: ValueKey('player-life-$number'),
-                                  style: TextStyle(
-                                    color: ink,
-                                    fontSize: 150,
-                                    height: 1,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                              ),
-                            ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(
-            height: markerHeight,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _marker(
-                    id: 'poison',
-                    label: 'Veneno',
-                    tooltip: 'Veneno do jogador $number',
-                    value: player.poison,
-                    ink: ink,
-                    open: openPoison,
-                  ),
-                ),
-                Expanded(
-                  child: _marker(
-                    id: 'commander',
-                    label: bounds.maxWidth < 160 ? 'Cmd.' : 'Comandante',
-                    tooltip: 'Dano de comandante recebido pelo jogador $number',
-                    value: highest,
-                    valueLabel: '$highest de uma mesma origem',
-                    ink: ink,
-                    open: openCommander,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
-    },
-  );
-
-  Widget _lifeStage(
-    BuildContext context,
-    BoxConstraints bounds,
-    Color ink,
-    int highest,
-  ) {
-    final edgeHeight = math.min(44.0, bounds.maxHeight * .24);
-    final compact = bounds.maxWidth < 190 || bounds.maxHeight < 150;
-    final markerWidth = math.min(
-      math.max(0.0, (bounds.maxWidth - 12) / 2),
-      math.min(104.0, math.max(44.0, bounds.maxWidth * .21)),
-    );
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: _step(-1, ink, compact)),
-            Expanded(child: _step(1, ink, compact)),
-          ],
         ),
-        IgnorePointer(
-          child: Center(
-            child: SizedBox(
-              width: bounds.maxWidth * (player.isEliminated ? .69 : .55),
-              height: bounds.maxHeight * (player.isEliminated ? .70 : .87),
-              child: player.isEliminated
-                  ? MesaZeroLifeCue(
-                      seat: number,
-                      life: player.life,
-                      match: match,
-                      lostToCommander: player.lostToCommander,
-                    )
-                  : Semantics(
-                      label: 'Vida do jogador $number: ${player.life}',
-                      excludeSemantics: true,
-                      child: FittedBox(
+      );
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Column(
+          children: [
+            if ((art ?? partnerArt) case final card?)
+              SizedBox(
+                height: creditHeight,
+                width: double.infinity,
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.surface,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: Text(
-                          '${player.life}',
-                          key: ValueKey('player-life-$number'),
+                          'Arte: ${card.artist}'
+                          '${art != null && partnerArt != null ? ' / ${partnerArt!.artist}' : ''}'
+                          ' · ©Wizards',
                           style: TextStyle(
-                            color: ink,
-                            fontSize: 160,
-                            height: 1,
-                            letterSpacing: -6,
-                            fontWeight: FontWeight.w900,
+                            fontSize: 10,
+                            height: 1.2,
+                            color: Theme.of(context).colorScheme.onSurface,
                           ),
                         ),
                       ),
                     ),
-            ),
-          ),
-        ),
-        if (name case final label?)
-          Positioned(
-            top: art != null || partnerArt != null
-                ? MediaQuery.textScalerOf(context).scale(10) * 1.2 + 5
-                : 3,
-            left: bounds.maxWidth * .23,
-            right: bounds.maxWidth * .23,
-            child: IgnorePointer(
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: ink,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            SizedBox(
+              height: header,
+              width: double.infinity,
+              child: draggableName(
+                InkWell(
+                  key: ValueKey('player-details-$number'),
+                  onTap: openDetails,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          name ?? 'Jogador $number',
+                          maxLines: 1,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(
+                                color: ink,
+                                fontSize: compact ? 14 : 24,
+                                fontWeight: FontWeight.w800,
+                              ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        Positioned(
-          left: 6,
-          right: 6,
-          bottom: 3,
-          height: edgeHeight,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: markerWidth,
-                child: _marker(
-                  id: 'poison',
-                  label: 'Veneno',
-                  tooltip: 'Veneno do jogador $number',
-                  value: player.poison,
-                  ink: ink,
-                  open: openPoison,
+            Expanded(
+              child: narrow
+                  ? Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: _step(-1, ink, compact, edge: true),
+                            ),
+                            Expanded(child: _step(1, ink, compact, edge: true)),
+                          ],
+                        ),
+                        Center(
+                          child: FractionallySizedBox(
+                            widthFactor: player.isEliminated ? .69 : .55,
+                            heightFactor: 1,
+                            child: life,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width: sideWidth,
+                          child: _step(-1, ink, compact),
+                        ),
+                        Expanded(child: life),
+                        SizedBox(
+                          width: sideWidth,
+                          child: _step(1, ink, compact),
+                        ),
+                      ],
+                    ),
+            ),
+            SizedBox(
+              height: marker,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 250),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: _marker(
+                          id: 'poison',
+                          label: 'Veneno',
+                          tooltip: 'Veneno do jogador $number',
+                          value: player.poison,
+                          open: openPoison,
+                        ),
+                      ),
+                      Expanded(
+                        child: _marker(
+                          id: 'commander',
+                          label: (fullTable ? compact : bounds.maxWidth < 160)
+                              ? 'Cmd.'
+                              : 'Comandante',
+                          tooltip:
+                              'Dano de comandante recebido pelo jogador $number',
+                          value: highest,
+                          valueLabel: '$highest de uma mesma origem',
+                          open: openCommander,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const Spacer(),
-              SizedBox(
-                width: markerWidth,
-                child: _marker(
-                  id: 'commander',
-                  label: compact ? 'Cmd.' : 'Comandante',
-                  tooltip: 'Dano de comandante recebido pelo jogador $number',
-                  value: highest,
-                  valueLabel: '$highest de uma mesma origem',
-                  ink: ink,
-                  open: openCommander,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
-      ],
-    );
-  }
+      );
+    },
+  );
 
   Widget _marker({
     required String id,
     required String label,
     required String tooltip,
     required int value,
-    required Color ink,
     required VoidCallback open,
     String? valueLabel,
   }) => Padding(
@@ -2894,8 +2857,11 @@ class _Seat extends StatelessWidget {
         onTap: open,
         excludeSemantics: true,
         child: Material(
-          color: ink.withValues(alpha: .11),
-          borderRadius: BorderRadius.circular(10),
+          color:
+              id == 'commander' && value >= 21 || id == 'poison' && value >= 10
+              ? const Color(0xff8b263d)
+              : const Color(0xff80516f),
+          borderRadius: BorderRadius.circular(18),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             key: ValueKey('player-$id-$number'),
@@ -2907,9 +2873,9 @@ class _Seat extends StatelessWidget {
                   fit: BoxFit.scaleDown,
                   child: Text(
                     '$label $value',
-                    style: TextStyle(
-                      color: ink,
-                      fontSize: 12,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -2922,7 +2888,7 @@ class _Seat extends StatelessWidget {
     ),
   );
 
-  Widget _step(int delta, Color color, bool compact) {
+  Widget _step(int delta, Color color, bool compact, {bool edge = false}) {
     final increase = delta > 0;
     final action = increase ? 'Somar' : 'Tirar';
     void tap() => change(delta);
@@ -2944,56 +2910,70 @@ class _Seat extends StatelessWidget {
           onLongPressEnd: (_) => stopHold(delta),
           onLongPressCancel: () => stopHold(delta),
           excludeFromSemantics: true,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Align(
-                alignment: Alignment(increase ? .85 : -.85, 0),
-                child: FractionallySizedBox(
-                  widthFactor: .47,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Icon(
-                      increase ? Icons.add_rounded : Icons.remove_rounded,
-                      size: fullTable
-                          ? (compact ? 22 : 30)
-                          : (compact ? 29 : 45),
-                      color: fullTable ? color.withValues(alpha: .74) : color,
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final size = math.min(
+                compact ? 46.0 : 62.0,
+                math.min(
+                  edge ? bounds.maxWidth * .64 : bounds.maxWidth,
+                  bounds.maxHeight,
+                ),
+              );
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Align(
+                    alignment: edge
+                        ? Alignment(increase ? .9 : -.9, 0)
+                        : Alignment.center,
+                    child: Material(
+                      color: const Color(0xff84445f),
+                      elevation: 1,
+                      borderRadius: BorderRadius.circular(14),
+                      child: SizedBox.square(
+                        dimension: size,
+                        child: Icon(
+                          increase ? Icons.add_rounded : Icons.remove_rounded,
+                          color: Colors.white,
+                          size: size * .66,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-              if (lifeStreak case final streak? when (streak > 0) == increase)
-                IgnorePointer(
-                  child: Align(
-                    alignment: Alignment(increase ? .85 : -.85, -.68),
-                    child: FractionallySizedBox(
-                      widthFactor: .65,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Semantics(
-                          liveRegion: true,
-                          label:
-                              'Jogador $number: ajuste de vida ${streak > 0 ? '+' : '−'}${streak.abs()}',
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: color,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
+                  if (lifeStreak case final streak?
+                      when (streak > 0) == increase)
+                    IgnorePointer(
+                      child: Align(
+                        alignment: Alignment(
+                          edge ? (increase ? .85 : -.85) : 0,
+                          -.68,
+                        ),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Semantics(
+                            liveRegion: true,
+                            label:
+                                'Jogador $number: ajuste de vida ${streak > 0 ? '+' : '−'}${streak.abs()}',
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: color,
+                                borderRadius: BorderRadius.circular(12),
                               ),
-                              child: Text(
-                                '${streak > 0 ? '+' : '−'}${streak.abs()}',
-                                key: ValueKey('player-life-streak-$number'),
-                                style: TextStyle(
-                                  color: color.computeLuminance() > .179
-                                      ? const Color(0xff000000)
-                                      : const Color(0xffffffff),
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: compact ? 14 : 19,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  '${streak > 0 ? '+' : '−'}${streak.abs()}',
+                                  key: ValueKey('player-life-streak-$number'),
+                                  style: TextStyle(
+                                    color: color.computeLuminance() > .179
+                                        ? const Color(0xff000000)
+                                        : const Color(0xffffffff),
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: compact ? 13 : 17,
+                                  ),
                                 ),
                               ),
                             ),
@@ -3001,9 +2981,9 @@ class _Seat extends StatelessWidget {
                         ),
                       ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ),

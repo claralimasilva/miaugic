@@ -1485,10 +1485,20 @@ class MesaArtBackdrop extends StatelessWidget {
                           )
                         else
                           primary ?? secondary!,
-                        ColoredBox(
-                          color: extraDim
-                              ? const Color(0xea000000)
-                              : const Color(0xb8000000),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: extraDim
+                                  ? const [Color(0xea000000), Color(0xea000000)]
+                                  : const [
+                                      Color(0xb3000000),
+                                      Color(0x80000000),
+                                      Color(0xb3000000),
+                                    ],
+                            ),
+                          ),
                         ),
                       ],
                     ),

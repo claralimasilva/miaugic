@@ -22,7 +22,8 @@ jobs:
            github.head_ref == 'feat/miaugic-regras-unificadas' ||
            github.head_ref == 'fix/rules-inline-language' ||
            github.head_ref == 'feat/miaugic-download-privado' ||
-           github.head_ref == 'feat/miaugic-apks-por-processador')))
+           github.head_ref == 'feat/miaugic-apks-por-processador' ||
+           github.head_ref == 'feat/mesao-preview-visual')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -41,21 +42,31 @@ jobs:
       - name: Set isolated preview identifier
         run: |
           set -euo pipefail
+          preview_package=com.clara.miaugic.preview
+          preview_label='Miaugic Teste'
+          if [[ "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}" == 'feat/mesao-preview-visual' ]]; then
+            preview_package=com.clara.miaugic.mesaopreview
+            preview_label='Miaugic Mesão Prévia'
+          fi
+          export preview_package
+          echo "PREVIEW_PACKAGE=$preview_package" >> "$GITHUB_ENV"
           python3 - <<'PY'
+          import os
           from pathlib import Path
           import re
           path = Path("android/app/build.gradle.kts")
           source = path.read_text()
           modified, count = re.subn(
               r'(?m)^([ \t]*applicationId[ \t]*=[ \t]*)"com\.clara\.miaugic(?:\.privatebeta)?"([ \t]*)$',
-              r'\1"com.clara.miaugic.preview"\2',
+              lambda m: m.group(1) + '"' + os.environ['preview_package'] + '"' + m.group(2),
               source,
           )
           if count != 1:
               raise SystemExit("Pacote-base inesperado; não gerar APK de teste")
           path.write_text(modified)
           PY
-          sed -i 's/android:label="Miaugic"/android:label="Miaugic Teste"/' android/app/src/main/AndroidManifest.xml
+          sed -i "s/android:label=\"Miaugic\"/android:label=\"$preview_label\"/" android/app/src/main/AndroidManifest.xml
+          grep -F "android:label=\"$preview_label\"" android/app/src/main/AndroidManifest.xml
       - name: Build a private ARM64 test APK
         run: |
           set -euo pipefail
@@ -68,7 +79,7 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk preview-apk/Miaugic-Android-teste.apk
           tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$tools/apksigner" verify --print-certs preview-apk/Miaugic-Android-teste.apk
-          "$tools/aapt" dump badging preview-apk/Miaugic-Android-teste.apk | grep -m 1 -F "name='com.clara.miaugic.preview'"
+          "$tools/aapt" dump badging preview-apk/Miaugic-Android-teste.apk | grep -m 1 -F "name='$PREVIEW_PACKAGE'"
           (cd preview-apk && sha256sum Miaugic-Android-teste.apk > Miaugic-Android-teste.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
