@@ -155,6 +155,7 @@ MesaBackupMerge mergeMesaResultsBackup(
         playerDeckChoices: result.playerDeckChoices,
         deckCorrected: result.deckCorrected,
         winnerSeat: result.winnerSeat,
+        startingSeat: result.startingSeat,
         session: result.session,
       ),
     );

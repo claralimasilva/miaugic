@@ -14,6 +14,7 @@ import 'deck_library.dart';
 import 'mesa_card_art.dart';
 import 'mesa_commander_sources.dart';
 import 'mesa_dice.dart';
+import 'mesa_opening.dart';
 import 'mesa_groups.dart';
 import 'mesa_history.dart';
 import 'mesa_zero_life.dart';
@@ -56,6 +57,7 @@ class MiaugicMesaPage extends StatefulWidget {
     this.fullTable = false,
     this.resultsInParent = false,
     this.artSearch,
+    this.openingRandom,
     this.onEnterFullTable,
     this.onExitFullTable,
   });
@@ -64,6 +66,7 @@ class MiaugicMesaPage extends StatefulWidget {
   final bool fullTable;
   final bool resultsInParent;
   final MesaArtSearch? artSearch;
+  final math.Random? openingRandom;
   final VoidCallback? onEnterFullTable;
   final VoidCallback? onExitFullTable;
 
@@ -205,6 +208,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   DateTime? _sessionStartedAt;
   final _sessionEliminations = <int>[];
   bool _sessionSetupOpen = false;
+  int? _startingSeat;
+  bool _openingPending = false;
+  bool _openingRolling = false;
+  List<Map<int, int>> _openingRounds = const [];
+  int _openingRound = 0;
+  Timer? _openingTimer;
+
+  Map<int, int> get _openingScores => _openingRounds[_openingRound];
 
   bool get _sessionActive => _sessionStartedAt != null && !_matchFinished;
   bool get _trackLiveHistory => !_sessionManaged || _sessionActive;
@@ -261,6 +272,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
 
   @override
   void dispose() {
+    _openingTimer?.cancel();
     _cloud?.close();
     _lifecycle.dispose();
     _clearLifeStreaks();
@@ -340,6 +352,41 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         if (data['sessionStartedAt'] case final String started) {
           if (!_matchFinished) {
             _sessionStartedAt = DateTime.tryParse(started)?.toUtc();
+          }
+        }
+        if (!_matchFinished && _sessionManaged) {
+          final starter = data['startingSeat'];
+          if (starter is int &&
+              starter >= 0 &&
+              starter < table.players.length) {
+            _startingSeat = starter;
+          }
+          final opening = data['openingScores'];
+          if (!_sessionActive &&
+              _startingSeat != null &&
+              opening is Map &&
+              data['openingPending'] == true) {
+            final scores = <int, int>{};
+            for (final entry in opening.entries) {
+              final seat = int.tryParse(entry.key.toString());
+              final value = entry.value;
+              if (seat != null &&
+                  seat >= 0 &&
+                  seat < table.players.length &&
+                  value is int &&
+                  value >= 1 &&
+                  value <= 20) {
+                scores[seat] = value;
+              }
+            }
+            final high = scores[_startingSeat];
+            if (high != null &&
+                scores.entries.every(
+                  (entry) => entry.key == _startingSeat || entry.value < high,
+                )) {
+              _openingRounds = [scores];
+              _openingPending = true;
+            }
           }
         }
         if (_sessionActive && data['eliminatedSeats'] is List) {
@@ -483,6 +530,15 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     'playerNames': _playerNames,
     'matchFinished': completion != null || _matchFinished,
     if (_sessionManaged) 'sessionManaged': true,
+    if (completion == null && !_matchFinished && _startingSeat != null)
+      'startingSeat': _startingSeat,
+    if (completion == null && _openingPending) ...{
+      'openingPending': true,
+      'openingScores': {
+        for (final entry in _openingRounds.last.entries)
+          entry.key.toString(): entry.value,
+      },
+    },
     if (completion == null && _sessionActive)
       'sessionStartedAt': _sessionStartedAt!.toUtc().toIso8601String(),
     if (completion == null && _sessionActive)
@@ -760,7 +816,9 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
   }
 
   Future<void> _startSession() async {
-    if (!_ready || _sessionActive || _sessionSetupOpen) return;
+    if (!_ready || _sessionActive || _sessionSetupOpen || _openingPending) {
+      return;
+    }
     _sessionSetupOpen = true;
     MesaSessionSetup? setup;
     try {
@@ -781,7 +839,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       _sessionSetupOpen = false;
     }
     final selected = setup;
-    if (!mounted || selected == null || _sessionActive) return;
+    if (!mounted || selected == null || _sessionActive || _openingPending) {
+      return;
+    }
+    final draw = MesaOpeningDraw(
+      selected.seats,
+      widget.openingRandom ?? math.Random(),
+    );
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
     setState(() {
       _clearLifeStreaks();
       _artToolsSeat = null;
@@ -793,7 +858,14 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       _layoutId = mesaLayoutFor(selected.seats, _layoutId).id;
       _matchFinished = false;
       _sessionManaged = true;
-      _sessionStartedAt = DateTime.now().toUtc();
+      _sessionStartedAt = null;
+      _startingSeat = draw.winner;
+      _openingPending = true;
+      _openingRounds = draw.rounds;
+      _openingRound = reducedMotion ? draw.rounds.length - 1 : 0;
+      _openingRolling = !reducedMotion;
+      _commanderTarget = null;
+      _commanderMatch = null;
       _sessionEliminations.clear();
       _history.clear();
       _undo.clear();
@@ -811,6 +883,41 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       _partnerSeats
         ..clear()
         ..addAll(selected.partnerSeats);
+    });
+    _persist();
+    if (_openingRolling) _animateOpeningRound();
+  }
+
+  void _animateOpeningRound() {
+    _openingTimer?.cancel();
+    _openingTimer = Timer(const Duration(milliseconds: 800), () {
+      if (!mounted || !_openingPending) return;
+      setState(() => _openingRolling = false);
+      if (_openingRound < _openingRounds.length - 1) {
+        _openingTimer = Timer(const Duration(milliseconds: 1000), () {
+          if (!mounted || !_openingPending) return;
+          setState(() {
+            _openingRound++;
+            _openingRolling = true;
+          });
+          _animateOpeningRound();
+        });
+      }
+    });
+  }
+
+  bool get _openingComplete =>
+      _openingPending &&
+      !_openingRolling &&
+      _openingRound == _openingRounds.length - 1;
+
+  void _beginRolledSession() {
+    if (!_openingComplete) return;
+    setState(() {
+      _openingPending = false;
+      _openingRounds = const [];
+      _openingRound = 0;
+      _sessionStartedAt = DateTime.now().toUtc();
     });
     _persist();
   }
@@ -947,6 +1054,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         for (var seat = 0; seat < names.length; seat++) _activeDecks[seat],
       ],
       winnerSeat: winner,
+      startingSeat: _startingSeat,
       session: startedAt == null
           ? null
           : MesaSessionReport.capture(
@@ -1011,6 +1119,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
           ..addAll(recent);
         _matchFinished = true;
         _sessionStartedAt = null;
+        _startingSeat = null;
         _sessionEliminations.clear();
         _storageError = false;
       });
@@ -1512,6 +1621,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
       _matchFinished = false;
       _sessionManaged = false;
       _sessionStartedAt = null;
+      _startingSeat = null;
       _sessionEliminations.clear();
       _history.clear();
       _undo.clear();
@@ -1588,6 +1698,7 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
         _matchFinished = false;
         _sessionManaged = false;
         _sessionStartedAt = null;
+        _startingSeat = null;
         _sessionEliminations.clear();
         _history.clear();
         _undo.clear();
@@ -1869,70 +1980,150 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     });
   }
 
-  Widget _seat(int index, int automaticTurns) => DragTarget<int>(
-    key: ValueKey('mesa-player-drop-${index + 1}'),
-    onWillAcceptWithDetails: (details) =>
-        details.data != index &&
-        details.data >= 0 &&
-        details.data < _table.players.length,
-    onAcceptWithDetails: (details) => _swapPlayers(details.data, index),
-    builder: (context, candidate, rejected) => Stack(
-      fit: StackFit.expand,
-      children: [
-        _orientedSeat(index, automaticTurns),
-        if (_commanderMatch != _matchId ||
-            _commanderTarget == null ||
-            _commanderTarget! >= _table.players.length)
-          Align(
-            alignment: switch ((_facing.turns ?? automaticTurns) % 4) {
-              1 => Alignment.bottomRight,
-              2 => Alignment.bottomLeft,
-              3 => Alignment.topLeft,
-              _ => Alignment.topRight,
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: LongPressDraggable<int>(
-                key: ValueKey('mesa-player-drag-${index + 1}'),
-                data: index,
-                dragAnchorStrategy: pointerDragAnchorStrategy,
-                feedback: _floatingPlayerFeedback(
-                  index,
-                  context,
-                  above: {1, 2}.contains((_facing.turns ?? automaticTurns) % 4),
-                ),
-                child: Tooltip(
-                  // A long-press tooltip would compete with LongPressDraggable.
-                  triggerMode: TooltipTriggerMode.manual,
-                  message: 'Segure e arraste para mover ${_displayName(index)}',
-                  child: Material(
-                    color: Theme.of(context).colorScheme.surface,
-                    shape: const CircleBorder(),
-                    child: const SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: Icon(Icons.drag_indicator, size: 18),
+  Widget _seat(int index, int automaticTurns) => _openingPending
+      ? _openingSeat(index, automaticTurns)
+      : DragTarget<int>(
+          key: ValueKey('mesa-player-drop-${index + 1}'),
+          onWillAcceptWithDetails: (details) =>
+              details.data != index &&
+              details.data >= 0 &&
+              details.data < _table.players.length,
+          onAcceptWithDetails: (details) => _swapPlayers(details.data, index),
+          builder: (context, candidate, rejected) => Stack(
+            fit: StackFit.expand,
+            children: [
+              _orientedSeat(index, automaticTurns),
+              if (_commanderMatch != _matchId ||
+                  _commanderTarget == null ||
+                  _commanderTarget! >= _table.players.length)
+                Align(
+                  alignment: switch ((_facing.turns ?? automaticTurns) % 4) {
+                    1 => Alignment.bottomRight,
+                    2 => Alignment.bottomLeft,
+                    3 => Alignment.topLeft,
+                    _ => Alignment.topRight,
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: LongPressDraggable<int>(
+                      key: ValueKey('mesa-player-drag-${index + 1}'),
+                      data: index,
+                      dragAnchorStrategy: pointerDragAnchorStrategy,
+                      feedback: _floatingPlayerFeedback(
+                        index,
+                        context,
+                        above: {
+                          1,
+                          2,
+                        }.contains((_facing.turns ?? automaticTurns) % 4),
+                      ),
+                      child: Tooltip(
+                        // A long-press tooltip would compete with LongPressDraggable.
+                        triggerMode: TooltipTriggerMode.manual,
+                        message:
+                            'Segure e arraste para mover ${_displayName(index)}',
+                        child: Material(
+                          color: Theme.of(context).colorScheme.surface,
+                          shape: const CircleBorder(),
+                          child: const SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: Icon(Icons.drag_indicator, size: 18),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
+              if (candidate.isNotEmpty)
+                IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.primary,
+                        width: 3,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
-        if (candidate.isNotEmpty)
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.primary,
-                  width: 3,
+        );
+
+  Widget _openingSeat(int index, int automaticTurns) {
+    final winner = _openingComplete && _startingSeat == index;
+    final score = _openingScores[index];
+    final eligible = score != null;
+    final rolling = _openingRolling && eligible;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glow = Colors.amberAccent;
+    return RotatedBox(
+      key: ValueKey('seat-orientation-${index + 1}'),
+      quarterTurns: _facing.turns ?? automaticTurns,
+      child: Semantics(
+        button: _openingComplete,
+        label:
+            '${_displayName(index)}, '
+            '${rolling ? 'rolando D20' : score ?? 'fora do desempate'}'
+            '${winner ? ', começa a partida' : ''}',
+        child: DecoratedBox(
+          key: ValueKey('mesa-opening-seat-${index + 1}'),
+          decoration: BoxDecoration(
+            color: Color.alphaBlend(
+              _seats[index].withValues(alpha: .24),
+              colors.surface,
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: winner ? Border.all(color: glow, width: 3) : null,
+            boxShadow: winner
+                ? [
+                    BoxShadow(
+                      color: glow.withValues(alpha: .65),
+                      blurRadius: 16,
+                    ),
+                  ]
+                : const [],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _displayName(index),
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    if (eligible)
+                      MesaOpeningDie(
+                        key: ValueKey('opening-d20-$index-$_openingRound'),
+                        value: score,
+                        rolling: rolling,
+                      )
+                    else
+                      const Text('Fora do desempate'),
+                    if (winner)
+                      const Text(
+                        'COMEÇA!',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    if (_openingComplete)
+                      const Text('Toque para iniciar')
+                    else if (!_openingRolling && eligible)
+                      const Text('Desempate'),
+                  ],
                 ),
               ),
             ),
           ),
-      ],
-    ),
-  );
+        ),
+      ),
+    );
+  }
 
   Widget _floatingPlayerFeedback(
     int index,
@@ -2352,7 +2543,17 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     return ColoredBox(
       color: theme.colorScheme.surface,
       child: SafeArea(
-        child: widget.fullTable
+        child: _openingPending
+            ? GestureDetector(
+                key: const ValueKey('mesa-opening-board'),
+                behavior: HitTestBehavior.opaque,
+                onTap: _openingComplete ? _beginRolledSession : null,
+                child: Padding(
+                  padding: const EdgeInsets.all(5),
+                  child: _board(across, count, 5),
+                ),
+              )
+            : widget.fullTable
             ? (_ready
                   ? _fullTable(across, count)
                   : const Center(child: CircularProgressIndicator()))
@@ -3494,6 +3695,7 @@ class _ResultsSheet extends StatelessWidget {
                 if (entry.winnerSeat case final winnerSeat?)
                   if (entry.playerDeckChoices[winnerSeat] case final choice?)
                     'Deck: ${choice.label}',
+                if (entry.startingName case final starter?) 'Começou: $starter',
                 'Jogadores: ${entry.playerNames.join(', ')}',
                 if (entry.session case final report?)
                   'Duração: ${mesaSessionTime(report.duration)}',

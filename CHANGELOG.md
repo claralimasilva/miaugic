@@ -2,6 +2,8 @@
 
 ## Próxima versão
 
+- **Mesão:** ao preparar uma partida, cada jogador rola um D20 no próprio quadro. O maior resultado decide quem começa, com desempate automático. O relógio começa ao tocar na mesa, e os resultados guardam quem começou e quem venceu.
+
 - **Cartas:** abra **Preços no MYP Cards** em um popup separado, com o widget oficial e o link para a edição no MYP. Para uma edição ainda não identificada, cole o link do produto. **Ver na LigaMagic** continua independente.
 
 - **Cartas:** nomes exatos em português, como **Raio**, aparecem nas sugestões. Os resultados mostram uma miniatura à esquerda; toque nela para ampliar a carta.

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import 'package:miaugic/mesa_card_art.dart';
 import 'package:miaugic/mesa_recent_uses.dart';
 import 'package:miaugic/mesa_history.dart';
 import 'package:miaugic/mesa_page.dart';
+import 'package:miaugic/mesa_opening.dart';
 import 'package:miaugic/mesa_results.dart';
 import 'package:miaugic/mesa_results_backup.dart';
 import 'package:miaugic/mesa_session_record.dart';
@@ -22,7 +24,51 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
+class _SequenceRandom implements math.Random {
+  _SequenceRandom(this.values);
+  final List<int> values;
+  int index = 0;
+  @override
+  int nextInt(int max) => values[index++] - 1;
+  @override
+  bool nextBool() => throw UnimplementedError();
+  @override
+  double nextDouble() => throw UnimplementedError();
+}
+
 void main() {
+  test('opening D20 re-rolls only tied highest logical seats', () {
+    final random = _SequenceRandom([20, 15, 20, 19, 1, 6]);
+    final draw = MesaOpeningDraw(4, random);
+    expect(draw.rounds, [
+      {0: 20, 1: 15, 2: 20, 3: 19},
+      {0: 1, 2: 6},
+    ]);
+    expect(draw.winner, 2);
+    expect(random.index, 6);
+  });
+
+  test('starter survives result corrections and backup round trip', () {
+    final result = MesaMatchResult(
+      id: 'mesa-1',
+      playedAt: DateTime.utc(2026),
+      playerNames: ['Clara', 'Pedro'],
+      winnerSeat: 0,
+      startingSeat: 1,
+    );
+    final corrected = result.correctDecks({0: (commander: 'Gisa', deck: null)});
+    final exported = MesaMatchResults()..record(corrected);
+    final restored = decodeMesaResultsBackup(
+      utf8.encode(encodeMesaResultsBackup(exported)),
+    );
+    final imported = MesaMatchResults();
+    mergeMesaResultsBackup(imported, restored);
+    expect(imported.newestFirst.single.startingName, 'Pedro');
+    expect(imported.newestFirst.single.winnerName, 'Clara');
+    final legacy = result.toJson()..remove('startingSeat');
+    expect(MesaMatchResult.tryFromJson(legacy)!.startingSeat, isNull);
+  });
+
   test('comeback replaces the previous elimination, including undo', () {
     final eliminated = <int>[];
     updateMesaSessionEliminations(eliminated, [1, 1, 1, 1], [1, 0, 1, 1]);
@@ -213,7 +259,12 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: MiaugicMesaPage(onOpenRules: () {})),
+        home: Scaffold(
+          body: MiaugicMesaPage(
+            onOpenRules: () {},
+            openingRandom: _SequenceRandom([1, 20, 20, 7, 12, 3]),
+          ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -223,6 +274,21 @@ void main() {
       'Clara',
     );
     await _tap(tester, find.text('Começar agora'));
+    expect(find.bySemanticsLabel('Tempo de partida'), findsNothing);
+    expect(find.byKey(const ValueKey('mesa-opening-board')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mesa-opening-seat-4')), findsOneWidget);
+    // Tie reroll: two contenders only, and all scoring is still blocked.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('COMEÇA!'), findsOneWidget);
+    expect(find.text('Fora do desempate'), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('player-minus-1')), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    final waiting = jsonDecode(prefs.getString(_prefsKey)!) as Map;
+    expect(waiting['startingSeat'], 1);
+    expect(waiting['sessionStartedAt'], isNull);
+    await _tap(tester, find.byKey(const ValueKey('mesa-opening-seat-2')));
     expect(find.bySemanticsLabel('Tempo de partida'), findsOneWidget);
     for (final seat in [4, 3, 2]) {
       await _tap(tester, find.byKey(ValueKey('player-minus-$seat')));
@@ -233,9 +299,55 @@ void main() {
     await _tap(tester, find.byTooltip('Resultados das partidas'));
     await _tap(tester, find.text('Clara ganhou'));
     expect(find.text('Relatório da partida'), findsOneWidget);
+    expect(find.text('Começou: Jogador 2'), findsOneWidget);
     expect(find.text('1º · Clara'), findsOneWidget);
     expect(find.text('2º · Jogador 2'), findsOneWidget);
     expect(find.text('3º · Jogador 3'), findsOneWidget);
     expect(find.text('4º · Jogador 4'), findsOneWidget);
+  });
+  testWidgets('opening result survives restart; timer starts only on touch', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(880, 390);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({
+      _prefsKey: jsonEncode({
+        'table': {
+          'startingLife': 40,
+          'players': [
+            for (var i = 0; i < 6; i++)
+              {'life': 40, 'poison': 0, 'damage': <String, int>{}},
+          ],
+        },
+        'sessionManaged': true,
+        'openingPending': true,
+        'startingSeat': 4,
+        'openingScores': {'0': 3, '4': 19},
+      }),
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MiaugicMesaPage(fullTable: true, onOpenRules: () {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('COMEÇA!'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mesa-opening-seat-6')), findsOneWidget);
+    expect(find.byKey(const ValueKey('player-plus-5')), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    final before = jsonDecode(prefs.getString(_prefsKey)!) as Map;
+    expect(before['sessionStartedAt'], isNull);
+    // Tap a different seat: the chosen first player does not change.
+    await _tap(tester, find.byKey(const ValueKey('mesa-opening-seat-1')));
+    expect(find.byKey(const ValueKey('mesa-opening-board')), findsNothing);
+    final after = jsonDecode(prefs.getString(_prefsKey)!) as Map;
+    expect(after['sessionStartedAt'], isA<String>());
+    expect(after['startingSeat'], 4);
+    expect(after['openingPending'], isNull);
+    expect(tester.takeException(), isNull);
   });
 }

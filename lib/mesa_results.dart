@@ -50,6 +50,7 @@ class MesaMatchResult {
     required DateTime playedAt,
     required List<String?> playerNames,
     required this.winnerSeat,
+    this.startingSeat,
     List<String?>? playerDecks,
     List<MesaResultDeckChoice?>? playerDeckChoices,
     this.deckCorrected = false,
@@ -91,6 +92,14 @@ class MesaMatchResult {
         playerNames.length,
         'playerNames',
         'Expected 2–6 players',
+      );
+    }
+    final starter = startingSeat;
+    if (starter != null && (starter < 0 || starter >= playerNames.length)) {
+      throw ArgumentError.value(
+        starter,
+        'startingSeat',
+        'Starter must be a participant',
       );
     }
     final winner = winnerSeat;
@@ -146,6 +155,7 @@ class MesaMatchResult {
       playedAt: playedAt,
       playerNames: playerNames,
       winnerSeat: winnerSeat,
+      startingSeat: startingSeat,
       playerDecks: commanders,
       playerDeckChoices: choices,
       deckCorrected: true,
@@ -156,6 +166,11 @@ class MesaMatchResult {
 
   /// Zero-based. Null is an explicitly recorded draw.
   final int? winnerSeat;
+
+  /// Null for historical matches without a recorded opening roll.
+  final int? startingSeat;
+  String? get startingName =>
+      startingSeat == null ? null : playerNames[startingSeat!];
 
   final MesaSessionReport? session;
 
@@ -185,6 +200,7 @@ class MesaMatchResult {
     if (deckCorrected) 'deckCorrected': true,
     if (backupOriginId != null) 'backupOriginId': backupOriginId,
     'winnerSeat': winnerSeat,
+    if (startingSeat != null) 'startingSeat': startingSeat,
     if (session case final report?) 'session': report.toJson(),
   };
 
@@ -198,6 +214,7 @@ class MesaMatchResult {
     final playedAt = DateTime.tryParse(raw['playedAt'] as String);
     final names = raw['playerNames'];
     final winner = raw['winnerSeat'];
+    final starter = raw['startingSeat'];
     final decks = raw['playerDecks'];
     final choices = raw['playerDeckChoices'];
     if (playedAt == null ||
@@ -215,6 +232,9 @@ class MesaMatchResult {
         playedAt: playedAt,
         playerNames: names.cast<String?>(),
         winnerSeat: winnerIndex,
+        startingSeat: starter is int && starter >= 0 && starter < names.length
+            ? starter
+            : null,
         session: MesaSessionReport.tryFromJson(
           raw['session'],
           seats: names.length,
@@ -272,6 +292,7 @@ class MesaMatchResults {
                 corrected.backupOriginId != null)) ||
         corrected.playedAt != expected.playedAt ||
         corrected.winnerSeat != expected.winnerSeat ||
+        corrected.startingSeat != expected.startingSeat ||
         !identical(corrected.session, expected.session) ||
         corrected.playerNames.length != expected.playerNames.length ||
         corrected.playerNames.indexed.any(
