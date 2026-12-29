@@ -228,6 +228,10 @@ class _MiaugicHomeState extends State<_MiaugicHome> {
         if (fullTable) {
           _setMesaOrientation(_MesaOrientation.normal);
         } else if (_tab != _mesaTab) {
+          if (_tab == _decksTab &&
+              (_decks.currentState?.backToDeckList() ?? false)) {
+            return;
+          }
           _select(_mesaTab);
         }
       },

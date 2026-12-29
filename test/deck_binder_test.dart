@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -11,24 +12,32 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 String _id(int n) => 'ab000000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
 
-MesaCardArt _card(int printing, {int oracle = 10, bool known = true}) =>
-    MesaCardArt.fromJson({
-      'name': 'Carta $oracle',
-      'artist': 'Arte sintética',
-      'image':
-          'https://cards.scryfall.io/art_crop/front/a/b/${_id(printing)}.jpg',
-      'source': 'https://scryfall.com/card/syn/$printing/teste',
-      'editionName': 'Edição $printing',
-      if (known) 'oracleId': _id(oracle),
-      'typeLine': 'Creature — Cat',
-      'oracleMetadata': {'oracle_text': 'Flying'},
-      'analysisMetadata': {
-        'cmc': 2,
-        'colors': ['B'],
-        'color_identity': ['B'],
-      },
-      'tokenReferences': [],
-    })!;
+MesaCardArt _card(
+  int printing, {
+  int oracle = 10,
+  bool known = true,
+  bool partner = false,
+}) => MesaCardArt.fromJson({
+  'name': 'Carta $oracle',
+  'artist': 'Arte sintética',
+  'image': 'https://cards.scryfall.io/art_crop/front/a/b/${_id(printing)}.jpg',
+  'source': 'https://scryfall.com/card/syn/$printing/teste',
+  'editionName': 'Edição $printing',
+  if (known) 'oracleId': _id(oracle),
+  'typeLine': partner ? 'Legendary Creature — Cat' : 'Creature — Cat',
+  'oracleMetadata': {'oracle_text': partner ? 'Partner' : 'Flying'},
+  if (partner)
+    'commanderFacts': {
+      'paperLegal': true,
+      'keywords': ['Partner'],
+    },
+  'analysisMetadata': {
+    'cmc': 2,
+    'colors': ['B'],
+    'color_identity': ['B'],
+  },
+  'tokenReferences': [],
+})!;
 
 class _Memory implements DeckStorage {
   _Memory(this.raw);
@@ -307,6 +316,168 @@ void main() {
       1,
     );
   });
+
+  testWidgets(
+    'long press on commander art reorders and preserves the library',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(320, 960);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final card = _card(1);
+      final alternate = _card(2);
+      final commander = DeckCard(
+        newDeckId(),
+        card,
+        1,
+        alternateArt: alternate,
+        owned: 1,
+        note: 'Manter esta edição',
+      );
+      final single = LocalDeck(
+        id: newDeckId(),
+        name: 'Um comandante',
+        commanderRowId: commander.id,
+        cards: [commander],
+      );
+      final firstPartner = _card(3, oracle: 11, partner: true);
+      final secondPartner = _card(4, oracle: 12, partner: true);
+      final partners = LocalDeck.create('Dois comandantes')
+          .changeCard(firstPartner, 1)
+          .changeCard(secondPartner, 1);
+      final paired = partners
+          .chooseCommander(partners.cards.first.id)
+          .choosePartner(partners.cards.last.id);
+      final empty = LocalDeck.create('Sem líder');
+      final initial = DeckLibraryState(decks: [single, paired, empty])
+          .setBinderQuantity(card, 2);
+      SharedPreferences.setMockInitialValues({
+        DeckLibrary.storageKey: DeckLibrary.encodeState(initial),
+      });
+
+      Future<void> openList() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(1.3)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: MiaugicDecksPage(
+                artPreviewBuilder: (art) =>
+                    ColoredBox(key: ValueKey(art.source), color: Colors.pink),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Finder tile(LocalDeck deck) =>
+          find.byKey(ValueKey('deck-card-${deck.id}'));
+      Finder preview(MesaCardArt art) => find.byKey(ValueKey(art.source));
+
+      await openList();
+      expect((await DeckLibrary.loadState()).decks.map((deck) => deck.id), [
+        single.id,
+        paired.id,
+        empty.id,
+      ]);
+      Future<void> reveal(LocalDeck deck) async {
+        await tester.scrollUntilVisible(
+          tile(deck),
+          120,
+          scrollable: find.descendant(
+            of: find.byType(ReorderableListView),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await reveal(empty);
+      final solo = tester.getRect(preview(alternate));
+      final first = tester.getRect(preview(firstPartner));
+      final second = tester.getRect(preview(secondPartner));
+      expect(preview(card), findsNothing);
+      expect(solo.height, greaterThan(solo.width));
+      expect(
+        solo.right,
+        lessThan(tester.getTopLeft(find.text(single.name)).dx),
+      );
+      expect(first.width, lessThan(solo.width));
+      expect(first.right, lessThan(second.left));
+      expect(find.text(empty.name), findsOneWidget);
+      expect(tile(empty), findsOneWidget);
+      final placeholder = find.descendant(
+        of: tile(empty),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.label == 'Sem comandante',
+        ),
+      );
+      expect(placeholder, findsOneWidget);
+      final placeholderSize = tester.getSize(placeholder);
+      expect(placeholderSize.width, closeTo(solo.width, .01));
+      expect(placeholderSize.height, closeTo(solo.height, .01));
+      expect(find.byIcon(Icons.drag_handle), findsNothing);
+
+      await tester.tapAt(solo.center);
+      await tester.pumpAndSettle();
+      expect(find.text('Adicionar carta'), findsOneWidget);
+      await tester.tap(find.text('Meus decks'));
+      await tester.pumpAndSettle();
+
+      final from = tester.getRect(tile(paired));
+      final to = tester.getRect(tile(single));
+      final gesture = await tester.startGesture(
+        tester.getCenter(preview(firstPartner)),
+      );
+      await tester.pump(kLongPressTimeout);
+      await gesture.moveBy(Offset(0, to.top - from.top + 8));
+      await tester.pumpAndSettle();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      final reloaded = await DeckLibrary.loadState();
+      expect(reloaded.decks.map((deck) => deck.name), [
+        paired.name,
+        single.name,
+        empty.name,
+      ]);
+      expect(
+        DeckLibrary.encodeState(reloaded),
+        DeckLibrary.encodeState(
+          DeckLibraryState(
+            decks: [paired, single, empty],
+            binder: initial.binder,
+          ),
+        ),
+      );
+      expect(
+        tester.getTopLeft(tile(paired)).dy,
+        lessThan(tester.getTopLeft(tile(single)).dy),
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await openList();
+      await reveal(empty);
+      expect(
+        tester.getTopLeft(tile(paired)).dy,
+        lessThan(tester.getTopLeft(tile(single)).dy),
+      );
+      expect(
+        tester.getTopLeft(tile(single)).dy,
+        lessThan(tester.getTopLeft(tile(empty)).dy),
+      );
+      await tester.tapAt(tester.getCenter(preview(alternate)));
+      await tester.pumpAndSettle();
+      expect(find.text('Adicionar carta'), findsOneWidget);
+    },
+  );
 
   testWidgets('Minha coleção opens local physical copies and persists edits', (
     tester,
