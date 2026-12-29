@@ -333,6 +333,7 @@ void main() {
     await tester.tap(find.text('Salvar'));
     await tester.pumpAndSettle();
     expect((await DeckLibrary.loadState()).available(card), 3);
+    expect(find.text('3 cópia(s) · Edição 1'), findsOneWidget);
   });
 
   testWidgets('Tenho asks before withdrawing Binder copies', (tester) async {

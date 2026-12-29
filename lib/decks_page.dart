@@ -253,17 +253,24 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
 
   Future<int?> _askBinderQuantity(MesaCardArt card, int initial) async {
     var input = '$initial';
+
+    int? validQuantity() {
+      final quantity = int.tryParse(input.trim());
+      return quantity != null && quantity >= 0 && quantity <= 999
+          ? quantity
+          : null;
+    }
+
     return showDialog<int>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (_, update) {
-          final quantity = int.tryParse(input.trim());
-          final valid = quantity != null && quantity >= 0 && quantity <= 999;
+          final valid = validQuantity() != null;
           return AlertDialog(
             title: Text(card.name),
             content: TextFormField(
               key: const Key('binder-quantity'),
-              initialValue: input,
+              initialValue: '$initial',
               keyboardType: TextInputType.number,
               maxLength: 3,
               decoration: InputDecoration(
@@ -279,7 +286,13 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
               ),
               FilledButton(
                 onPressed: valid
-                    ? () => Navigator.pop(dialogContext, quantity)
+                    ? () {
+                        // The field can change before this button rebuilds.
+                        final quantity = validQuantity();
+                        if (quantity != null) {
+                          Navigator.pop(dialogContext, quantity);
+                        }
+                      }
                     : null,
                 child: const Text('Salvar'),
               ),
