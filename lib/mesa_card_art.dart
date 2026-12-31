@@ -921,6 +921,115 @@ class MesaArtSearch {
     return search(card.catalogName, catalog: true, printingOracleId: id);
   }
 
+  /// Fetches a single additional page of printings for the exact same
+  /// oracle_id through the fixed Scryfall host. Never follows next_page URLs.
+  Future<({List<MesaCardArt> cards, bool hasMore})> printingsPage(
+    MesaCardArt card, {
+    int page = 1,
+  }) async {
+    final id = card.oracleId;
+    if (id == null || _catalogUuid(id) != id) {
+      throw const MesaArtSearchProblem('Identidade da carta não confirmada.');
+    }
+    if (page < 1 || page > 20) {
+      return const (cards: <MesaCardArt>[], hasMore: false);
+    }
+    if (_pending != null || _improvementPending) {
+      throw const MesaArtSearchProblem('Já há uma busca em andamento.');
+    }
+    final name = card.catalogName
+        .trim()
+        .replaceAll(RegExp(r'[\x00-\x1f"\\]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (name.runes.length < 2 || name.runes.length > 80) {
+      throw const MesaArtSearchProblem('Identidade da carta não confirmada.');
+    }
+    final waitUntil = _nextRequest;
+    final initialWait = waitUntil?.difference(_now()) ?? Duration.zero;
+    if (initialWait > const Duration(seconds: 2)) {
+      throw const MesaArtSearchProblem('Aguarde antes de buscar novamente.');
+    }
+    if (initialWait > Duration.zero) {
+      await _delay(initialWait);
+      if (_nextRequest != waitUntil &&
+          (_nextRequest?.isAfter(_now()) ?? false)) {
+        throw const MesaArtSearchProblem('Aguarde antes de buscar novamente.');
+      }
+    }
+    final uri = Uri.https('api.scryfall.com', '/cards/search', {
+      'q': '!"$name" unique:prints game:paper',
+      'unique': 'prints',
+      'order': 'released',
+      'dir': 'desc',
+      'page': '$page',
+    });
+    _nextRequest = _now().add(_searchInterval);
+    final response = await _get(uri, const {
+      'User-Agent': 'Miaugic/1.0 (https://github.com/claralimasilva/miaugic)',
+      'Accept': 'application/json;q=0.9,*/*;q=0.8',
+    }).timeout(timeout);
+    if (response.statusCode == 429) {
+      final wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 60;
+      _nextRequest = _now().add(Duration(seconds: math.max(60, wait)));
+      throw const MesaArtSearchProblem(
+        'Scryfall pediu uma pausa. Tente mais tarde.',
+      );
+    }
+    if (response.statusCode == 404) {
+      return const (cards: <MesaCardArt>[], hasMore: false);
+    }
+    if (response.statusCode != 200) {
+      throw const MesaArtSearchProblem(
+        'Não foi possível consultar o Scryfall.',
+      );
+    }
+    if (response.bodyBytes.length > 2 * 1024 * 1024) {
+      throw const MesaArtSearchProblem('Resposta do catálogo muito grande.');
+    }
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is! Map ||
+        decoded['object'] != 'list' ||
+        decoded['data'] is! List) {
+      throw const MesaArtSearchProblem('Resposta inválida do Scryfall.');
+    }
+    final hasMore = decoded['has_more'] == true && page < 20;
+    final rows = decoded['data'] as List;
+    final cards = <MesaCardArt>[];
+    final seen = <Uri>{};
+    for (final row in rows) {
+      if (row is! Map || row['scryfall_uri'] is! String) continue;
+      if (_catalogUuid(row['oracle_id']) != id) continue;
+      final uris = row['image_uris'];
+      final faces = row['card_faces'];
+      final face = faces is List && faces.isNotEmpty && faces.first is Map
+          ? faces.first as Map
+          : null;
+      final images = uris is Map
+          ? uris
+          : (face != null && face['image_uris'] is Map
+                ? face['image_uris'] as Map
+                : null);
+      if (images == null) continue;
+      final art = MesaCardArt.fromJson({
+        'name': row['printed_name'] ?? row['name'],
+        'artist': row['artist'] ?? '',
+        'image': images['art_crop'] ?? images['normal'] ?? images['small'],
+        'cardPreview': images['normal'] ?? images['large'],
+        'cardThumbnail': images['small'],
+        'source': row['scryfall_uri'],
+        'catalogName': row['name'],
+        'editionName': row['set_name'],
+        'oracleId': row['oracle_id'],
+        'typeLine': row['type_line'],
+        'analysisMetadata': row,
+        'tokenReferences': CardTokenReference.catalogJson(row),
+      });
+      if (art != null && seen.add(art.source)) cards.add(art);
+    }
+    return (cards: List<MesaCardArt>.unmodifiable(cards), hasMore: hasMore);
+  }
+
   Future<List<MesaCardArt>> search(
     String text, {
     bool catalog = false,
