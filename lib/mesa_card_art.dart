@@ -968,7 +968,7 @@ class MesaArtSearch {
     final response = await _get(uri, const {
       'User-Agent': 'Miaugic/1.0 (https://github.com/claralimasilva/miaugic)',
       'Accept': 'application/json;q=0.9,*/*;q=0.8',
-    }).timeout(timeout);
+    }).timeout(const Duration(seconds: 12));
     if (response.statusCode == 429) {
       final wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 60;
       _nextRequest = _now().add(Duration(seconds: math.max(60, wait)));
