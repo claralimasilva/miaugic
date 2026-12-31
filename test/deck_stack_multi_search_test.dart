@@ -228,7 +228,7 @@ void main() {
     (tester) async {
       final deck = LocalDeck.create('Busca UX');
       await DeckLibrary.save([deck], expected: const []);
-      final alpha = card(1, 'Alpha Bolt');
+      final alpha = fixture('Alpha Bolt', 1);
       final requests = <Uri>[];
       final catalog = MesaArtSearch(
         get: (uri, _) async {
