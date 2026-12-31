@@ -2901,6 +2901,15 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
             ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
       const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.icon(
+          onPressed: _busy ? null : () => _add(deck),
+          icon: const Icon(Icons.search),
+          label: const Text('Adicionar carta'),
+        ),
+      ),
+      const SizedBox(height: 8),
       _deckQuickActions(deck),
       if (_busy) const LinearProgressIndicator(),
       const SizedBox(height: 8),
@@ -3073,11 +3082,6 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     spacing: 8,
     runSpacing: 8,
     children: [
-      FilledButton.icon(
-        onPressed: _busy ? null : () => _add(deck),
-        icon: const Icon(Icons.search),
-        label: const Text('Adicionar carta'),
-      ),
       Tooltip(
         message: 'Análise do deck',
         child: OutlinedButton.icon(

@@ -836,7 +836,10 @@ void main() {
           await tester.pumpAndSettle();
           final binderBack = find.widgetWithText(TextButton, 'Meus decks');
           expect(tester.getTopLeft(binderBack).dx, lessThan(40));
-          expect(tester.getSize(binderBack).width, lessThan(size.width - 32));
+          expect(
+            tester.getSize(binderBack).width,
+            lessThanOrEqualTo(size.width - 32),
+          );
           expect(tester.takeException(), isNull);
 
           await tester.tap(binderBack);

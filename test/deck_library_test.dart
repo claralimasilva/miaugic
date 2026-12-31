@@ -810,8 +810,7 @@ void main() {
     );
     await tester.tap(find.text('Fechar'));
     await tester.pumpAndSettle();
-    await _tapDeckControl(tester, deck.id, details);
-    await tester.pumpAndSettle();
+    await _tapDeckRowMenuItem(tester, deck.id, deck.cards.single.id, details);
     expect(find.text('Tenho a carta'), findsOneWidget);
     expect(find.text('Trocar quando encontrar a edição.'), findsOneWidget);
     await tapDetail(note);
