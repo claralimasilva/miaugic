@@ -534,9 +534,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(deck.name));
     await tester.pumpAndSettle();
-    final details = find.text('Detalhes e preços');
+    final rowMenu = find.byKey(
+      ValueKey('deck-row-menu-${deck.cards.single.id}'),
+    );
     await tester.scrollUntilVisible(
-      details,
+      rowMenu,
       160,
       scrollable: find.descendant(
         of: find.byKey(PageStorageKey<String>('deck-list-${deck.id}')),
@@ -544,7 +546,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(details.hitTestable());
+    await tester.tap(rowMenu.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Detalhes e preços').hitTestable());
     await tester.pumpAndSettle();
     final owned = find.byKey(const Key('deck-owned-toggle'));
     Future<void> tapOwned() async {
@@ -781,4 +785,95 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Detalhe do deck and Minha coleção stay compact and overflow-free across phone sizes and 2x text',
+    (tester) async {
+      final card = _card(1);
+      final commander = DeckCard(newDeckId(), card, 1, owned: 1);
+      final deck = LocalDeck(
+        id: newDeckId(),
+        name: 'Deck Compacto',
+        commanderRowId: commander.id,
+        cards: [commander],
+      );
+      SharedPreferences.setMockInitialValues({
+        DeckLibrary.storageKey: DeckLibrary.encode([deck]),
+      });
+
+      const sizes = [
+        Size(320, 640),
+        Size(360, 800),
+        Size(412, 915),
+        Size(800, 360),
+      ];
+      for (final size in sizes) {
+        for (final brightness in Brightness.values) {
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = size;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: miaugicTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(2.0)),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: MiaugicDecksPage(
+                  artPreviewBuilder: (art) =>
+                      ColoredBox(key: ValueKey(art.source), color: Colors.pink),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('Minha coleção'));
+          await tester.pumpAndSettle();
+          final binderBack = find.widgetWithText(TextButton, 'Meus decks');
+          expect(tester.getTopLeft(binderBack).dx, lessThan(40));
+          expect(
+            tester.getSize(binderBack).width,
+            lessThanOrEqualTo(size.width - 32),
+          );
+          expect(tester.takeException(), isNull);
+
+          await tester.tap(binderBack);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(deck.name));
+          await tester.pumpAndSettle();
+          expect(find.text('Adicionar carta'), findsOneWidget);
+          final deckScroll = find.descendant(
+            of: find.byKey(PageStorageKey<String>('deck-list-${deck.id}')),
+            matching: find.byType(Scrollable),
+          );
+          final analysis = find.byKey(const Key('deck-analysis-open'));
+          final improvements = find.byKey(const Key('deck-improvements-open'));
+          await tester.scrollUntilVisible(
+            analysis,
+            120,
+            scrollable: deckScroll,
+          );
+          await tester.pumpAndSettle();
+          expect(analysis, findsOneWidget);
+          await tester.scrollUntilVisible(
+            improvements,
+            120,
+            scrollable: deckScroll,
+          );
+          await tester.pumpAndSettle();
+          expect(improvements, findsOneWidget);
+          expect(find.text('Outras artes'), findsNothing);
+          expect(find.text('Detalhes e preços'), findsNothing);
+          expect(find.text('Tirar comandante'), findsNothing);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+      }
+    },
+  );
 }
