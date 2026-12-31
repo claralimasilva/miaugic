@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride, kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/deck_library.dart';
 import 'package:miaugic/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -123,6 +124,56 @@ void main() {
     },
     skip: kIsWeb,
   );
+
+  testWidgets('system back returns to Meus decks before leaving Decks', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final deck = LocalDeck.create('Deck de teste');
+    SharedPreferences.setMockInitialValues({
+      DeckLibrary.storageKey: DeckLibrary.encode([deck]),
+    });
+    await tester.pumpWidget(const MiaugicApp());
+    await tester.pumpAndSettle();
+
+    final navigation = find.byType(NavigationBar);
+    int tab() => tester.widget<NavigationBar>(navigation).selectedIndex;
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('Decks'));
+    await tester.pumpAndSettle();
+    final decksTab = tab();
+    await tester.tap(find.text(deck.name));
+    await tester.pumpAndSettle();
+    expect(find.text('Adicionar carta'), findsOneWidget);
+
+    await back();
+    expect(tab(), decksTab);
+    expect(find.text('Adicionar carta'), findsNothing);
+    expect(find.text('Novo deck'), findsOneWidget);
+
+    await tester.tap(find.text('Minha coleção'));
+    await tester.pumpAndSettle();
+    expect(find.text('Adicionar carta à coleção'), findsOneWidget);
+
+    await back();
+    expect(tab(), decksTab);
+    expect(find.text('Adicionar carta à coleção'), findsNothing);
+    expect(find.text('Novo deck'), findsOneWidget);
+
+    await back();
+    expect(tab(), 1);
+    expect(find.text('Novo deck').hitTestable(), findsNothing);
+  });
 
   testWidgets('wide desktop retains navigation and rules', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
