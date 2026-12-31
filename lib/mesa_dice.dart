@@ -336,3 +336,63 @@ class _MesaDiceDialogState extends State<MesaDiceDialog>
     );
   }
 }
+
+/// One die per table seat. All animations share the same 800 ms interval;
+/// the random result is chosen beforehand, independently of the animation.
+class MesaOpeningDie extends StatelessWidget {
+  const MesaOpeningDie({super.key, required this.value, required this.rolling});
+
+  final int value;
+  final bool rolling;
+
+  Widget _cell(String path, int index, int columns, int rows) {
+    const size = 76.0;
+    return SizedBox.square(
+      dimension: size,
+      child: Stack(
+        clipBehavior: Clip.hardEdge,
+        children: [
+          Positioned(
+            left: -(index % columns) * size,
+            top: -(index ~/ columns) * size,
+            width: columns * size,
+            height: rows * size,
+            child: Image.asset(
+              path,
+              fit: BoxFit.fill,
+              filterQuality: FilterQuality.none,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => const Icon(Icons.casino_outlined),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => rolling
+      ? TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
+          duration: const Duration(milliseconds: 800),
+          builder: (_, progress, _) => _cell(
+            'assets/dice/d20/roll.png',
+            (progress * 12).floor().clamp(0, 11).toInt(),
+            4,
+            3,
+          ),
+        )
+      : Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _cell('assets/dice/d20/results.png', value - 1, 10, 2),
+            Text(
+              '$value',
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        );
+}

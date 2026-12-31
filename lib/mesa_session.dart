@@ -229,7 +229,7 @@ class _MesaSessionSetupDialogState extends State<MesaSessionSetupDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'Escolha os jogadores e os fundos. O cronômetro só começa ao confirmar.',
+            'Escolha os jogadores e os fundos. O D20 decide quem começa; toque na mesa para iniciar o cronômetro.',
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -573,6 +573,8 @@ class _MesaSessionReportPageState extends State<MesaSessionReportPage> {
                 : 'Empate',
             style: theme.textTheme.headlineSmall,
           ),
+          if (result.startingName case final starter?)
+            Text('Começou: $starter'),
           if (report != null) ...[
             Text('Duração: ${mesaSessionTime(report.duration)}'),
             Text('Início: ${_date(report.startedAt)}'),
