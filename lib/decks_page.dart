@@ -4156,10 +4156,13 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     _frames.clear();
     _providers.clear();
     _gridScroll.dispose();
+    _editionScroll.dispose();
     super.dispose();
   }
 
   final _gridScroll = ScrollController();
+  final _editionScroll = ScrollController();
+  bool _byEdition = false;
 
   @override
   void initState() {
@@ -4191,7 +4194,7 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
         );
         _status = _arts.length == 1
             ? 'Nenhuma outra arte confirmada nesta consulta.'
-            : 'Até 8 resultados do catálogo por consulta, além da arte salva.';
+            : '${_arts.length} artes disponíveis nesta consulta.';
       });
       _warmWindow();
     } on MesaArtSearchProblem catch (error) {
@@ -4219,79 +4222,145 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     );
   }
 
-  Widget _artGrid() => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      if (_arts.length > 3)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Text(
-            'Outras opções · deslize para ver mais',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+  Widget _artGrid() {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final many = _arts.length > 3;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (many)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ChoiceChip(
+                  key: const Key('deck-art-view-grid'),
+                  visualDensity: VisualDensity.compact,
+                  label: const Text('Miniaturas'),
+                  selected: !_byEdition,
+                  onSelected: (_) => setState(() => _byEdition = false),
+                ),
+                ChoiceChip(
+                  key: const Key('deck-art-view-editions'),
+                  visualDensity: VisualDensity.compact,
+                  label: const Text('Por edição'),
+                  selected: _byEdition,
+                  onSelected: (_) => setState(() => _byEdition = true),
+                ),
+              ],
             ),
           ),
-        ),
-      SizedBox(
-        height: _arts.length > 3 ? 236 : 136,
-        child: Scrollbar(
-          controller: _gridScroll,
-          thumbVisibility: _arts.length > 3,
-          child: GridView.builder(
-            key: const Key('deck-art-thumbnails'),
-            controller: _gridScroll,
-            primary: false,
-            padding: EdgeInsets.only(right: _arts.length > 3 ? 10 : 0),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 108,
-              mainAxisSpacing: 6,
-              crossAxisSpacing: 6,
-              childAspectRatio: .72,
-            ),
-            itemCount: _arts.length,
-            itemBuilder: (context, index) {
-              final art = _arts[index];
-              final selected = index == _target;
-              final colors = Theme.of(context).colorScheme;
-              final label = 'Selecionar arte ${index + 1}';
-              return Semantics(
-                button: true,
-                selected: selected,
-                label: label,
-                child: Tooltip(
-                  message: label,
-                  child: InkWell(
-                    key: ValueKey('deck-art-thumbnail-$index'),
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => _selectArt(index),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: selected
-                              ? colors.primary
-                              : colors.outlineVariant,
-                          width: selected ? 2 : 1,
+        SizedBox(
+          height: many ? 236 : 136,
+          child: _byEdition && many
+              ? Scrollbar(
+                  controller: _editionScroll,
+                  thumbVisibility: true,
+                  child: ListView.builder(
+                    key: const Key('deck-art-editions'),
+                    controller: _editionScroll,
+                    primary: false,
+                    padding: const EdgeInsets.only(right: 10),
+                    itemCount: _arts.length,
+                    itemBuilder: (context, index) {
+                      final art = _arts[index];
+                      final selected = index == _target;
+                      final title = index == 0
+                          ? 'Arte original'
+                          : art.editionName ?? 'Outra impressão';
+                      return ListTile(
+                        key: ValueKey('deck-art-edition-$index'),
+                        dense: true,
+                        selected: selected,
+                        selectedTileColor: colors.primaryContainer.withValues(
+                          alpha: .45,
                         ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(3),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(5),
-                          child: _thumbnail(art),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
                         ),
-                      ),
-                    ),
+                        title: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: art.artist.isEmpty
+                            ? null
+                            : Text(
+                                art.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                        trailing: selected
+                            ? Icon(Icons.check, color: colors.primary)
+                            : null,
+                        onTap: () => _selectArt(index),
+                      );
+                    },
+                  ),
+                )
+              : Scrollbar(
+                  controller: _gridScroll,
+                  thumbVisibility: many,
+                  child: GridView.builder(
+                    key: const Key('deck-art-thumbnails'),
+                    controller: _gridScroll,
+                    primary: false,
+                    padding: EdgeInsets.only(right: many ? 10 : 0),
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 108,
+                          mainAxisSpacing: 6,
+                          crossAxisSpacing: 6,
+                          childAspectRatio: .72,
+                        ),
+                    itemCount: _arts.length,
+                    itemBuilder: (context, index) {
+                      final art = _arts[index];
+                      final selected = index == _target;
+                      final label = 'Selecionar arte ${index + 1}';
+                      return Semantics(
+                        button: true,
+                        selected: selected,
+                        label: label,
+                        child: Tooltip(
+                          message: label,
+                          child: InkWell(
+                            key: ValueKey('deck-art-thumbnail-$index'),
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _selectArt(index),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: selected
+                                      ? colors.primary
+                                      : colors.outlineVariant,
+                                  width: selected ? 2 : 1,
+                                ),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(3),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(5),
+                                  child: _thumbnail(art),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
-              );
-            },
-          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 
   Widget? _artMenu() {
     if (widget.previewOnly && widget.openLiga == null) return null;

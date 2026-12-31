@@ -1418,20 +1418,22 @@ class MesaArtSearch {
         if (match != null && row['lang'] == 'pt') {
           _rememberLocalizedName(art.name, art.catalogName);
         }
+        final limit = printingOracleId != null ? 175 : 8;
         if (match == null) {
           result.add(art);
-          if (result.length == 8) return List.unmodifiable(result);
+          if (result.length == limit) return List.unmodifiable(result);
         } else if (editions.add(art.source)) {
           if (art.name.toLowerCase() == match ||
               art.catalogName.toLowerCase() == match) {
             exact.add(art);
-          } else if (result.length < 8) {
+          } else if (result.length < limit) {
             result.add(art);
           }
         }
       }
     }
-    return List.unmodifiable([...exact, ...result].take(8));
+    final limit = printingOracleId != null ? 175 : 8;
+    return List.unmodifiable([...exact, ...result].take(limit));
   }
 }
 
