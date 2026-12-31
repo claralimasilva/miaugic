@@ -847,11 +847,26 @@ void main() {
           await tester.tap(find.text(deck.name));
           await tester.pumpAndSettle();
           expect(find.text('Adicionar carta'), findsOneWidget);
-          expect(find.byKey(const Key('deck-analysis-open')), findsOneWidget);
-          expect(
-            find.byKey(const Key('deck-improvements-open')),
-            findsOneWidget,
+          final deckScroll = find.descendant(
+            of: find.byKey(PageStorageKey<String>('deck-list-${deck.id}')),
+            matching: find.byType(Scrollable),
           );
+          final analysis = find.byKey(const Key('deck-analysis-open'));
+          final improvements = find.byKey(const Key('deck-improvements-open'));
+          await tester.scrollUntilVisible(
+            analysis,
+            120,
+            scrollable: deckScroll,
+          );
+          await tester.pumpAndSettle();
+          expect(analysis, findsOneWidget);
+          await tester.scrollUntilVisible(
+            improvements,
+            120,
+            scrollable: deckScroll,
+          );
+          await tester.pumpAndSettle();
+          expect(improvements, findsOneWidget);
           expect(find.text('Outras artes'), findsNothing);
           expect(find.text('Detalhes e preços'), findsNothing);
           expect(find.text('Tirar comandante'), findsNothing);

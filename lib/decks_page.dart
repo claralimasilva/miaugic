@@ -3078,29 +3078,45 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     );
   }
 
-  Widget _deckQuickActions(LocalDeck deck) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      Tooltip(
-        message: 'Análise do deck',
-        child: OutlinedButton.icon(
-          key: const Key('deck-analysis-open'),
-          onPressed: _busy ? null : () => _showAnalysis(deck),
-          icon: const Icon(Icons.bar_chart),
-          label: const Text('Análise'),
-        ),
-      ),
-      Tooltip(
-        message: 'Melhorias do deck',
-        child: OutlinedButton.icon(
-          key: const Key('deck-improvements-open'),
-          onPressed: _busy ? null : () => _improvements(deck),
-          icon: const Icon(Icons.auto_awesome),
-          label: const Text('Melhorias'),
-        ),
-      ),
-    ],
+  Widget _deckQuickActions(LocalDeck deck) => LayoutBuilder(
+    builder: (context, constraints) {
+      const gap = 8.0;
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      final sideBySide = constraints.maxWidth >= 264 * scale + gap;
+      final width = sideBySide
+          ? (constraints.maxWidth - gap) / 2
+          : constraints.maxWidth;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          SizedBox(
+            width: width,
+            child: Tooltip(
+              message: 'Análise do deck',
+              child: OutlinedButton.icon(
+                key: const Key('deck-analysis-open'),
+                onPressed: _busy ? null : () => _showAnalysis(deck),
+                icon: const Icon(Icons.bar_chart),
+                label: const Text('Análise'),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: width,
+            child: Tooltip(
+              message: 'Melhorias do deck',
+              child: OutlinedButton.icon(
+                key: const Key('deck-improvements-open'),
+                onPressed: _busy ? null : () => _improvements(deck),
+                icon: const Icon(Icons.auto_awesome),
+                label: const Text('Melhorias'),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
   );
 
   Widget _viewSettings() {
