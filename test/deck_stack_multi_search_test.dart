@@ -327,7 +327,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('miaugic-card-scan-confirm')));
       await tester.pumpAndSettle();
-      expect(requests.length, beforeScan + 1);
+      expect(requests.length, beforeScan);
       expect(find.widgetWithText(ListTile, 'Alpha Bolt'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

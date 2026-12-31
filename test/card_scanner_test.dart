@@ -91,6 +91,7 @@ void main() {
       await tester.pump();
       expect(tester.widget<TextField>(field).controller?.text, isEmpty);
       await tester.enterText(field, 'Sol Ring');
+      await tester.pump();
       expect(requests, isEmpty);
       await tester.tap(find.byKey(const ValueKey('miaugic-card-scan-confirm')));
       await tester.pumpAndSettle();
