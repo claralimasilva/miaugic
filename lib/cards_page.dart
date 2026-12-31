@@ -333,9 +333,10 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       if (candidates.isEmpty && error == null) {
         error = 'Nenhum texto legível na foto. Aproxime a câmera do título ou digite o nome da carta.';
       }
-      final query = await showDialog<String>(
-        context: context,
-        builder: (_) => _CardScanReview(candidates: candidates, error: error),
+      final query = await showCardScanReviewDialog(
+        context,
+        candidates: candidates,
+        error: error,
       );
       if (!current() || query == null || !validScanName(query)) return;
       _query.text = query;
@@ -1001,72 +1002,4 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
       },
     );
   }
-}
-
-class _CardScanReview extends StatefulWidget {
-  const _CardScanReview({required this.candidates, this.error});
-
-  final List<String> candidates;
-  final String? error;
-
-  @override
-  State<_CardScanReview> createState() => _CardScanReviewState();
-}
-
-class _CardScanReviewState extends State<_CardScanReview> {
-  late final _name = TextEditingController(
-    text: widget.candidates.firstOrNull ?? '',
-  );
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: const Text('Conferir carta fotografada'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          widget.error ?? 'Confira o nome antes de buscar. A foto não é enviada; a edição deve ser escolhida nos resultados.',
-        ),
-        if (widget.candidates.length > 1)
-          Wrap(
-            spacing: 6,
-            children: [
-              for (final candidate in widget.candidates)
-                ActionChip(
-                  label: Text(candidate),
-                  onPressed: () => setState(() => _name.text = candidate),
-                ),
-            ],
-          ),
-        TextField(
-          key: const ValueKey('miaugic-card-scan-name'),
-          controller: _name,
-          maxLength: 80,
-          decoration: const InputDecoration(labelText: 'Nome da carta'),
-          onChanged: (_) => setState(() {}),
-        ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancelar'),
-      ),
-      FilledButton(
-        key: const ValueKey('miaugic-card-scan-confirm'),
-        onPressed: validScanName(_name.text.trim())
-            ? () => Navigator.pop(context, _name.text.trim())
-            : null,
-        child: const Text('Buscar no Scryfall'),
-      ),
-    ],
-  );
 }

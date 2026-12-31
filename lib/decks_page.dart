@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' as rendering show ScrollCacheExtent;
@@ -7,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'card_favorites.dart';
 import 'card_image_clipboard.dart';
 import 'card_functional_roles.dart';
+import 'card_scanner.dart';
 import 'deck_analysis.dart';
 import 'deck_analysis_panel.dart';
 import 'deck_backup.dart';
@@ -32,6 +35,7 @@ class MiaugicDecksPage extends StatefulWidget {
     this.authorizePrices,
     this.artPreviewBuilder,
     this.artImageProvider,
+    this.captureCard,
   });
   final MesaArtSearch? search;
   final DeckImportCatalog? importCatalog;
@@ -40,6 +44,7 @@ class MiaugicDecksPage extends StatefulWidget {
   final Future<bool> Function()? authorizePrices;
   final Widget Function(MesaCardArt)? artPreviewBuilder;
   final ImageProvider<Object> Function(MesaCardArt)? artImageProvider;
+  final Future<List<String>?> Function()? captureCard;
   @override
   State<MiaugicDecksPage> createState() => MiaugicDecksPageState();
 }
@@ -342,6 +347,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         catalog: _catalog,
         preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
         openLiga: widget.open == null ? null : _openLigaCard,
+        captureCard: widget.captureCard,
       ),
     );
     if (!mounted || card == null || _busy || _loadFailed) return;
@@ -909,6 +915,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         catalog: _catalog,
         openLiga: widget.open == null ? null : _openLigaCard,
         multiple: true,
+        captureCard: widget.captureCard,
       ),
     );
     if (cards == null || !_isCurrent(deck)) return;
@@ -1053,6 +1060,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           builder: (_) => _DeckCardSearch(
             catalog: _catalog,
             openLiga: widget.open == null ? null : _openLigaCard,
+            captureCard: widget.captureCard,
           ),
         );
     if (card == null || !_isCurrent(deck)) return;
@@ -1633,6 +1641,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       builder: (_) => _DeckCardSearch(
         catalog: _catalog,
         openLiga: widget.open == null ? null : _openLigaCard,
+        captureCard: widget.captureCard,
       ),
     );
     if (incoming == null || !_isCurrent(deck)) return;
@@ -4387,12 +4396,14 @@ class _DeckCardSearch extends StatefulWidget {
     this.multiple = false,
     this.initialQuery = '',
     this.preview,
+    this.captureCard,
   });
   final MesaArtSearch catalog;
   final String initialQuery;
   final Widget Function(MesaCardArt)? preview;
   final Future<void> Function(MesaCardArt)? openLiga;
   final bool multiple;
+  final Future<List<String>?> Function()? captureCard;
   @override
   State<_DeckCardSearch> createState() => _DeckCardSearchState();
 }
@@ -4412,43 +4423,209 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
   }
 
   late final _query = TextEditingController(text: widget.initialQuery);
+  final _focus = FocusNode();
   bool _busy = false;
+  bool _scanBusy = false;
+  int _scanEpoch = 0;
+  int _generation = 0;
   String? _error;
   bool _searched = false;
   List<MesaCardArt> _cards = const [];
+  List<String> _suggestions = const [];
+  Timer? _suggestDebounce;
+  bool _suggesting = false;
   final _selected = <String, MesaCardArt>{};
+
   @override
   void dispose() {
+    _scanEpoch++;
+    _generation++;
+    _suggestDebounce?.cancel();
+    _focus.dispose();
     _query.dispose();
     super.dispose();
+  }
+
+  void _clearQuery() {
+    _suggestDebounce?.cancel();
+    setState(() {
+      _generation++;
+      _query.clear();
+      _error = null;
+      _searched = false;
+      _cards = const [];
+      _suggestions = const [];
+      _suggesting = false;
+    });
+    _focus.requestFocus();
+  }
+
+  void _editQuery(String text) {
+    _suggestDebounce?.cancel();
+    final canSuggest = text.trim().runes.length >= 3;
+    final cached = canSuggest
+        ? widget.catalog.cachedCardSuggestions(text)
+        : null;
+    setState(() {
+      _generation++;
+      _error = null;
+      _suggestions = cached ?? const [];
+      _suggesting = canSuggest && cached == null;
+    });
+    if (!_suggesting) return;
+    final generation = _generation;
+    bool current() => mounted && generation == _generation && _suggesting;
+    _suggestDebounce = Timer(const Duration(milliseconds: 200), () async {
+      if (!current()) return;
+      final names = await widget.catalog.suggestCardNames(
+        text,
+        stillCurrent: current,
+      );
+      if (current()) {
+        setState(() {
+          _suggestions = names;
+          _suggesting = false;
+        });
+      }
+    });
+  }
+
+  Future<void> _selectSuggestion(String name) async {
+    _query.text = name;
+    await _search();
+  }
+
+  Future<void> _scanCard() async {
+    if (_scanBusy || _busy) return;
+    final epoch = ++_scanEpoch;
+    final generation = _generation;
+    bool current() =>
+        mounted && epoch == _scanEpoch && generation == _generation;
+    FocusScope.of(context).unfocus();
+    _suggestDebounce?.cancel();
+    setState(() => _scanBusy = true);
+    try {
+      List<String>? captured;
+      String? error;
+      try {
+        captured = await (widget.captureCard ?? captureCardNames)();
+      } catch (exception) {
+        error = cardScanFailureMessage(exception);
+      }
+      if (!mounted || !current() || (captured == null && error == null)) return;
+      final candidates = cardNameCandidates(captured ?? const []);
+      if (candidates.isEmpty && error == null) {
+        error = 'Nenhum texto legível na foto. Aproxime a câmera do título ou digite o nome da carta.';
+      }
+      final query = await showCardScanReviewDialog(
+        context,
+        candidates: candidates,
+        error: error,
+      );
+      if (!current() || query == null || !validScanName(query)) return;
+      _query.text = query;
+      await _search();
+    } finally {
+      if (mounted) setState(() => _scanBusy = false);
+    }
   }
 
   Future<void> _search() async {
     final text = _query.text.trim();
     if (_busy || text.isEmpty) return;
+    _suggestDebounce?.cancel();
     FocusScope.of(context).unfocus();
     setState(() {
+      _generation++;
       _busy = true;
       _error = null;
       _searched = true;
       _cards = const [];
+      _suggestions = const [];
+      _suggesting = false;
     });
+    final generation = _generation;
     try {
       final cards = await widget.catalog.search(
         text,
         catalog: true,
         includeOracleText: true,
       );
-      if (mounted) setState(() => _cards = cards);
+      if (mounted && generation == _generation) {
+        setState(() => _cards = cards);
+      }
     } on MesaArtSearchProblem catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted && generation == _generation) {
+        setState(() => _error = error.message);
+      }
     } catch (_) {
-      if (mounted) {
+      if (mounted && generation == _generation) {
         setState(() => _error = 'Não foi possível buscar. Tente novamente.');
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && generation == _generation) {
+        setState(() => _busy = false);
+      }
     }
+  }
+
+  Widget _suggestionPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card(
+      key: const ValueKey('deck-card-suggestions'),
+      margin: EdgeInsets.zero,
+      color: colors.surfaceContainerHigh,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Sugestões do Scryfall',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          if (_suggesting)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+              child: Semantics(
+                liveRegion: true,
+                child: const Text('Buscando sugestões…'),
+              ),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 156),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  children: [
+                    for (final suggestion in _suggestions)
+                      ListTile(
+                        minTileHeight: 48,
+                        title: Text(suggestion),
+                        leading: Icon(Icons.search, color: colors.primary),
+                        onTap: () => _selectSuggestion(suggestion),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _confirmCandidate(MesaCardArt card) async {
@@ -4494,13 +4671,52 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextField(
-            controller: _query,
-            maxLength: 80,
-            decoration: const InputDecoration(labelText: 'Nome da carta'),
-            enabled: !_busy,
-            onSubmitted: (_) => _search(),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _query,
+                  focusNode: _focus,
+                  maxLength: 80,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    labelText: 'Nome da carta',
+                    counterText: '',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _query.text.isEmpty || _busy
+                        ? null
+                        : IconButton(
+                            key: const ValueKey('deck-card-search-clear'),
+                            tooltip: 'Limpar nome',
+                            icon: const Icon(Icons.close),
+                            onPressed: _clearQuery,
+                          ),
+                  ),
+                  enabled: !_busy,
+                  onChanged: _editQuery,
+                  onSubmitted: (_) => _search(),
+                ),
+              ),
+              if (widget.captureCard != null || cardScannerSupported) ...[
+                const SizedBox(width: 4),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: IconButton(
+                    key: const ValueKey('deck-card-scan'),
+                    tooltip: 'Fotografar carta',
+                    onPressed: _busy || _scanBusy ? null : _scanCard,
+                    icon: const Icon(Icons.photo_camera_outlined),
+                  ),
+                ),
+              ],
+            ],
           ),
+          if (_suggesting || _suggestions.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _suggestionPanel(context),
+          ],
+          const SizedBox(height: 8),
           FilledButton(
             onPressed: _busy ? null : _search,
             child: const Text('Pesquisar'),

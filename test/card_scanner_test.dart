@@ -87,6 +87,9 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('miaugic-card-scan')));
       await tester.pumpAndSettle();
       final field = find.byKey(const ValueKey('miaugic-card-scan-name'));
+      await tester.tap(find.byKey(const ValueKey('miaugic-card-scan-clear')));
+      await tester.pump();
+      expect(tester.widget<TextField>(field).controller?.text, isEmpty);
       await tester.enterText(field, 'Sol Ring');
       expect(requests, isEmpty);
       await tester.tap(find.byKey(const ValueKey('miaugic-card-scan-confirm')));

@@ -222,4 +222,114 @@ void main() {
       expect(captured?.oracleMetadata, isNotNull);
     },
   );
+
+  testWidgets(
+    'deck search shows clear button, autocomplete suggestions, and camera scan',
+    (tester) async {
+      final deck = LocalDeck.create('Busca UX');
+      await DeckLibrary.save([deck], expected: const []);
+      final alpha = card(1, 'Alpha Bolt');
+      final requests = <Uri>[];
+      final catalog = MesaArtSearch(
+        get: (uri, _) async {
+          requests.add(uri);
+          if (uri.path == '/cards/autocomplete') {
+            return http.Response.bytes(
+              utf8.encode(
+                jsonEncode({
+                  'object': 'catalog',
+                  'data': ['Alpha Bolt'],
+                }),
+              ),
+              200,
+            );
+          }
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode({
+                'object': 'list',
+                'data': [responseRow(alpha)],
+              }),
+            ),
+            200,
+          );
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MiaugicDecksPage(
+              search: catalog,
+              captureCard: () async => ['2R', 'Alpha Bolt'],
+              artPreviewBuilder: (_) => const SizedBox(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(deck.name));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Adicionar carta'));
+      await tester.pumpAndSettle();
+
+      // Clear button hidden while empty.
+      expect(
+        find.byKey(const ValueKey('deck-card-search-clear')),
+        findsNothing,
+      );
+      final field = find.byType(TextField);
+      await tester.enterText(field, 'Alp');
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('deck-card-search-clear')),
+        findsOneWidget,
+      );
+
+      // Debounced autocomplete suggestions appear and trigger search on tap.
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('deck-card-suggestions')),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(ListTile, 'Alpha Bolt'));
+      await tester.pumpAndSettle();
+      expect(requests.any((uri) => uri.path == '/cards/autocomplete'), isTrue);
+      expect(find.widgetWithText(ListTile, 'Alpha Bolt'), findsOneWidget);
+
+      // Clear button resets text and previous results.
+      await tester.tap(find.byKey(const ValueKey('deck-card-search-clear')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller?.text, isEmpty);
+      expect(find.widgetWithText(ListTile, 'Alpha Bolt'), findsNothing);
+
+      // Camera scan opens shared review dialog and searches only after confirm.
+      final beforeScan = requests.length;
+      await tester.tap(find.byKey(const ValueKey('deck-card-scan')));
+      await tester.pumpAndSettle();
+      expect(find.text('Conferir carta fotografada'), findsOneWidget);
+      expect(requests.length, beforeScan);
+      await tester.tap(find.byKey(const ValueKey('miaugic-card-scan-clear')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('miaugic-card-scan-name')),
+            )
+            .controller
+            ?.text,
+        isEmpty,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('miaugic-card-scan-name')),
+        'Alpha Bolt',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('miaugic-card-scan-confirm')));
+      await tester.pumpAndSettle();
+      expect(requests.length, beforeScan + 1);
+      expect(find.widgetWithText(ListTile, 'Alpha Bolt'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
