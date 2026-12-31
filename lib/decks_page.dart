@@ -4374,11 +4374,64 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
         // AlertDialog asks its contents for intrinsic dimensions. Choose
         // the layout from the viewport, without an intrinsic LayoutBuilder.
         final stacked = MediaQuery.sizeOf(dialogContext).width < 348;
+        final hasMenu = !widget.previewOnly || widget.openLiga != null;
         return AlertDialog(
-          title: const Text('Comparar artes'),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 20,
+          ),
+          titlePadding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+          contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          title: Row(
+            children: [
+              const Expanded(child: Text('Comparar artes')),
+              if (hasMenu)
+                PopupMenuButton<String>(
+                  key: const Key('deck-art-compare-menu'),
+                  tooltip: 'Mais opções da comparação',
+                  icon: const Icon(Icons.more_vert),
+                  onSelected: (value) {
+                    if (value == 'original' &&
+                        widget.row.alternateArt != null) {
+                      Navigator.pop(dialogContext, const _DeckArtChoice(null));
+                    } else if (value == 'liga') {
+                      widget.openLiga?.call();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (!widget.previewOnly)
+                      PopupMenuItem<String>(
+                        key: const Key('deck-art-compare-restore'),
+                        value: 'original',
+                        enabled: widget.row.alternateArt != null,
+                        child: const Row(
+                          children: [
+                            Icon(Icons.restore),
+                            SizedBox(width: 12),
+                            Expanded(child: Text('Voltar arte original')),
+                          ],
+                        ),
+                      ),
+                    if (widget.openLiga != null)
+                      const PopupMenuItem<String>(
+                        key: Key('deck-art-compare-liga'),
+                        value: 'liga',
+                        child: Row(
+                          children: [
+                            Icon(Icons.open_in_new),
+                            SizedBox(width: 12),
+                            Expanded(child: Text('Ver na LigaMagic')),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
           scrollable: true,
           content: SizedBox(
-            width: 360,
+            width: 380,
             child: stacked
                 ? Column(
                     key: const Key('deck-art-comparison-pair'),
@@ -4400,29 +4453,13 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
               onPressed: () => Navigator.pop(dialogContext),
               child: const Text('Voltar'),
             ),
-            if (!widget.previewOnly) ...[
-              TextButton(
-                onPressed: widget.row.alternateArt == null
-                    ? null
-                    : () => Navigator.pop(
-                        dialogContext,
-                        const _DeckArtChoice(null),
-                      ),
-                child: const Text('Voltar arte original'),
-              ),
+            if (!widget.previewOnly)
               FilledButton(
                 onPressed: () => Navigator.pop(
                   dialogContext,
                   _DeckArtChoice(_index == 0 ? null : candidate),
                 ),
                 child: const Text('Usar arte'),
-              ),
-            ],
-            if (widget.openLiga != null)
-              TextButton.icon(
-                onPressed: widget.openLiga,
-                icon: const Icon(Icons.open_in_new),
-                label: const Text('Ver na LigaMagic'),
               ),
           ],
         );
@@ -4683,6 +4720,8 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
 
   late final _query = TextEditingController(text: widget.initialQuery);
   final _focus = FocusNode();
+  final _suggestionsScroll = ScrollController();
+  final _resultsScroll = ScrollController();
   bool _busy = false;
   bool _scanBusy = false;
   int _scanEpoch = 0;
@@ -4700,6 +4739,8 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
     _scanEpoch++;
     _generation++;
     _suggestDebounce?.cancel();
+    _suggestionsScroll.dispose();
+    _resultsScroll.dispose();
     _focus.dispose();
     _query.dispose();
     super.dispose();
@@ -4867,18 +4908,26 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
           else
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 156),
-              child: SingleChildScrollView(
-                primary: false,
-                child: Column(
-                  children: [
-                    for (final suggestion in _suggestions)
-                      ListTile(
-                        minTileHeight: 48,
-                        title: Text(suggestion),
-                        leading: Icon(Icons.search, color: colors.primary),
-                        onTap: () => _selectSuggestion(suggestion),
-                      ),
-                  ],
+              child: Scrollbar(
+                controller: _suggestionsScroll,
+                thumbVisibility: _suggestions.length > 3,
+                child: SingleChildScrollView(
+                  controller: _suggestionsScroll,
+                  primary: false,
+                  padding: EdgeInsets.only(
+                    right: _suggestions.length > 3 ? 8 : 0,
+                  ),
+                  child: Column(
+                    children: [
+                      for (final suggestion in _suggestions)
+                        ListTile(
+                          minTileHeight: 48,
+                          title: Text(suggestion),
+                          leading: Icon(Icons.search, color: colors.primary),
+                          onTap: () => _selectSuggestion(suggestion),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -4921,6 +4970,10 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+    titlePadding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+    contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+    actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
     title: Text(
       widget.multiple ? 'Buscar e selecionar cartas' : 'Buscar carta',
     ),
@@ -5004,57 +5057,64 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
           if (_error != null) Text(_error!),
           if (_searched && !_busy && _error == null && _cards.isEmpty)
             const Text('Nenhuma carta encontrada.'),
-          SizedBox(
-            height: 230,
-            child: ListView(
-              children: [
-                for (final card in _cards)
-                  ListTile(
-                    leading: widget.multiple
-                        ? Checkbox(
-                            value:
-                                _selected[deckCatalogKey(card)]?.source ==
-                                card.source,
-                            onChanged: _busy ? null : (_) => _toggle(card),
-                          )
-                        : widget.preview == null
-                        ? null
-                        : SizedBox(
-                            width: 44,
-                            height: 60,
-                            child: widget.preview!(card),
-                          ),
-                    title: Text(card.name),
-                    subtitle: Text(
-                      [
-                        if (card.editionName != null) card.editionName!,
-                        if (card.typeLine != null) card.typeLine!,
-                      ].join(' · '),
-                    ),
-                    trailing: widget.openLiga == null
-                        ? null
-                        : IconButton(
-                            tooltip: 'Ver na LigaMagic: ${card.name}',
-                            icon: const Icon(Icons.local_offer_outlined),
-                            onPressed: () => widget.openLiga!(card),
-                          ),
-                    onTap: _busy
-                        ? null
-                        : () {
-                            if (widget.multiple) {
-                              _toggle(card);
-                            } else {
-                              if (widget.preview == null) {
-                                Navigator.pop(context, card);
-                              } else {
-                                _confirmCandidate(card);
-                              }
-                            }
-                          },
-                  ),
-              ],
+          if (_cards.isNotEmpty)
+            SizedBox(
+              height: 230,
+              child: Scrollbar(
+                controller: _resultsScroll,
+                thumbVisibility: _cards.length > 3,
+                child: ListView(
+                  controller: _resultsScroll,
+                  padding: EdgeInsets.only(right: _cards.length > 3 ? 8 : 0),
+                  children: [
+                    for (final card in _cards)
+                      ListTile(
+                        leading: widget.multiple
+                            ? Checkbox(
+                                value:
+                                    _selected[deckCatalogKey(card)]?.source ==
+                                    card.source,
+                                onChanged: _busy ? null : (_) => _toggle(card),
+                              )
+                            : widget.preview == null
+                            ? null
+                            : SizedBox(
+                                width: 44,
+                                height: 60,
+                                child: widget.preview!(card),
+                              ),
+                        title: Text(card.name),
+                        subtitle: Text(
+                          [
+                            if (card.editionName != null) card.editionName!,
+                            if (card.typeLine != null) card.typeLine!,
+                          ].join(' · '),
+                        ),
+                        trailing: widget.openLiga == null
+                            ? null
+                            : IconButton(
+                                tooltip: 'Ver na LigaMagic: ${card.name}',
+                                icon: const Icon(Icons.local_offer_outlined),
+                                onPressed: () => widget.openLiga!(card),
+                              ),
+                        onTap: _busy
+                            ? null
+                            : () {
+                                if (widget.multiple) {
+                                  _toggle(card);
+                                } else {
+                                  if (widget.preview == null) {
+                                    Navigator.pop(context, card);
+                                  } else {
+                                    _confirmCandidate(card);
+                                  }
+                                }
+                              },
+                      ),
+                  ],
+                ),
+              ),
             ),
-          ),
         ],
       ),
     ),

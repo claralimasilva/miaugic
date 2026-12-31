@@ -720,23 +720,34 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                 ),
               ),
             _localHistory(card),
-            if (widget.onUseInDeck != null)
-              TextButton.icon(
-                onPressed: _deckActionBusy ? null : () => _useInDeck(card),
-                icon: const Icon(Icons.playlist_add),
-                label: const Text('Usar no deck'),
-              ),
+            const Divider(height: 16),
             Wrap(
               spacing: 4,
+              runSpacing: 2,
               children: [
+                if (widget.onUseInDeck != null)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _deckActionBusy ? null : () => _useInDeck(card),
+                    icon: const Icon(Icons.playlist_add),
+                    label: const Text('Usar no deck'),
+                  ),
                 if (card.oracleId != null)
                   TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
                     onPressed: () => _standaloneArts(context, card),
                     icon: const Icon(Icons.image_outlined),
                     label: const Text('Outras artes'),
                   ),
                 if (showPreview)
                   TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
                     onPressed: () => showMypCardsPopup(
                       context,
                       card: card,
@@ -747,10 +758,16 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
                   ),
                 if (confirmedMypCardProduct(card) case final product?)
                   TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
                     onPressed: () => _open(product.page),
                     child: const Text('Ver no MYP Cards'),
                   ),
                 TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
                   onPressed: () => _open(ligaMagicCardUrl(card.catalogName)),
                   icon: const Icon(Icons.local_offer_outlined),
                   label: const Text('Ver na LigaMagic'),
