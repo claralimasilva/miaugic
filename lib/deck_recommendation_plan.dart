@@ -169,6 +169,7 @@ class DeckRecommendationPlan {
         if (item.card.oracleId != null &&
             item.card.analysisMetadata?.colorIdentity != null &&
             item.card.analysisMetadata!.colorIdentity!.every(colors.contains) &&
+            hasCompatibleFetchTarget(item.card, colors) &&
             query.matches(item.card) &&
             (maximumUsdCents == null ||
                 (item.usdCents != null &&

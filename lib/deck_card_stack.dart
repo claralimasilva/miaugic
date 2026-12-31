@@ -12,12 +12,14 @@ class DeckCardStack extends StatelessWidget {
     required this.preview,
     required this.onOpen,
     required this.enabled,
+    this.binderAvailable,
   });
 
   final List<DeckCard> rows;
   final Widget Function(DeckCard) preview;
   final ValueChanged<DeckCard> onOpen;
   final bool enabled;
+  final int Function(DeckCard)? binderAvailable;
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +65,13 @@ class DeckCardStack extends StatelessWidget {
                             '×${rows[i].quantity}',
                             style: theme.textTheme.labelSmall,
                           ),
+                          if ((binderAvailable?.call(rows[i]) ?? 0) > 0) ...[
+                            const SizedBox(width: 6),
+                            Text(
+                              'Na coleção: ${binderAvailable!(rows[i])}',
+                              style: theme.textTheme.labelSmall,
+                            ),
+                          ],
                         ],
                       ),
                     ),

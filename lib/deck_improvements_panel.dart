@@ -111,6 +111,7 @@ Future<MesaCardArt?> showDeckImprovements(
   Future<void> Function()? copyEdhrec,
   Future<void> Function()? openEdhrec,
   DeckImprovementCache? cache,
+  int Function(MesaCardArt)? binderAvailable,
 }) => showDialog<MesaCardArt>(
   context: context,
   builder: (_) => _ImprovementDialog(
@@ -124,6 +125,7 @@ Future<MesaCardArt?> showDeckImprovements(
     copyEdhrec: copyEdhrec,
     openEdhrec: openEdhrec,
     cache: cache,
+    binderAvailable: binderAvailable,
   ),
 );
 
@@ -139,6 +141,7 @@ class _ImprovementDialog extends StatefulWidget {
     this.copyEdhrec,
     this.openEdhrec,
     this.cache,
+    this.binderAvailable,
   });
   final LocalDeck deck;
   final MesaArtSearch catalog;
@@ -149,6 +152,7 @@ class _ImprovementDialog extends StatefulWidget {
   final Future<void> Function(BuildContext, MesaCardArt)? openArt;
   final Future<void> Function()? copyEdhrec, openEdhrec;
   final DeckImprovementCache? cache;
+  final int Function(MesaCardArt)? binderAvailable;
 
   @override
   State<_ImprovementDialog> createState() => _ImprovementDialogState();
@@ -415,6 +419,8 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
             Center(child: SizedBox(height: 270, child: widget.preview(card))),
             if (card.typeLine != null) Text(card.typeLine!),
             Text(_roles(card)),
+            if ((widget.binderAvailable?.call(card) ?? 0) > 0)
+              Text('Na coleção: ${widget.binderAvailable!(card)}'),
             Text('${_priceLabel(item.usdCents)} · Scryfall (não foil)'),
             const Text(
               'Cotação indicativa desta edição, não preço MYP Cards/LigaMagic em reais.',
@@ -731,6 +737,7 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                 delegate: SliverChildBuilderDelegate((_, index) {
                   final item = results[index];
                   final card = item.card;
+                  final available = widget.binderAvailable?.call(card) ?? 0;
                   return ListTile(
                     key: ValueKey('deck-improvement-${card.oracleId}'),
                     leading: SizedBox(
@@ -740,7 +747,8 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
                     ),
                     title: Text(card.name),
                     subtitle: Text(
-                      '${_roles(card)}\n${_priceLabel(item.usdCents)}',
+                      '${_roles(card)}\n${_priceLabel(item.usdCents)}'
+                      '${available > 0 ? '\nNa coleção: $available' : ''}',
                     ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: _busy ? null : () => _details(item),
