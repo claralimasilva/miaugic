@@ -4030,8 +4030,11 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     }
     _frames.clear();
     _providers.clear();
+    _gridScroll.dispose();
     super.dispose();
   }
+
+  final _gridScroll = ScrollController();
 
   @override
   void initState() {
@@ -4091,55 +4094,122 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     );
   }
 
-  Widget _artGrid() => SizedBox(
-    height: 126,
-    child: GridView.builder(
-      key: const Key('deck-art-thumbnails'),
-      primary: false,
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 100,
-        mainAxisSpacing: 4,
-        crossAxisSpacing: 4,
-        childAspectRatio: .72,
-      ),
-      itemCount: _arts.length,
-      itemBuilder: (context, index) {
-        final art = _arts[index];
-        final selected = index == _target;
-        final colors = Theme.of(context).colorScheme;
-        final label = 'Selecionar arte ${index + 1}';
-        return Semantics(
-          button: true,
-          selected: selected,
-          label: label,
-          child: Tooltip(
-            message: label,
-            child: InkWell(
-              key: ValueKey('deck-art-thumbnail-$index'),
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _selectArt(index),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  border: Border.all(
-                    color: selected ? colors.primary : colors.outlineVariant,
-                    width: selected ? 2 : 1,
-                  ),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(3),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(5),
-                    child: _thumbnail(art),
-                  ),
-                ),
-              ),
+  Widget _artGrid() => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (_arts.length > 3)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(
+            'Outras opções · deslize para ver mais',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-        );
-      },
-    ),
+        ),
+      SizedBox(
+        height: _arts.length > 3 ? 236 : 136,
+        child: Scrollbar(
+          controller: _gridScroll,
+          thumbVisibility: _arts.length > 3,
+          child: GridView.builder(
+            key: const Key('deck-art-thumbnails'),
+            controller: _gridScroll,
+            primary: false,
+            padding: EdgeInsets.only(right: _arts.length > 3 ? 10 : 0),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 108,
+              mainAxisSpacing: 6,
+              crossAxisSpacing: 6,
+              childAspectRatio: .72,
+            ),
+            itemCount: _arts.length,
+            itemBuilder: (context, index) {
+              final art = _arts[index];
+              final selected = index == _target;
+              final colors = Theme.of(context).colorScheme;
+              final label = 'Selecionar arte ${index + 1}';
+              return Semantics(
+                button: true,
+                selected: selected,
+                label: label,
+                child: Tooltip(
+                  message: label,
+                  child: InkWell(
+                    key: ValueKey('deck-art-thumbnail-$index'),
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _selectArt(index),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: selected
+                              ? colors.primary
+                              : colors.outlineVariant,
+                          width: selected ? 2 : 1,
+                        ),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(3),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(5),
+                          child: _thumbnail(art),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    ],
   );
+
+  Widget? _artMenu() {
+    if (widget.previewOnly && widget.openLiga == null) return null;
+    return PopupMenuButton<String>(
+      key: const Key('deck-art-actions-menu'),
+      tooltip: 'Mais opções da arte',
+      icon: const Icon(Icons.more_vert),
+      onSelected: (value) {
+        if (value == 'original' && widget.row.alternateArt != null) {
+          Navigator.pop(context, const _DeckArtChoice(null));
+        } else if (value == 'liga') {
+          widget.openLiga?.call();
+        }
+      },
+      itemBuilder: (_) => [
+        if (!widget.previewOnly)
+          PopupMenuItem<String>(
+            key: const Key('deck-art-restore-original'),
+            value: 'original',
+            enabled: widget.row.alternateArt != null,
+            child: const Row(
+              children: [
+                Icon(Icons.restore),
+                SizedBox(width: 12),
+                Expanded(child: Text('Voltar arte original')),
+              ],
+            ),
+          ),
+        if (widget.openLiga != null)
+          const PopupMenuItem<String>(
+            key: Key('deck-art-open-liga'),
+            value: 'liga',
+            child: Row(
+              children: [
+                Icon(Icons.open_in_new),
+                SizedBox(width: 12),
+                Expanded(child: Text('Ver na LigaMagic')),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 
   Future<void> _compareArt() async {
     if (!_canUse) return;
@@ -4239,25 +4309,65 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
   @override
   Widget build(BuildContext context) {
     final art = _arts[_index];
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final caption = [
+      _index == 0 ? 'Arte original' : art.editionName ?? 'Outra impressão',
+      if (art.artist.isNotEmpty) art.artist,
+    ].join(' · ');
+    final menu = _artMenu();
     return AlertDialog(
-      title: const Text('Outras artes'),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      titlePadding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      title: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Outras artes'),
+                Text(
+                  'Arte ${_index + 1} de ${_arts.length}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (menu != null) menu,
+        ],
+      ),
       content: SizedBox(
-        width: 360,
+        width: 380,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Arte ${_index + 1} de ${_arts.length}'),
               Row(
                 children: [
                   IconButton(
                     tooltip: 'Arte anterior',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 48,
+                    ),
                     onPressed: _target == 0 ? null : () => _move(-1),
                     icon: const Icon(Icons.chevron_left),
                   ),
-                  Expanded(child: SizedBox(height: 180, child: _preview(art))),
+                  Expanded(child: SizedBox(height: 224, child: _preview(art))),
                   IconButton(
                     tooltip: 'Próxima arte',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 48,
+                    ),
                     onPressed: _target + 1 == _arts.length
                         ? null
                         : () => _move(1),
@@ -4265,37 +4375,74 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
                   ),
                 ],
               ),
+              const SizedBox(height: 4),
               Text(
-                _index == 0
-                    ? 'Arte original'
-                    : art.editionName ?? 'Outra impressão',
+                caption,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
               ),
-              Text(art.artist),
-              if (_index != _target) const Text('Preparando próxima arte…'),
-              if (_imageError case final error?) Text(error),
+              if (_index != _target)
+                const Text(
+                  'Preparando próxima arte…',
+                  textAlign: TextAlign.center,
+                ),
+              if (_imageError case final error?)
+                Text(error, textAlign: TextAlign.center),
               if (_loading) const LinearProgressIndicator(),
-              if (_status case final status?) Text(status),
               if (_arts.length > 1) ...[
+                const SizedBox(height: 8),
+                Center(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed:
+                        _canUse && art.image != widget.row.displayedArt.image
+                        ? _compareArt
+                        : null,
+                    icon: const Icon(Icons.compare_outlined),
+                    label: Text(
+                      widget.previewOnly
+                          ? 'Comparar com a arte original'
+                          : 'Comparar com a arte em uso',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 _artGrid(),
-                OutlinedButton.icon(
-                  onPressed:
-                      _canUse && art.image != widget.row.displayedArt.image
-                      ? _compareArt
-                      : null,
-                  icon: const Icon(Icons.compare_outlined),
-                  label: Text(
-                    widget.previewOnly
-                        ? 'Comparar com a arte original'
-                        : 'Comparar com a arte em uso',
+              ],
+              if (_status case final status?) ...[
+                const SizedBox(height: 8),
+                Text(
+                  status,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
                   ),
                 ),
               ],
+              const SizedBox(height: 6),
               Text(
                 widget.previewOnly
                     ? 'Visualização temporária. Nenhuma carta nem preço é alterado.'
                     : 'A edição, quantidade e função da carta não mudam.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
               ),
-              const Text(mesaArtNotice),
+              const SizedBox(height: 4),
+              Text(
+                mesaArtNotice,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
             ],
           ),
         ),
@@ -4305,13 +4452,7 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
           onPressed: () => Navigator.pop(context),
           child: Text(widget.previewOnly ? 'Fechar' : 'Cancelar'),
         ),
-        if (!widget.previewOnly) ...[
-          TextButton(
-            onPressed: widget.row.alternateArt == null
-                ? null
-                : () => Navigator.pop(context, const _DeckArtChoice(null)),
-            child: const Text('Voltar arte original'),
-          ),
+        if (!widget.previewOnly)
           FilledButton(
             onPressed: _canUse
                 ? () => Navigator.pop(
@@ -4320,13 +4461,6 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
                   )
                 : null,
             child: const Text('Usar arte'),
-          ),
-        ],
-        if (widget.openLiga != null)
-          TextButton.icon(
-            onPressed: widget.openLiga,
-            icon: const Icon(Icons.open_in_new),
-            label: const Text('Ver na LigaMagic'),
           ),
       ],
     );
