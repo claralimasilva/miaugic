@@ -166,13 +166,45 @@ class CardScanner(private val activity: Activity) {
         try {
             recognizer.process(InputImage.fromBitmap(bitmap, 0))
                 .addOnSuccessListener { text ->
-                    // The title is generally near the top. No claim of exact identity:
-                    // all candidates are presented locally for explicit confirmation.
-                    val candidates = text.textBlocks.flatMap { it.lines }
-                        .sortedBy { it.boundingBox?.top ?: Int.MAX_VALUE }
-                        .map { it.text.trim() }
-                        .filter { it.length in 2..80 && it.any(Char::isLetter) }
-                        .distinct().take(6)
+                    // The title is generally near the top-left of the card.
+                    // Prefer plausible title lines over mana costs, stats, or
+                    // copyright footers while still keeping a fallback so a
+                    // valid short name is never silently discarded.
+                    val rawLines = text.textBlocks.flatMap { it.lines }
+                        .mapNotNull { line ->
+                            val clean = line.text.trim()
+                                .replace(Regex("\\s+"), " ")
+                            if (clean.length in 2..80 && clean.any(Char::isLetter)) {
+                                line to clean
+                            } else {
+                                null
+                            }
+                        }
+                    val imageHeight = maxOf(bitmap.height, 1)
+                    val topBand = (imageHeight * 0.35f).toInt()
+                    fun isLikelyNoise(value: String): Boolean {
+                        val lower = value.lowercase()
+                        if (lower.contains("©") || lower.contains("wizards of the coast")) {
+                            return true
+                        }
+                        if (Regex("^[0-9wubrgxcs/\\s+−-]+$", RegexOption.IGNORE_CASE).matches(value)) {
+                            return true
+                        }
+                        return value.count(Char::isLetter) < 2
+                    }
+                    val ranked = rawLines.sortedWith(
+                        compareBy<Pair<com.google.mlkit.vision.text.Text.Line, String>>(
+                            { isLikelyNoise(it.second) },
+                            { (it.first.boundingBox?.top ?: Int.MAX_VALUE) > topBand },
+                            { (it.first.boundingBox?.top ?: Int.MAX_VALUE) / 48 },
+                            { it.first.boundingBox?.left ?: Int.MAX_VALUE },
+                        )
+                    )
+                    val filtered = ranked.map { it.second }
+                        .filterNot(::isLikelyNoise)
+                        .distinct()
+                    val fallback = ranked.map { it.second }.distinct()
+                    val candidates = (if (filtered.isNotEmpty()) filtered else fallback).take(6)
                     finish(result, candidates)
                 }
                 .addOnFailureListener { finish(result, null, "recognition") }
