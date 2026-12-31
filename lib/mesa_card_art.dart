@@ -682,6 +682,8 @@ class MesaArtSearch {
   final Future<void> Function(Duration) _delay;
   static const _searchInterval = Duration(milliseconds: 550);
   final _cache = <String, ({DateTime at, List<MesaCardArt> cards})>{};
+  final _printingsPageCache =
+      <String, ({DateTime at, List<MesaCardArt> cards, bool hasMore})>{};
   Future<List<MesaCardArt>>? _pending;
   bool _improvementPending = false;
   final _improvementCache =
@@ -945,6 +947,14 @@ class MesaArtSearch {
     if (name.runes.length < 2 || name.runes.length > 80) {
       throw const MesaArtSearchProblem('Identidade da carta não confirmada.');
     }
+    final key = 'printings:$id:$page:${name.toLowerCase()}';
+    final now = _now();
+    final cached = _printingsPageCache.remove(key);
+    if (cached != null &&
+        now.difference(cached.at).abs() < const Duration(minutes: 20)) {
+      _printingsPageCache[key] = cached;
+      return (cards: cached.cards, hasMore: cached.hasMore);
+    }
     final waitUntil = _nextRequest;
     final initialWait = waitUntil?.difference(_now()) ?? Duration.zero;
     if (initialWait > const Duration(seconds: 2)) {
@@ -1027,7 +1037,12 @@ class MesaArtSearch {
       });
       if (art != null && seen.add(art.source)) cards.add(art);
     }
-    return (cards: List<MesaCardArt>.unmodifiable(cards), hasMore: hasMore);
+    final result = List<MesaCardArt>.unmodifiable(cards);
+    _printingsPageCache[key] = (at: _now(), cards: result, hasMore: hasMore);
+    if (_printingsPageCache.length > 12) {
+      _printingsPageCache.remove(_printingsPageCache.keys.first);
+    }
+    return (cards: result, hasMore: hasMore);
   }
 
   Future<List<MesaCardArt>> search(
