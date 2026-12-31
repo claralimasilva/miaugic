@@ -2034,18 +2034,130 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
             }
           }
 
+          final theme = Theme.of(dialogContext);
+          final colors = theme.colorScheme;
+          final isCommander = live.commanderRowIds.contains(row.id);
+          final canRemove = _canRemove(live, row);
+          final meta = [
+            if (row.card.editionName case final edition?) edition,
+            if (row.card.typeLine case final type?) type,
+          ].join(' · ');
+          final hasMenu = !considering || canRemove;
           return AlertDialog(
-            title: Text(row.card.name),
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 20,
+            ),
+            titlePadding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+            contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            title: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    row.card.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (hasMenu)
+                  PopupMenuButton<String>(
+                    key: const Key('deck-detail-actions-menu'),
+                    tooltip: 'Mais opções da carta',
+                    enabled: !locked,
+                    icon: const Icon(Icons.more_vert),
+                    onSelected: (value) async {
+                      if (value == 'commander') {
+                        await edit(() => _setCommanderDesignation(live, row));
+                      } else if (value == 'partner') {
+                        await edit(() => _chooseSecondCommander(live, row));
+                      } else if (value == 'remove') {
+                        Navigator.pop(dialogContext);
+                        if (considering) {
+                          await _removeConsidering(live, row);
+                        } else {
+                          await _removeRows(live, {row.id});
+                        }
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      if (!reserve && !considering)
+                        PopupMenuItem<String>(
+                          key: const Key('deck-detail-commander'),
+                          value: 'commander',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.shield_outlined),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  isCommander
+                                      ? 'Tirar comandante'
+                                      : 'Definir comandante',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (!reserve &&
+                          !considering &&
+                          live.commander != null &&
+                          !isCommander)
+                        PopupMenuItem<String>(
+                          key: const Key('deck-detail-partner'),
+                          value: 'partner',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.group_add_outlined),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  live.partnerRowId == null
+                                      ? 'Definir segundo comandante'
+                                      : 'Trocar segundo comandante',
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      PopupMenuItem<String>(
+                        key: const Key('deck-detail-remove'),
+                        value: 'remove',
+                        enabled: canRemove,
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.delete_outline,
+                              color: canRemove ? colors.error : null,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                considering
+                                    ? 'Remover da avaliação'
+                                    : 'Remover todas as cópias',
+                                style: TextStyle(
+                                  color: canRemove ? colors.error : null,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
             content: SizedBox(
-              width: 360,
+              width: 380,
               child: SingleChildScrollView(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     SizedBox(
-                      height: (MediaQuery.sizeOf(dialogContext).height * .42)
-                          .clamp(180.0, 360.0)
+                      height: (MediaQuery.sizeOf(dialogContext).height * .36)
+                          .clamp(180.0, 320.0)
                           .toDouble(),
                       child: Center(
                         child: _deckArtPreview(
@@ -2054,63 +2166,37 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         ),
                       ),
                     ),
-                    if (row.card.editionName case final edition?) Text(edition),
-                    if (row.card.typeLine case final type?) Text(type),
-                    if (_binderAvailable(row.card) > 0)
-                      Text('Na coleção: ${_binderAvailable(row.card)}'),
-                    if (row.alternateArt != null)
-                      const Text(
-                        'Arte escolhida separadamente da edição da carta.',
-                      ),
-                    const SizedBox(height: 8),
-                    _roleDetails(
-                      row.card,
-                      row.functionalRoles,
-                      manual: row.manualRoles != null,
-                    ),
-                    TextButton.icon(
-                      key: const Key('deck-manual-roles'),
-                      onPressed: locked
-                          ? null
-                          : () => edit(() => _editRoles(live, row)),
-                      icon: const Icon(Icons.edit_outlined),
-                      label: const Text('Editar funções'),
-                    ),
-                    Wrap(
-                      spacing: 4,
-                      children: [
-                        TextButton.icon(
-                          key: const Key('deck-similar'),
-                          onPressed: locked
-                              ? null
-                              : () => edit(
-                                  () => _showSimilar(
-                                    live,
-                                    row,
-                                    canSwap:
-                                        !reserve &&
-                                        !considering &&
-                                        _canRemove(live, row),
-                                  ),
-                                ),
-                          icon: const Icon(Icons.compare_arrows),
-                          label: const Text('Cartas parecidas'),
+                    if (meta.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        meta,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
                         ),
-                        if (!reserve && !considering && _canRemove(live, row))
-                          TextButton.icon(
-                            onPressed: locked
-                                ? null
-                                : () =>
-                                      edit(() => _replaceWithSearch(live, row)),
-                            icon: const Icon(Icons.swap_horiz),
-                            label: const Text('Trocar carta'),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
+                      ),
+                    ],
+                    if (_binderAvailable(row.card) > 0)
+                      Text(
+                        'Na coleção: ${_binderAvailable(row.card)}',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    if (row.alternateArt != null)
+                      Text(
+                        'Arte escolhida separadamente da edição da carta.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
-                      runSpacing: 4,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         if ((row.owned ?? 0) == row.quantity)
@@ -2144,18 +2230,108 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                               : () => edit(() => _editNote(live, row)),
                           icon: const Icon(Icons.chat_bubble_outline),
                         ),
+                        if (!considering)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip:
+                                    'Remover uma cópia de ${row.card.name}',
+                                visualDensity: VisualDensity.compact,
+                                onPressed:
+                                    locked || (!canRemove && row.quantity == 1)
+                                    ? null
+                                    : () => edit(
+                                        () => reserve
+                                            ? _changeReserve(live, row, -1)
+                                            : _change(live, row.card, -1),
+                                      ),
+                                icon: const Icon(Icons.remove_circle_outline),
+                              ),
+                              Text('${row.quantity}'),
+                              IconButton(
+                                tooltip:
+                                    'Adicionar uma cópia de ${row.card.name}',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: locked
+                                    ? null
+                                    : () => edit(
+                                        () => reserve
+                                            ? _changeReserve(live, row, 1)
+                                            : _change(live, row.card, 1),
+                                      ),
+                                icon: const Icon(Icons.add_circle_outline),
+                              ),
+                            ],
+                          ),
                       ],
                     ),
                     if (row.quantity > 1)
-                      Text(
-                        '${row.owned ?? 0} de ${row.quantity} cópias em mãos',
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '${row.owned ?? 0} de ${row.quantity} cópias em mãos',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
                       ),
                     if (row.note case final note? when note.isNotEmpty)
-                      Text(note, maxLines: 3, overflow: TextOverflow.ellipsis),
-                    if (considering)
-                      Wrap(
-                        children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          note,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    if (!considering && !canRemove)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Tire a carta da função de comandante antes de removê-la.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    const Divider(height: 20),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _roleDetails(
+                          row.card,
+                          row.functionalRoles,
+                          manual: row.manualRoles != null,
+                        ),
+                        TextButton.icon(
+                          key: const Key('deck-manual-roles'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: locked
+                              ? null
+                              : () => edit(() => _editRoles(live, row)),
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Editar funções'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        if (considering)
                           TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
                             onPressed: locked
                                 ? null
                                 : () async {
@@ -2165,116 +2341,58 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                             icon: const Icon(Icons.playlist_add),
                             label: const Text('Mover para o deck'),
                           ),
-                          TextButton.icon(
-                            onPressed: locked
-                                ? null
-                                : () => edit(() => _chooseArt(live, row)),
-                            icon: const Icon(Icons.image_outlined),
-                            label: const Text('Outras artes'),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
                           ),
-                        ],
-                      )
-                    else
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          IconButton(
-                            tooltip: 'Remover uma cópia de ${row.card.name}',
-                            onPressed:
-                                locked ||
-                                    (!_canRemove(live, row) &&
-                                        row.quantity == 1)
-                                ? null
-                                : () => edit(
-                                    () => reserve
-                                        ? _changeReserve(live, row, -1)
-                                        : _change(live, row.card, -1),
+                          onPressed: locked
+                              ? null
+                              : () => edit(() => _chooseArt(live, row)),
+                          icon: const Icon(Icons.image_outlined),
+                          label: Text(
+                            row.alternateArt == null || considering
+                                ? 'Outras artes'
+                                : 'Arte escolhida',
+                          ),
+                        ),
+                        TextButton.icon(
+                          key: const Key('deck-similar'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: locked
+                              ? null
+                              : () => edit(
+                                  () => _showSimilar(
+                                    live,
+                                    row,
+                                    canSwap:
+                                        !reserve && !considering && canRemove,
                                   ),
-                            icon: const Icon(Icons.remove_circle_outline),
-                          ),
-                          Text('${row.quantity}'),
-                          IconButton(
-                            tooltip: 'Adicionar uma cópia de ${row.card.name}',
-                            onPressed: locked
-                                ? null
-                                : () => edit(
-                                    () => reserve
-                                        ? _changeReserve(live, row, 1)
-                                        : _change(live, row.card, 1),
-                                  ),
-                            icon: const Icon(Icons.add_circle_outline),
-                          ),
-                          if (!reserve)
-                            TextButton(
-                              onPressed: locked
-                                  ? null
-                                  : () => edit(
-                                      () => _setCommanderDesignation(live, row),
-                                    ),
-                              child: Text(
-                                live.commanderRowIds.contains(row.id)
-                                    ? 'Tirar comandante'
-                                    : 'Definir comandante',
-                              ),
-                            ),
-                          if (!reserve &&
-                              !considering &&
-                              live.commander != null &&
-                              !live.commanderRowIds.contains(row.id))
-                            TextButton(
-                              onPressed: locked
-                                  ? null
-                                  : () => edit(
-                                      () => _chooseSecondCommander(live, row),
-                                    ),
-                              child: Text(
-                                live.partnerRowId == null
-                                    ? 'Definir segundo comandante'
-                                    : 'Trocar segundo comandante',
-                              ),
-                            ),
+                                ),
+                          icon: const Icon(Icons.compare_arrows),
+                          label: const Text('Cartas parecidas'),
+                        ),
+                        if (!reserve && !considering && canRemove)
                           TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
                             onPressed: locked
                                 ? null
-                                : () => edit(() => _chooseArt(live, row)),
-                            icon: const Icon(Icons.image_outlined),
-                            label: Text(
-                              row.alternateArt == null
-                                  ? 'Outras artes'
-                                  : 'Arte escolhida',
-                            ),
+                                : () =>
+                                      edit(() => _replaceWithSearch(live, row)),
+                            icon: const Icon(Icons.swap_horiz),
+                            label: const Text('Trocar carta'),
                           ),
-                        ],
-                      ),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: Theme.of(dialogContext)
-                            .colorScheme
-                            .error,
-                      ),
-                      onPressed: locked || !_canRemove(live, row)
-                          ? null
-                          : () async {
-                              Navigator.pop(dialogContext);
-                              if (considering) {
-                                await _removeConsidering(live, row);
-                              } else {
-                                await _removeRows(live, {row.id});
-                              }
-                            },
-                      icon: const Icon(Icons.delete_outline),
-                      label: Text(
-                        considering
-                            ? 'Remover da avaliação'
-                            : 'Remover todas as cópias',
-                      ),
+                      ],
                     ),
-                    if (!considering && !_canRemove(live, row))
-                      const Text(
-                        'Tire a carta da função de comandante antes de removê-la.',
-                      ),
+                    const Divider(height: 20),
+                    Text(
+                      'Preços da carta original',
+                      style: theme.textTheme.labelLarge,
+                    ),
                     const SizedBox(height: 8),
-                    const Text('Preços da carta original'),
                     LayoutBuilder(
                       builder: (_, bounds) {
                         final width = bounds.maxWidth >= 260
@@ -2341,20 +2459,27 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                     ),
                     if (open != null &&
                         confirmedMypCardProduct(row.card) != null)
-                      TextButton(
-                        onPressed: locked
-                            ? null
-                            : () async {
-                                final product = confirmedMypCardProduct(
-                                  row.card,
-                                );
-                                if (product != null) await open(product.page);
-                              },
-                        child: const Text('Ver no MYP Cards'),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: locked
+                              ? null
+                              : () async {
+                                  final product = confirmedMypCardProduct(
+                                    row.card,
+                                  );
+                                  if (product != null) await open(product.page);
+                                },
+                          child: const Text('Ver no MYP Cards'),
+                        ),
                       ),
-                    const Text(
+                    const SizedBox(height: 6),
+                    Text(
                       'O link abre a carta original pelo nome; escolha a edição no site. '
                       'Consulte cada fonte quando quiser. Nenhum preço é estimado aqui.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ),

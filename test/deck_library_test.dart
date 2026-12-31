@@ -1910,8 +1910,9 @@ void main() {
           .quantity,
       2,
     );
+    await tester.tap(find.byKey(const Key('deck-detail-actions-menu')));
+    await tester.pumpAndSettle();
     final commander = find.text('Definir comandante');
-    await tester.ensureVisible(commander);
     await tester.tap(commander);
     await tester.pumpAndSettle();
     expect((await DeckLibrary.load()).single.commanderRowId, alphaId);
