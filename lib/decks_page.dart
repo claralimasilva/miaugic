@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -90,6 +91,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   final _collapsedSections = <String>{};
   final _expandedRoleSections = <String>{};
   String _collectionFilter = 'Todos';
+  bool _selecting = false;
+  final _selectedRowIds = <String>{};
 
   bool _visibleRow(DeckCard row) => switch (_collectionFilter) {
     'Tenho' => (row.owned ?? 0) > 0,
@@ -392,10 +395,18 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   bool backToDeckList() {
+    if (_selecting) {
+      setState(() {
+        _selecting = false;
+        _selectedRowIds.clear();
+      });
+      return true;
+    }
     if (!_showBinder && _selected == null) return false;
     setState(() {
       _showBinder = false;
       _selected = null;
+      _selectedRowIds.clear();
     });
     return true;
   }
@@ -2599,6 +2610,288 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     );
   }
 
+  void _toggleSelection(String rowId) {
+    setState(() {
+      if (!_selectedRowIds.remove(rowId)) _selectedRowIds.add(rowId);
+      if (_selectedRowIds.isEmpty) _selecting = false;
+    });
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selecting = false;
+      _selectedRowIds.clear();
+    });
+  }
+
+  Future<void> _bulkSetOwned(LocalDeck deck, {required bool owned}) async {
+    if (!_isCurrent(deck) || _selectedRowIds.isEmpty) return;
+    final ids = Set<String>.from(_selectedRowIds);
+    var next = deck;
+    for (final row in [...deck.cards, ...deck.sideboard]) {
+      if (ids.contains(row.id)) {
+        next = next.setOwned(row.id, owned ? row.quantity : 0);
+      }
+    }
+    if (identical(next, deck)) {
+      _exitSelection();
+      return;
+    }
+    await _replace(next);
+    if (mounted) {
+      _exitSelection();
+      _message(
+        owned
+            ? 'Cartas selecionadas marcadas como Tenho.'
+            : 'Cartas selecionadas marcadas como Falta.',
+      );
+    }
+  }
+
+  Widget _selectionBar(LocalDeck deck) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final allRows = [...deck.cards, ...deck.sideboard];
+    final validSelected = allRows
+        .where((row) => _selectedRowIds.contains(row.id))
+        .toList();
+    final allSelected =
+        allRows.isNotEmpty && validSelected.length == allRows.length;
+    final removable = validSelected
+        .where((row) => _canRemove(deck, row))
+        .map((row) => row.id)
+        .toSet();
+    return Container(
+      key: const Key('deck-selection-bar'),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 6, 4, 8),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${validSelected.length} ${validSelected.length == 1 ? 'selecionada' : 'selecionadas'}',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: colors.onPrimaryContainer,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              TextButton(
+                key: const Key('deck-selection-all'),
+                onPressed: _busy || allRows.isEmpty
+                    ? null
+                    : () => setState(() {
+                        if (allSelected) {
+                          _selectedRowIds.clear();
+                        } else {
+                          _selectedRowIds
+                            ..clear()
+                            ..addAll(allRows.map((row) => row.id));
+                        }
+                      }),
+                child: Text(allSelected ? 'Limpar' : 'Todas'),
+              ),
+              IconButton(
+                key: const Key('deck-selection-close'),
+                tooltip: 'Sair da seleção',
+                onPressed: _exitSelection,
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              FilledButton.icon(
+                key: const Key('deck-selection-owned'),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: _busy || validSelected.isEmpty
+                    ? null
+                    : () => _bulkSetOwned(deck, owned: true),
+                icon: const Icon(Icons.check),
+                label: const Text('Tenho'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('deck-selection-missing'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: _busy || validSelected.isEmpty
+                    ? null
+                    : () => _bulkSetOwned(deck, owned: false),
+                icon: const Icon(Icons.remove_done_outlined),
+                label: const Text('Falta'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('deck-selection-delete'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: colors.error,
+                ),
+                onPressed: _busy || removable.isEmpty
+                    ? null
+                    : () async {
+                        await _removeRows(deck, removable);
+                        if (mounted) _exitSelection();
+                      },
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Remover'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showCardActions(
+    LocalDeck deck,
+    DeckCard row, {
+    required bool reserve,
+    ui.Image? image,
+  }) async {
+    if (_busy || _selecting) return;
+    final isCommander = deck.commanderRowIds.contains(row.id);
+    final canRemove = _canRemove(deck, row);
+    final hasAllOwned = (row.owned ?? 0) == row.quantity;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final colors = theme.colorScheme;
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(row.card.name, style: theme.textTheme.titleMedium),
+                      if (row.card.editionName case final edition?)
+                        Text(
+                          edition,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                if (CardImageClipboard.supported || image != null)
+                  ListTile(
+                    key: const Key('card-action-copy-image'),
+                    leading: const Icon(Icons.copy_outlined),
+                    title: const Text('Copiar imagem'),
+                    onTap: () => Navigator.pop(sheetContext, 'copy'),
+                  ),
+                ListTile(
+                  key: const Key('card-action-select'),
+                  leading: const Icon(Icons.checklist),
+                  title: const Text('Selecionar cartas'),
+                  onTap: () => Navigator.pop(sheetContext, 'select'),
+                ),
+                ListTile(
+                  key: const Key('card-action-owned'),
+                  leading: Icon(
+                    hasAllOwned
+                        ? Icons.remove_done_outlined
+                        : Icons.inventory_2_outlined,
+                  ),
+                  title: Text(
+                    hasAllOwned ? 'Desmarcar que tenho' : 'Marcar que tenho',
+                  ),
+                  onTap: () => Navigator.pop(sheetContext, 'owned'),
+                ),
+                ListTile(
+                  key: const Key('card-action-art'),
+                  leading: const Icon(Icons.image_outlined),
+                  title: Text(
+                    row.alternateArt == null
+                        ? 'Outras artes'
+                        : 'Arte escolhida',
+                  ),
+                  onTap: () => Navigator.pop(sheetContext, 'art'),
+                ),
+                if (!reserve)
+                  ListTile(
+                    key: const Key('card-action-commander'),
+                    leading: const Icon(Icons.shield_outlined),
+                    title: Text(
+                      isCommander ? 'Tirar comandante' : 'Definir comandante',
+                    ),
+                    onTap: () => Navigator.pop(sheetContext, 'commander'),
+                  ),
+                ListTile(
+                  key: const Key('card-action-details'),
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('Detalhes e preços'),
+                  onTap: () => Navigator.pop(sheetContext, 'details'),
+                ),
+                ListTile(
+                  key: const Key('card-action-delete'),
+                  enabled: canRemove,
+                  leading: Icon(
+                    Icons.delete_outline,
+                    color: canRemove ? colors.error : null,
+                  ),
+                  title: Text(
+                    'Remover todas as cópias',
+                    style: TextStyle(color: canRemove ? colors.error : null),
+                  ),
+                  onTap: () => Navigator.pop(sheetContext, 'delete'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'copy':
+        await copyCardImage(context, image);
+        return;
+      case 'select':
+        setState(() {
+          _selecting = true;
+          _selectedRowIds.add(row.id);
+        });
+        return;
+      case 'owned':
+        await _editOwned(deck, row);
+        return;
+      case 'art':
+        await _chooseArt(deck, row);
+        return;
+      case 'commander':
+        await _setCommanderDesignation(deck, row);
+        return;
+      case 'details':
+        await _cardDetails(deck, row, reserve: reserve);
+        return;
+      case 'delete':
+        if (canRemove) await _removeRows(deck, {row.id});
+        return;
+    }
+  }
+
   Widget _row(
     LocalDeck deck,
     DeckCard row,
@@ -2606,15 +2899,34 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     bool reserve = false,
   }) {
     final available = _binderAvailable(row.card);
+    final selected = _selecting && _selectedRowIds.contains(row.id);
     final meta = [
       if (row.card.editionName case final edition?) edition,
       if (row.card.typeLine case final type?) type,
     ].join(' · ');
-    final secondary = Theme.of(context).colorScheme.onSurfaceVariant;
+    final colors = Theme.of(context).colorScheme;
+    final secondary = colors.onSurfaceVariant;
     return Card(
+      shape: selected
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: colors.primary, width: 2),
+            )
+          : null,
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: _busy ? null : () => _cardDetails(deck, row, reserve: reserve),
+        onTap: _busy
+            ? null
+            : () {
+                if (_selecting) {
+                  _toggleSelection(row.id);
+                } else {
+                  _cardDetails(deck, row, reserve: reserve);
+                }
+              },
+        onLongPress: _busy
+            ? null
+            : () => _showCardActions(deck, row, reserve: reserve),
         child: Padding(
           padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 4, 8),
           child: Column(
@@ -3046,6 +3358,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       const SizedBox(height: 8),
       _deckQuickActions(deck),
       if (_busy) const LinearProgressIndicator(),
+      if (_selecting) _selectionBar(deck),
       const SizedBox(height: 8),
       _viewSettings(),
       const SizedBox(height: 4),
@@ -3506,65 +3819,106 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     required bool reserve,
     required bool commander,
   }) {
+    final selected = _selecting && _selectedRowIds.contains(row.id);
     final action = _busy
         ? null
-        : () => _cardDetails(deck, row, reserve: reserve);
+        : () {
+            if (_selecting) {
+              _toggleSelection(row.id);
+            } else {
+              _cardDetails(deck, row, reserve: reserve);
+            }
+          };
+    final longPress = _busy
+        ? null
+        : () => _showCardActions(deck, row, reserve: reserve);
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final textStyle = theme.textTheme.labelSmall;
     return Semantics(
       key: ValueKey('deck-grid-card-${row.id}'),
       label: '${row.card.name}, ${row.quantity} cópias',
+      selected: selected,
       button: true,
       enabled: action != null,
       onTap: action,
       excludeSemantics: true,
       child: Card(
         margin: EdgeInsets.zero,
-        color: commander ? theme.colorScheme.secondaryContainer : null,
+        color: commander ? colors.secondaryContainer : null,
+        shape: selected
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: colors.primary, width: 2.5),
+              )
+            : null,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           excludeFromSemantics: true,
           onTap: action,
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Column(
-              children: [
-                Expanded(
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: 63 / 88,
-                      child: LayoutBuilder(
-                        builder: (context, bounds) => ClipRRect(
-                          // Match the card's rounded corners at its actual
-                          // size; do not crop its printed border or artwork.
-                          borderRadius: BorderRadius.circular(
-                            bounds.maxWidth * .045,
-                          ),
-                          child: _deckArtPreview(
-                            row.displayedArt,
-                            widget.artPreviewBuilder,
+          onLongPress: longPress,
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(4),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: Center(
+                        child: AspectRatio(
+                          aspectRatio: 63 / 88,
+                          child: LayoutBuilder(
+                            builder: (context, bounds) => ClipRRect(
+                              // Match the card's rounded corners at its actual
+                              // size; do not crop its printed border or artwork.
+                              borderRadius: BorderRadius.circular(
+                                bounds.maxWidth * .045,
+                              ),
+                              child: CardLongPressInterceptor(
+                                onLongPress: (_, image) => _showCardActions(
+                                  deck,
+                                  row,
+                                  reserve: reserve,
+                                  image: image,
+                                ),
+                                child: _deckArtPreview(
+                                  row.displayedArt,
+                                  widget.artPreviewBuilder,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
+                    Text(
+                      row.card.name,
+                      style: textStyle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text('×${row.quantity}', style: textStyle, maxLines: 1),
+                    if (_binderAvailable(row.card) > 0)
+                      Text(
+                        'Na coleção: ${_binderAvailable(row.card)}',
+                        style: textStyle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+              if (selected)
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: Icon(
+                    Icons.check_circle,
+                    color: colors.primary,
+                    size: 20,
                   ),
                 ),
-                Text(
-                  row.card.name,
-                  style: textStyle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text('×${row.quantity}', style: textStyle, maxLines: 1),
-                if (_binderAvailable(row.card) > 0)
-                  Text(
-                    'Na coleção: ${_binderAvailable(row.card)}',
-                    style: textStyle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
       ),
@@ -4156,10 +4510,16 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     _frames.clear();
     _providers.clear();
     _gridScroll.dispose();
+    _editionScroll.dispose();
     super.dispose();
   }
 
   final _gridScroll = ScrollController();
+  final _editionScroll = ScrollController();
+  bool _byEdition = false;
+  int _page = 1;
+  bool _hasMore = false;
+  bool _loadingMore = false;
 
   @override
   void initState() {
@@ -4175,23 +4535,38 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     }
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  Future<void> _load({bool more = false}) async {
+    if (more && (_loading || _loadingMore || !_hasMore)) return;
+    setState(() {
+      if (more) {
+        _loadingMore = true;
+      } else {
+        _loading = true;
+      }
+    });
+    final nextPage = more ? _page + 1 : 1;
     try {
-      final found = await widget.catalog.printings(widget.row.card);
+      final result = await widget.catalog.printingsPage(
+        widget.row.card,
+        page: nextPage,
+      );
       if (!mounted) return;
       setState(() {
         final seen = _arts.map((art) => art.image.path).toSet();
         _arts.addAll(
-          found.where(
+          result.cards.where(
             (art) =>
                 DeckCard.canUseAlternate(widget.row.card, art) &&
                 seen.add(art.image.path),
           ),
         );
+        _page = nextPage;
+        _hasMore = result.hasMore;
         _status = _arts.length == 1
             ? 'Nenhuma outra arte confirmada nesta consulta.'
-            : 'Até 8 resultados do catálogo por consulta, além da arte salva.';
+            : _hasMore
+            ? '${_arts.length} artes carregadas · toque em Ver mais para ver outras edições.'
+            : '${_arts.length} artes disponíveis nesta consulta.';
       });
       _warmWindow();
     } on MesaArtSearchProblem catch (error) {
@@ -4201,7 +4576,12 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
         setState(() => _status = 'Não foi possível consultar as artes.');
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadingMore = false;
+        });
+      }
     }
   }
 
@@ -4219,79 +4599,145 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     );
   }
 
-  Widget _artGrid() => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      if (_arts.length > 3)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Text(
-            'Outras opções · deslize para ver mais',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+  Widget _artGrid() {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final many = _arts.length > 3;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (many)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ChoiceChip(
+                  key: const Key('deck-art-view-grid'),
+                  visualDensity: VisualDensity.compact,
+                  label: const Text('Miniaturas'),
+                  selected: !_byEdition,
+                  onSelected: (_) => setState(() => _byEdition = false),
+                ),
+                ChoiceChip(
+                  key: const Key('deck-art-view-editions'),
+                  visualDensity: VisualDensity.compact,
+                  label: const Text('Por edição'),
+                  selected: _byEdition,
+                  onSelected: (_) => setState(() => _byEdition = true),
+                ),
+              ],
             ),
           ),
-        ),
-      SizedBox(
-        height: _arts.length > 3 ? 236 : 136,
-        child: Scrollbar(
-          controller: _gridScroll,
-          thumbVisibility: _arts.length > 3,
-          child: GridView.builder(
-            key: const Key('deck-art-thumbnails'),
-            controller: _gridScroll,
-            primary: false,
-            padding: EdgeInsets.only(right: _arts.length > 3 ? 10 : 0),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 108,
-              mainAxisSpacing: 6,
-              crossAxisSpacing: 6,
-              childAspectRatio: .72,
-            ),
-            itemCount: _arts.length,
-            itemBuilder: (context, index) {
-              final art = _arts[index];
-              final selected = index == _target;
-              final colors = Theme.of(context).colorScheme;
-              final label = 'Selecionar arte ${index + 1}';
-              return Semantics(
-                button: true,
-                selected: selected,
-                label: label,
-                child: Tooltip(
-                  message: label,
-                  child: InkWell(
-                    key: ValueKey('deck-art-thumbnail-$index'),
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => _selectArt(index),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: selected
-                              ? colors.primary
-                              : colors.outlineVariant,
-                          width: selected ? 2 : 1,
+        SizedBox(
+          height: many ? 236 : 136,
+          child: _byEdition && many
+              ? Scrollbar(
+                  controller: _editionScroll,
+                  thumbVisibility: true,
+                  child: ListView.builder(
+                    key: const Key('deck-art-editions'),
+                    controller: _editionScroll,
+                    primary: false,
+                    padding: const EdgeInsets.only(right: 10),
+                    itemCount: _arts.length,
+                    itemBuilder: (context, index) {
+                      final art = _arts[index];
+                      final selected = index == _target;
+                      final title = index == 0
+                          ? 'Arte original'
+                          : art.editionName ?? 'Outra impressão';
+                      return ListTile(
+                        key: ValueKey('deck-art-edition-$index'),
+                        dense: true,
+                        selected: selected,
+                        selectedTileColor: colors.primaryContainer.withValues(
+                          alpha: .45,
                         ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(3),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(5),
-                          child: _thumbnail(art),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
                         ),
-                      ),
-                    ),
+                        title: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: art.artist.isEmpty
+                            ? null
+                            : Text(
+                                art.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                        trailing: selected
+                            ? Icon(Icons.check, color: colors.primary)
+                            : null,
+                        onTap: () => _selectArt(index),
+                      );
+                    },
+                  ),
+                )
+              : Scrollbar(
+                  controller: _gridScroll,
+                  thumbVisibility: many,
+                  child: GridView.builder(
+                    key: const Key('deck-art-thumbnails'),
+                    controller: _gridScroll,
+                    primary: false,
+                    padding: EdgeInsets.only(right: many ? 10 : 0),
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 108,
+                          mainAxisSpacing: 6,
+                          crossAxisSpacing: 6,
+                          childAspectRatio: .72,
+                        ),
+                    itemCount: _arts.length,
+                    itemBuilder: (context, index) {
+                      final art = _arts[index];
+                      final selected = index == _target;
+                      final label = 'Selecionar arte ${index + 1}';
+                      return Semantics(
+                        button: true,
+                        selected: selected,
+                        label: label,
+                        child: Tooltip(
+                          message: label,
+                          child: InkWell(
+                            key: ValueKey('deck-art-thumbnail-$index'),
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _selectArt(index),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: selected
+                                      ? colors.primary
+                                      : colors.outlineVariant,
+                                  width: selected ? 2 : 1,
+                                ),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(3),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(5),
+                                  child: _thumbnail(art),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
-              );
-            },
-          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 
   Widget? _artMenu() {
     if (widget.previewOnly && widget.openLiga == null) return null;
@@ -4576,32 +5022,55 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
                 ),
                 const SizedBox(height: 10),
                 _artGrid(),
+                if (_hasMore) ...[
+                  const SizedBox(height: 6),
+                  Center(
+                    child: OutlinedButton.icon(
+                      key: const Key('deck-art-load-more'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _loading || _loadingMore
+                          ? null
+                          : () => _load(more: true),
+                      icon: const Icon(Icons.expand_more),
+                      label: Text(
+                        _loadingMore ? 'Carregando…' : 'Ver mais edições',
+                      ),
+                    ),
+                  ),
+                ],
               ],
               if (_status case final status?) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Text(
                   status,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 11,
                     color: colors.onSurfaceVariant,
                   ),
                 ),
               ],
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Text(
                 widget.previewOnly
                     ? 'Visualização temporária. Nenhuma carta nem preço é alterado.'
                     : 'A edição, quantidade e função da carta não mudam.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 10,
+                  height: 1.25,
                   color: colors.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               Text(
                 mesaArtNotice,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 10,
+                  height: 1.25,
                   color: colors.onSurfaceVariant,
                 ),
               ),

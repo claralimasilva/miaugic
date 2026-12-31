@@ -60,39 +60,68 @@ Widget cardClipboardFrameBuilder(
   child: child,
 );
 
+Future<void> copyCardImage(BuildContext context, ui.Image? image) async {
+  String message;
+  if (image == null) {
+    message = 'A imagem ainda não está disponível para copiar.';
+  } else {
+    try {
+      await CardImageClipboard.copyImage(image);
+      message = 'Imagem copiada. Cole em um aplicativo que aceite imagens.';
+    } on FormatException catch (error) {
+      message = error.message;
+    } catch (_) {
+      message = 'Não foi possível copiar a imagem.';
+    }
+  }
+  if (context.mounted) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
+/// Optional subtree override so deck views can open a card action sheet
+/// on long press while preserving access to the decoded PNG frame.
+class CardLongPressInterceptor extends InheritedWidget {
+  const CardLongPressInterceptor({
+    super.key,
+    required this.onLongPress,
+    required super.child,
+  });
+
+  final void Function(BuildContext context, ui.Image? image) onLongPress;
+
+  static void Function(BuildContext context, ui.Image? image)? of(
+    BuildContext context,
+  ) => context
+      .dependOnInheritedWidgetOfExactType<CardLongPressInterceptor>()
+      ?.onLongPress;
+
+  @override
+  bool updateShouldNotify(CardLongPressInterceptor oldWidget) =>
+      onLongPress != oldWidget.onLongPress;
+}
+
 class CardCopyFrame extends StatelessWidget {
   const CardCopyFrame({super.key, required this.image, required this.child});
 
   final ui.Image? image;
   final Widget child;
 
-  Future<void> _copy(BuildContext context) async {
-    final selected = image;
-    String message;
-    if (selected == null) {
-      message = 'A imagem ainda não está disponível para copiar.';
-    } else {
-      try {
-        await CardImageClipboard.copyImage(selected);
-        message = 'Imagem copiada. Cole em um aplicativo que aceite imagens.';
-      } on FormatException catch (error) {
-        message = error.message;
-      } catch (_) {
-        message = 'Não foi possível copiar a imagem.';
-      }
-    }
-    if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(message)));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    final interceptor = CardLongPressInterceptor.of(context);
+    if (interceptor != null) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: () => interceptor(context, image),
+        child: child,
+      );
+    }
     if (!CardImageClipboard.supported) return child;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onLongPress: () => unawaited(_copy(context)),
+      onLongPress: () => unawaited(copyCardImage(context, image)),
       child: child,
     );
   }
