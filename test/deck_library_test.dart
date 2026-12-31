@@ -550,8 +550,11 @@ void main() {
     const page = MaterialApp(home: Scaffold(body: MiaugicDecksPage()));
     await tester.pumpWidget(page);
     await tester.pumpAndSettle();
+    final firstMenu = find.byKey(ValueKey('deck-card-menu-${first.id}'));
     final deleteFirst = find.byKey(ValueKey('delete-deck-${first.id}'));
 
+    await tester.tap(firstMenu);
+    await tester.pumpAndSettle();
     await tester.tap(deleteFirst);
     await tester.pumpAndSettle();
     expect(find.text('Excluir deck?'), findsOneWidget);
@@ -562,6 +565,8 @@ void main() {
       second.toJson(),
     ]);
 
+    await tester.tap(firstMenu);
+    await tester.pumpAndSettle();
     await tester.tap(deleteFirst);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Excluir deck'));

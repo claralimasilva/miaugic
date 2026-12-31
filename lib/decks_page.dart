@@ -55,6 +55,10 @@ enum _DeckMenuAction {
   undoCards,
 }
 
+enum _LibraryMenuAction { importDeck, restoreJson, exportJson }
+
+enum _DeckCardMenuAction { deleteDeck }
+
 class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   List<LocalDeck> _decks = const [];
   List<BinderCard> _binder = const [];
@@ -2553,49 +2557,154 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     );
   }
 
+  Widget _libraryMenu() {
+    PopupMenuItem<_LibraryMenuAction> item(
+      _LibraryMenuAction value,
+      IconData icon,
+      String label, {
+      required Key key,
+      bool enabled = true,
+    }) => PopupMenuItem<_LibraryMenuAction>(
+      key: key,
+      value: value,
+      enabled: enabled,
+      child: Row(
+        children: [
+          Icon(icon),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label)),
+        ],
+      ),
+    );
+
+    return PopupMenuButton<_LibraryMenuAction>(
+      key: const Key('deck-library-menu'),
+      tooltip: 'Mais opções da biblioteca',
+      enabled: !_busy && !_loadFailed,
+      icon: const Icon(Icons.more_vert),
+      onSelected: (action) async {
+        if (_busy || _loadFailed) return;
+        switch (action) {
+          case _LibraryMenuAction.importDeck:
+            await _import();
+            return;
+          case _LibraryMenuAction.restoreJson:
+            await _restoreDecks();
+            return;
+          case _LibraryMenuAction.exportJson:
+            if (_decks.isNotEmpty) await _exportDecks();
+            return;
+        }
+      },
+      itemBuilder: (_) => [
+        item(
+          _LibraryMenuAction.importDeck,
+          Icons.content_paste,
+          'Importar lista de deck',
+          key: const Key('library-import-deck'),
+        ),
+        item(
+          _LibraryMenuAction.restoreJson,
+          Icons.restore,
+          'Restaurar backup JSON',
+          key: const Key('library-restore-json'),
+        ),
+        item(
+          _LibraryMenuAction.exportJson,
+          Icons.file_download,
+          'Exportar backup JSON',
+          key: const Key('library-export-json'),
+          enabled: _decks.isNotEmpty,
+        ),
+      ],
+    );
+  }
+
+  Widget _deckCardMenu(LocalDeck deck) {
+    final errorColor = Theme.of(context).colorScheme.error;
+    return PopupMenuButton<_DeckCardMenuAction>(
+      key: ValueKey('deck-card-menu-${deck.id}'),
+      tooltip: 'Mais opções de ${deck.name}',
+      enabled: !_busy && !_loadFailed,
+      icon: const Icon(Icons.more_vert),
+      onSelected: (action) async {
+        if (_busy || _loadFailed) return;
+        switch (action) {
+          case _DeckCardMenuAction.deleteDeck:
+            await _deleteDeck(deck);
+            return;
+        }
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem<_DeckCardMenuAction>(
+          key: ValueKey('delete-deck-${deck.id}'),
+          value: _DeckCardMenuAction.deleteDeck,
+          child: Row(
+            children: [
+              Icon(Icons.delete_outline, color: errorColor),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Excluir deck',
+                  style: TextStyle(color: errorColor),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _deckList() => ReorderableListView.builder(
     key: const PageStorageKey<String>('my-decks'),
     padding: const EdgeInsets.all(16),
     buildDefaultDragHandles: false,
     onReorderItem: _reorderDecks,
-    header: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('Meus decks', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : () => setState(() => _showBinder = true),
-          icon: const Icon(Icons.inventory_2_outlined),
-          label: const Text('Minha coleção'),
-        ),
-        FilledButton.icon(
-          onPressed: _busy ? null : _create,
-          icon: const Icon(Icons.add),
-          label: const Text('Novo deck'),
-        ),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _import,
-          icon: const Icon(Icons.content_paste),
-          label: const Text('Importar lista de deck'),
-        ),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _restoreDecks,
-          icon: const Icon(Icons.restore),
-          label: const Text('Restaurar backup JSON'),
-        ),
-        OutlinedButton.icon(
-          onPressed: _busy || _decks.isEmpty ? null : () => _exportDecks(),
-          icon: const Icon(Icons.file_download),
-          label: const Text('Exportar backup JSON'),
-        ),
-        if (_decks.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Text(
-              'Crie seu primeiro deck. Ele fica salvo neste dispositivo.',
-            ),
+    header: Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Meus decks',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+              ),
+              _libraryMenu(),
+            ],
           ),
-      ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: _busy ? null : _create,
+                icon: const Icon(Icons.add),
+                label: const Text('Novo deck'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => _showBinder = true),
+                icon: const Icon(Icons.inventory_2_outlined),
+                label: const Text('Minha coleção'),
+              ),
+            ],
+          ),
+          if (_decks.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Text(
+                'Crie seu primeiro deck. Ele fica salvo neste dispositivo.',
+              ),
+            ),
+        ],
+      ),
     ),
     itemCount: _decks.length,
     itemBuilder: (context, index) {
@@ -2606,7 +2715,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         enabled: !_busy && _decks.length > 1,
         child: Card(
           child: ListTile(
-            contentPadding: const EdgeInsetsDirectional.only(start: 12, end: 8),
+            contentPadding: const EdgeInsetsDirectional.only(start: 12, end: 4),
             horizontalTitleGap: 8,
             leading: _commanderThumbnails(deck),
             title: Text(deck.name),
@@ -2614,19 +2723,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
               '${deck.count} ${deck.count == 1 ? 'carta' : 'cartas'}'
               '${deck.sideboardCount == 0 ? '' : ' · Reserva: ${deck.sideboardCount}'}',
             ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  key: ValueKey('delete-deck-${deck.id}'),
-                  tooltip: 'Excluir deck ${deck.name}',
-                  color: Theme.of(context).colorScheme.error,
-                  onPressed: _busy ? null : () => _deleteDeck(deck),
-                  icon: const Icon(Icons.delete_outline),
-                ),
-                const Icon(Icons.chevron_right),
-              ],
-            ),
+            trailing: _deckCardMenu(deck),
             onTap: _busy ? null : () => setState(() => _selected = deck.id),
           ),
         ),

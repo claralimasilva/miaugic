@@ -8,6 +8,7 @@ import 'package:miaugic/deck_library.dart';
 import 'package:miaugic/deck_improvements.dart';
 import 'package:miaugic/decks_page.dart';
 import 'package:miaugic/mesa_card_art.dart';
+import 'package:miaugic/miaugic_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 String _id(int n) => 'ab000000-0000-4000-8000-${n.toString().padLeft(12, '0')}';
@@ -651,4 +652,133 @@ void main() {
       expect(find.text('Desfazer'), findsNothing);
     },
   );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'Meus decks prioritizes decks and compact menus at 320 dp (${brightness.name})',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = const Size(320, 640);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final card = _card(1);
+        final first = LocalDeck.create('Deck Principal').changeCard(card, 1);
+        final second = LocalDeck.create('Deck Secundário');
+        SharedPreferences.setMockInitialValues({
+          DeckLibrary.storageKey: DeckLibrary.encode([first, second]),
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: miaugicTheme(brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(1.5)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: MiaugicDecksPage(
+                artPreviewBuilder: (art) =>
+                    ColoredBox(key: ValueKey(art.source), color: Colors.pink),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final novoDeck = find.widgetWithText(FilledButton, 'Novo deck');
+        final colecao = find.widgetWithText(OutlinedButton, 'Minha coleção');
+        expect(novoDeck.hitTestable(), findsOneWidget);
+        expect(colecao.hitTestable(), findsOneWidget);
+        expect(find.text('Importar lista de deck'), findsNothing);
+        expect(find.text('Restaurar backup JSON'), findsNothing);
+        expect(find.text('Exportar backup JSON'), findsNothing);
+        expect(find.text('Excluir deck'), findsNothing);
+
+        final novoRect = tester.getRect(novoDeck);
+        final colecaoRect = tester.getRect(colecao);
+        final horizontalGap = colecaoRect.left >= novoRect.right
+            ? colecaoRect.left - novoRect.right
+            : novoRect.left - colecaoRect.right;
+        final verticalGap = colecaoRect.top >= novoRect.bottom
+            ? colecaoRect.top - novoRect.bottom
+            : novoRect.top - colecaoRect.bottom;
+        expect(
+          horizontalGap >= 8 || verticalGap >= 8,
+          isTrue,
+          reason: 'Adjacent primary actions must keep at least 8 dp gap',
+        );
+        expect(novoRect.height, greaterThanOrEqualTo(48));
+        expect(colecaoRect.height, greaterThanOrEqualTo(48));
+
+        final firstCard = find.byKey(ValueKey('deck-card-${first.id}'));
+        expect(firstCard.hitTestable(), findsOneWidget);
+        expect(tester.getTopLeft(firstCard).dy, lessThan(320));
+
+        await tester.tap(find.byKey(const Key('deck-library-menu')));
+        await tester.pumpAndSettle();
+        expect(find.text('Importar lista de deck'), findsOneWidget);
+        expect(find.text('Restaurar backup JSON'), findsOneWidget);
+        expect(find.text('Exportar backup JSON'), findsOneWidget);
+        expect(
+          tester
+              .widget<PopupMenuItem<Object?>>(
+                find.byKey(const Key('library-export-json')),
+              )
+              .enabled,
+          isTrue,
+        );
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(ValueKey('deck-card-menu-${second.id}')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey('delete-deck-${second.id}')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancelar'));
+        await tester.pumpAndSettle();
+        expect((await DeckLibrary.load()).map((d) => d.id), [
+          first.id,
+          second.id,
+        ]);
+
+        await tester.tap(find.byKey(ValueKey('deck-card-menu-${second.id}')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey('delete-deck-${second.id}')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Excluir deck'));
+        await tester.pumpAndSettle();
+        expect((await DeckLibrary.load()).map((d) => d.id), [first.id]);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('empty library disables backup export in library menu', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: miaugicTheme(Brightness.light),
+        home: const Scaffold(body: MiaugicDecksPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Novo deck'), findsOneWidget);
+    expect(find.text('Minha coleção'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('deck-library-menu')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<PopupMenuItem<Object?>>(
+            find.byKey(const Key('library-export-json')),
+          )
+          .enabled,
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

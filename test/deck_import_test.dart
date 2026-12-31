@@ -619,6 +619,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('deck-library-menu')));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Importar lista de deck'));
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -655,6 +657,8 @@ void main() {
           home: Scaffold(body: MiaugicDecksPage(importCatalog: catalog)),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('deck-library-menu')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Importar lista de deck'));
       await tester.pumpAndSettle();
@@ -704,6 +708,8 @@ void main() {
         home: Scaffold(body: MiaugicDecksPage(importCatalog: catalog)),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('deck-library-menu')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Importar lista de deck'));
     await tester.pumpAndSettle();
