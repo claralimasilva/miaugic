@@ -1078,6 +1078,13 @@ void main() {
       delta: -160,
     );
     await tester.pumpAndSettle();
+    expect(find.text('Voltar arte original'), findsNothing);
+    expect(find.text('Ver na LigaMagic'), findsNothing);
+    expect(find.text('Cancelar'), findsOneWidget);
+    expect(find.text('Usar arte'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('deck-art-actions-menu')));
+    await tester.pumpAndSettle();
+    expect(find.text('Ver na LigaMagic'), findsOneWidget);
     await tester.tap(find.text('Voltar arte original'));
     await tester.pumpAndSettle();
     expect((await DeckLibrary.load()).single.cards.single.alternateArt, isNull);
@@ -1903,8 +1910,9 @@ void main() {
           .quantity,
       2,
     );
+    await tester.tap(find.byKey(const Key('deck-detail-actions-menu')));
+    await tester.pumpAndSettle();
     final commander = find.text('Definir comandante');
-    await tester.ensureVisible(commander);
     await tester.tap(commander);
     await tester.pumpAndSettle();
     expect((await DeckLibrary.load()).single.commanderRowId, alphaId);

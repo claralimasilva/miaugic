@@ -407,36 +407,142 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
 
   Future<void> _details(MesaImprovementCard item) async {
     final card = item.card;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final hasMenu =
+        (widget.openArt != null && card.oracleId != null) ||
+        widget.openLiga != null;
+    final canConsider = widget.onConsidering != null;
+    final canReplace =
+        widget.onReplace != null &&
+        replacementCards(widget.deck, card).isNotEmpty;
     final confirmed = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(card.name),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+        titlePadding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+        contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                card.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (hasMenu)
+              PopupMenuButton<String>(
+                key: const Key('deck-improvement-detail-menu'),
+                tooltip: 'Mais opções da carta',
+                icon: const Icon(Icons.more_vert),
+                onSelected: (value) {
+                  if (value == 'art') {
+                    widget.openArt?.call(dialogContext, card);
+                  } else if (value == 'liga') {
+                    widget.openLiga?.call(card);
+                  }
+                },
+                itemBuilder: (_) => [
+                  if (widget.openArt != null && card.oracleId != null)
+                    const PopupMenuItem<String>(
+                      key: Key('deck-improvement-art'),
+                      value: 'art',
+                      child: Row(
+                        children: [
+                          Icon(Icons.image_outlined),
+                          SizedBox(width: 12),
+                          Expanded(child: Text('Outras artes')),
+                        ],
+                      ),
+                    ),
+                  if (widget.openLiga != null)
+                    const PopupMenuItem<String>(
+                      key: Key('deck-improvement-liga'),
+                      value: 'liga',
+                      child: Row(
+                        children: [
+                          Icon(Icons.local_offer_outlined),
+                          SizedBox(width: 12),
+                          Expanded(child: Text('Ver na LigaMagic')),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
         scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(child: SizedBox(height: 270, child: widget.preview(card))),
-            if (card.typeLine != null) Text(card.typeLine!),
-            Text(_roles(card)),
-            if ((widget.binderAvailable?.call(card) ?? 0) > 0)
-              Text('Na coleção: ${widget.binderAvailable!(card)}'),
-            Text('${_priceLabel(item.usdCents)} · Scryfall (não foil)'),
-            const Text(
-              'Cotação indicativa desta edição, não preço MYP Cards/LigaMagic em reais.',
+            Center(child: SizedBox(height: 256, child: widget.preview(card))),
+            const SizedBox(height: 6),
+            if (card.typeLine != null)
+              Text(
+                card.typeLine!,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            Text(
+              _roles(card),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
             ),
-            if (widget.openArt != null && card.oracleId != null)
-              TextButton.icon(
-                onPressed: () => widget.openArt!(dialogContext, card),
-                icon: const Icon(Icons.image_outlined),
-                label: const Text('Outras artes'),
+            if ((widget.binderAvailable?.call(card) ?? 0) > 0)
+              Text(
+                'Na coleção: ${widget.binderAvailable!(card)}',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
               ),
-            if (widget.openLiga != null)
-              TextButton.icon(
-                onPressed: () => widget.openLiga!(card),
-                icon: const Icon(Icons.local_offer_outlined),
-                label: const Text('Ver na LigaMagic'),
+            const SizedBox(height: 6),
+            Text(
+              '${_priceLabel(item.usdCents)} · Scryfall (não foil)',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
               ),
+            ),
+            Text(
+              'Cotação indicativa desta edição, não preço MYP Cards/LigaMagic em reais.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            if (canConsider || canReplace) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  if (canConsider)
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () =>
+                          Navigator.pop(dialogContext, 'considering'),
+                      child: const Text('Guardar para avaliar'),
+                    ),
+                  if (canReplace)
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () => Navigator.pop(dialogContext, 'replace'),
+                      child: const Text('Escolher troca'),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
         actions: [
@@ -444,17 +550,6 @@ class _ImprovementDialogState extends State<_ImprovementDialog> {
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Voltar'),
           ),
-          if (widget.onConsidering != null)
-            OutlinedButton(
-              onPressed: () => Navigator.pop(dialogContext, 'considering'),
-              child: const Text('Guardar para avaliar'),
-            ),
-          if (widget.onReplace != null &&
-              replacementCards(widget.deck, card).isNotEmpty)
-            OutlinedButton(
-              onPressed: () => Navigator.pop(dialogContext, 'replace'),
-              child: const Text('Escolher troca'),
-            ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, 'deck'),
             child: const Text('Adicionar ao deck'),
@@ -790,27 +885,20 @@ Future<String?> confirmDeckReplacement(
   final outgoing = await showDialog<DeckCard>(
     context: context,
     builder: (dialogContext) => AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      titlePadding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       title: const Text('Escolher carta para trocar'),
       content: SizedBox(
         width: 460,
         height: 340,
         child: rows.isEmpty
             ? const Text('Não há carta principal disponível para substituição.')
-            : ListView.builder(
-                itemCount: rows.length,
-                itemBuilder: (_, index) {
-                  final row = rows[index];
-                  return ListTile(
-                    key: ValueKey('deck-replace-${row.id}'),
-                    leading: SizedBox(
-                      width: 44,
-                      child: preview(row.displayedArt),
-                    ),
-                    title: Text(row.card.name),
-                    subtitle: Text('Retirar 1 de ${row.quantity} cópias'),
-                    onTap: () => Navigator.pop(dialogContext, row),
-                  );
-                },
+            : _ReplaceableCardsList(
+                rows: rows,
+                preview: preview,
+                onSelect: (row) => Navigator.pop(dialogContext, row),
               ),
       ),
       actions: [
@@ -896,4 +984,72 @@ class _ReplacementPreview extends StatelessWidget {
         ),
     ],
   );
+}
+
+class _ReplaceableCardsList extends StatefulWidget {
+  const _ReplaceableCardsList({
+    required this.rows,
+    required this.preview,
+    required this.onSelect,
+  });
+  final List<DeckCard> rows;
+  final ImprovementPreview preview;
+  final ValueChanged<DeckCard> onSelect;
+
+  @override
+  State<_ReplaceableCardsList> createState() => _ReplaceableCardsListState();
+}
+
+class _ReplaceableCardsListState extends State<_ReplaceableCardsList> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scrollable = widget.rows.length > 4;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (scrollable)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              'Deslize para ver mais cartas',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        Expanded(
+          child: Scrollbar(
+            controller: _scroll,
+            thumbVisibility: scrollable,
+            child: ListView.builder(
+              controller: _scroll,
+              padding: EdgeInsets.only(right: scrollable ? 8 : 0),
+              itemCount: widget.rows.length,
+              itemBuilder: (_, index) {
+                final row = widget.rows[index];
+                return ListTile(
+                  key: ValueKey('deck-replace-${row.id}'),
+                  leading: SizedBox(
+                    width: 44,
+                    child: widget.preview(row.displayedArt),
+                  ),
+                  title: Text(row.card.name),
+                  subtitle: Text('Retirar 1 de ${row.quantity} cópias'),
+                  onTap: () => widget.onSelect(row),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
