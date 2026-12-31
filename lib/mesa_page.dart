@@ -2058,12 +2058,15 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
     final rolling = _openingRolling && eligible;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final glow = Colors.amberAccent;
+    final highlight = theme.brightness == Brightness.dark
+        ? Colors.amberAccent
+        : colors.primary;
     return RotatedBox(
       key: ValueKey('seat-orientation-${index + 1}'),
       quarterTurns: _facing.turns ?? automaticTurns,
       child: Semantics(
         button: _openingComplete,
+        onTap: _openingComplete ? _beginRolledSession : null,
         label:
             '${_displayName(index)}, '
             '${rolling ? 'rolando D20' : score ?? 'fora do desempate'}'
@@ -2076,11 +2079,11 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
               colors.surface,
             ),
             borderRadius: BorderRadius.circular(16),
-            border: winner ? Border.all(color: glow, width: 3) : null,
+            border: winner ? Border.all(color: highlight, width: 3) : null,
             boxShadow: winner
                 ? [
                     BoxShadow(
-                      color: glow.withValues(alpha: .65),
+                      color: highlight.withValues(alpha: .45),
                       blurRadius: 16,
                     ),
                   ]
@@ -2107,9 +2110,23 @@ class MiaugicMesaPageState extends State<MiaugicMesaPage> {
                     else
                       const Text('Fora do desempate'),
                     if (winner)
-                      const Text(
-                        'COMEÇA!',
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                      Container(
+                        margin: const EdgeInsets.symmetric(vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.primary,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          'COMEÇA!',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: colors.onPrimary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     if (_openingComplete)
                       const Text('Toque para iniciar')

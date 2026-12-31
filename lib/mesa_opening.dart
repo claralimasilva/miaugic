@@ -4,6 +4,9 @@ import 'dart:math' as math;
 /// Seat IDs are logical, not their current visual positions.
 class MesaOpeningDraw {
   MesaOpeningDraw(int seats, math.Random random) {
+    if (seats < 2) {
+      throw ArgumentError.value(seats, 'seats', 'Expected at least 2 seats');
+    }
     var eligible = List.generate(seats, (seat) => seat);
     while (eligible.length > 1) {
       final scores = {

@@ -388,7 +388,10 @@ class MesaOpeningDie extends StatelessWidget {
             _cell('assets/dice/d20/results.png', value - 1, 10, 2),
             Text(
               '$value',
-              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ],
         );

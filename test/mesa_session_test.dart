@@ -14,6 +14,7 @@ import 'package:miaugic/mesa_results_backup.dart';
 import 'package:miaugic/mesa_session_record.dart';
 import 'package:miaugic/mesa_seat_profiles.dart';
 import 'package:miaugic/mesa_session.dart';
+import 'package:miaugic/miaugic_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _prefsKey = 'miaugic.mesao.v1';
@@ -350,4 +351,71 @@ void main() {
     expect(after['openingPending'], isNull);
     expect(tester.takeException(), isNull);
   });
+
+  test('MesaOpeningDraw rejects fewer than 2 seats', () {
+    expect(() => MesaOpeningDraw(1, math.Random(0)), throwsArgumentError);
+    expect(() => MesaOpeningDraw(0, math.Random(0)), throwsArgumentError);
+  });
+
+  testWidgets(
+    '6-player opening board handles 320 dp, landscape, 1.5x text, and light/dark themes',
+    (tester) async {
+      for (final size in const [Size(320, 640), Size(800, 360)]) {
+        for (final brightness in Brightness.values) {
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = size;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          SharedPreferences.setMockInitialValues({
+            _prefsKey: jsonEncode({
+              'version': 1,
+              'table': {
+                'match': 1,
+                'startingLife': 40,
+                'players': [
+                  for (var i = 0; i < 6; i++)
+                    {'life': 40, 'poison': 0, 'damage': <String, int>{}},
+                ],
+              },
+              'sessionManaged': true,
+              'openingPending': true,
+              'startingSeat': 4,
+              'openingScores': {'0': 3, '4': 19},
+            }),
+          });
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: miaugicTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: const TextScaler.linear(1.5),
+                  disableAnimations: true,
+                ),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: MiaugicMesaPage(fullTable: true, onOpenRules: () {}),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('COMEÇA!'), findsOneWidget);
+          expect(find.text('Fora do desempate'), findsNWidgets(4));
+          final winningSemantics = tester.widget<Semantics>(
+            find
+                .ancestor(
+                  of: find.byKey(const ValueKey('mesa-opening-seat-5')),
+                  matching: find.byType(Semantics),
+                )
+                .first,
+          );
+          expect(winningSemantics.properties.button, isTrue);
+          expect(winningSemantics.properties.onTap, isNotNull);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+      }
+    },
+  );
 }
