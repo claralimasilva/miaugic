@@ -1741,6 +1741,49 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  test('planeswalkers need explicit commander permission', () {
+    bool eligible(String text) {
+      final art = MesaCardArt.fromJson({
+        ...cardJson(),
+        'typeLine': 'Legendary Planeswalker — Test',
+        'oracleMetadata': {'oracle_text': text},
+      })!;
+      return isDeckCommanderCandidate(DeckCard(newDeckId(), art, 1));
+    }
+
+    expect(eligible('Test can be your commander.'), isTrue);
+    expect(eligible('Test pode ser seu comandante.'), isTrue);
+    expect(eligible('If you control your commander, draw a card.'), isFalse);
+    expect(eligible(''), isFalse);
+  });
+
+  test('commander type and main deck selection exclude tokens', () {
+    DeckCard row(String type) {
+      final art = MesaCardArt.fromJson({...cardJson(), 'typeLine': type})!;
+      return DeckCard(newDeckId(), art, 1);
+    }
+
+    final leader = row('Legendary Artifact Creature — Cat');
+    final token = row('Token Legendary Creature — Cat');
+    final land = row('Legendary Land');
+    expect(isDeckCommanderCandidate(leader), isTrue);
+    expect(isDeckCommanderCandidate(token), isFalse);
+    expect(isDeckCommanderCandidate(land), isFalse);
+    expect(isDeckCommanderCandidate(row('Creature — Cat')), isFalse);
+    expect(
+      isDeckCommanderCandidate(row('Land // Legendary Creature')),
+      isFalse,
+    );
+    final deck = LocalDeck(
+      id: newDeckId(),
+      name: 'Seleção',
+      cards: [leader, token, land],
+      sideboard: [row('Creature')],
+      considering: [row('Artifact')],
+    );
+    expect(mainDeckSelectionIds(deck), {leader.id, land.id});
+  });
+
   testWidgets('deck grid density, exact card popup and stable drawers', (
     tester,
   ) async {
@@ -1785,11 +1828,14 @@ void main() {
       'Artifact',
     );
     final reserveId = newDeckId();
+    final ownedId = main.cards
+        .singleWhere((row) => row.card.name == alpha.name)
+        .id;
     final deck = LocalDeck(
       id: main.id,
       name: main.name,
       revision: main.revision,
-      cards: main.cards,
+      cards: main.setOwned(ownedId, 1).cards,
       sideboard: [DeckCard(reserveId, reserve, 1)],
     );
     final alphaId = deck.cards
@@ -1886,6 +1932,13 @@ void main() {
     final z = find.byKey(ValueKey('deck-grid-card-$zetaId'));
     await reveal(a);
     expect(z, findsOneWidget);
+    final badge = find.byKey(ValueKey('deck-grid-owned-$alphaId'));
+    expect(badge, findsOneWidget);
+    expect(find.byKey(ValueKey('deck-grid-owned-$zetaId')), findsNothing);
+    expect(
+      find.descendant(of: badge, matching: find.byIcon(Icons.check)),
+      findsOneWidget,
+    );
     expect(tester.getTopLeft(a).dy, closeTo(tester.getTopLeft(z).dy, 1));
     expect(tester.getTopLeft(a).dx, lessThan(tester.getTopLeft(z).dx));
     await tester.tap(a);
@@ -1920,6 +1973,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(catalogCalls, 0);
 
+    await reveal(a);
+    expect(
+      find.descendant(of: badge, matching: find.byIcon(Icons.pie_chart)),
+      findsOneWidget,
+    );
     await reveal(find.text('Lista por nome'), delta: -160);
     await tester.tap(find.text('Lista por nome'));
     await tester.pumpAndSettle();
