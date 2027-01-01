@@ -1754,7 +1754,10 @@ void main() {
     expect(isDeckCommanderCandidate(token), isFalse);
     expect(isDeckCommanderCandidate(land), isFalse);
     expect(isDeckCommanderCandidate(row('Creature — Cat')), isFalse);
-    expect(isDeckCommanderCandidate(row('Land // Legendary Creature')), isFalse);
+    expect(
+      isDeckCommanderCandidate(row('Land // Legendary Creature')),
+      isFalse,
+    );
     final deck = LocalDeck(
       id: newDeckId(),
       name: 'Seleção',

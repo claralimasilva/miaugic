@@ -2862,8 +2862,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   ),
                   onTap: () => Navigator.pop(sheetContext, 'art'),
                 ),
-                if (!reserve &&
-                    (isCommander || isDeckCommanderCandidate(row)))
+                if (!reserve && (isCommander || isDeckCommanderCandidate(row)))
                   ListTile(
                     key: const Key('card-action-commander'),
                     leading: const Icon(Icons.shield_outlined),
