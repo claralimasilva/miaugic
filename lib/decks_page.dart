@@ -26,6 +26,24 @@ import 'mesa_card_art.dart';
 import 'mesa_ligamagic.dart';
 import 'myp_cards_popup.dart';
 
+Set<String> _frontTypes(DeckCard row) {
+  final line = row.card.typeLine ?? '';
+  final front = line.split('//').first.split('—').first.toLowerCase();
+  return front.split(RegExp(r'\s+')).toSet();
+}
+
+bool isDeckCommanderCandidate(DeckCard row) {
+  final types = _frontTypes(row);
+  return !types.contains('token') &&
+      (types.contains('legendary') || types.contains('lendária')) &&
+      (types.contains('creature') || types.contains('criatura'));
+}
+
+Set<String> mainDeckSelectionIds(LocalDeck deck) => {
+  for (final row in deck.cards)
+    if (!_frontTypes(row).contains('token')) row.id,
+};
+
 class MiaugicDecksPage extends StatefulWidget {
   const MiaugicDecksPage({
     super.key,
@@ -696,6 +714,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     if (!_isCurrent(deck)) return;
     try {
       final removing = deck.commanderRowIds.contains(row.id);
+      if (!removing && !isDeckCommanderCandidate(row)) return;
       final retain = deck.canRetainPartnerWithPrimary(row.id);
       final next = removing
           ? deck.removeCommander(row.id)
@@ -737,7 +756,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   Future<void> _chooseSecondCommander(LocalDeck deck, DeckCard row) async {
-    if (!_isCurrent(deck)) return;
+    if (!_isCurrent(deck) || !isDeckCommanderCandidate(row)) return;
     try {
       var next = deck;
       final primary = deck.commander;
@@ -2096,7 +2115,9 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                       }
                     },
                     itemBuilder: (_) => [
-                      if (!reserve && !considering)
+                      if (!reserve &&
+                          !considering &&
+                          (isCommander || isDeckCommanderCandidate(row)))
                         PopupMenuItem<String>(
                           key: const Key('deck-detail-commander'),
                           value: 'commander',
@@ -2116,6 +2137,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         ),
                       if (!reserve &&
                           !considering &&
+                          isDeckCommanderCandidate(row) &&
                           live.commander != null &&
                           !isCommander)
                         PopupMenuItem<String>(
@@ -2587,14 +2609,17 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
           row.alternateArt == null ? 'Outras artes' : 'Arte escolhida',
           key: ValueKey('deck-row-art-${row.id}'),
         ),
-        if (!reserve)
+        if (!reserve && (isCommander || isDeckCommanderCandidate(row)))
           item(
             _RowMenuAction.commander,
             Icons.shield_outlined,
             isCommander ? 'Tirar comandante' : 'Definir comandante',
             key: ValueKey('deck-row-commander-${row.id}'),
           ),
-        if (!reserve && deck.commander != null && !isCommander)
+        if (!reserve &&
+            deck.commander != null &&
+            !isCommander &&
+            isDeckCommanderCandidate(row))
           item(
             _RowMenuAction.partner,
             Icons.group_add_outlined,
@@ -2660,8 +2685,11 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     final validSelected = allRows
         .where((row) => _selectedRowIds.contains(row.id))
         .toList();
+    final mainIds = mainDeckSelectionIds(deck);
     final allSelected =
-        allRows.isNotEmpty && validSelected.length == allRows.length;
+        mainIds.isNotEmpty &&
+        _selectedRowIds.length == mainIds.length &&
+        _selectedRowIds.containsAll(mainIds);
     final removable = validSelected
         .where((row) => _canRemove(deck, row))
         .map((row) => row.id)
@@ -2690,7 +2718,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
               ),
               TextButton(
                 key: const Key('deck-selection-all'),
-                onPressed: _busy || allRows.isEmpty
+                onPressed: _busy || mainIds.isEmpty
                     ? null
                     : () => setState(() {
                         if (allSelected) {
@@ -2698,7 +2726,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                         } else {
                           _selectedRowIds
                             ..clear()
-                            ..addAll(allRows.map((row) => row.id));
+                            ..addAll(mainIds);
                         }
                       }),
                 child: Text(allSelected ? 'Limpar' : 'Todas'),
@@ -2834,7 +2862,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   ),
                   onTap: () => Navigator.pop(sheetContext, 'art'),
                 ),
-                if (!reserve)
+                if (!reserve &&
+                    (isCommander || isDeckCommanderCandidate(row)))
                   ListTile(
                     key: const Key('card-action-commander'),
                     leading: const Icon(Icons.shield_outlined),

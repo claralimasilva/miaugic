@@ -1741,6 +1741,30 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  test('commander type and main deck selection exclude tokens', () {
+    DeckCard row(String type) {
+      final art = MesaCardArt.fromJson({...cardJson(), 'typeLine': type})!;
+      return DeckCard(newDeckId(), art, 1);
+    }
+
+    final leader = row('Legendary Artifact Creature — Cat');
+    final token = row('Token Legendary Creature — Cat');
+    final land = row('Legendary Land');
+    expect(isDeckCommanderCandidate(leader), isTrue);
+    expect(isDeckCommanderCandidate(token), isFalse);
+    expect(isDeckCommanderCandidate(land), isFalse);
+    expect(isDeckCommanderCandidate(row('Creature — Cat')), isFalse);
+    expect(isDeckCommanderCandidate(row('Land // Legendary Creature')), isFalse);
+    final deck = LocalDeck(
+      id: newDeckId(),
+      name: 'Seleção',
+      cards: [leader, token, land],
+      sideboard: [row('Creature')],
+      considering: [row('Artifact')],
+    );
+    expect(mainDeckSelectionIds(deck), {leader.id, land.id});
+  });
+
   testWidgets('deck grid density, exact card popup and stable drawers', (
     tester,
   ) async {
