@@ -5291,6 +5291,7 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
     setState(() {
       if (_selected[key]?.source == card.source) {
         _selected.remove(key);
+        if (_selected.isEmpty) _expanded = false;
       } else if (_selected.length < 100 || _selected.containsKey(key)) {
         _selected[key] = card;
       } else {
@@ -5322,6 +5323,7 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
     _suggestDebounce?.cancel();
     _suggestionsScroll.dispose();
     _resultsScroll.dispose();
+    _drawerScroll.dispose();
     _focus.dispose();
     _query.dispose();
     super.dispose();
@@ -5549,215 +5551,331 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
     if (mounted && approved == true) Navigator.pop(context, card);
   }
 
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-    titlePadding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-    contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-    actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-    title: Text(
-      widget.multiple ? 'Buscar e selecionar cartas' : 'Buscar carta',
-    ),
-    scrollable: true,
-    content: SizedBox(
-      width: 500,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _query,
-                  focusNode: _focus,
-                  maxLength: 80,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    labelText: 'Nome da carta',
-                    counterText: '',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _query.text.isEmpty || _busy
-                        ? null
-                        : IconButton(
-                            key: const ValueKey('deck-card-search-clear'),
-                            tooltip: 'Limpar nome',
-                            icon: const Icon(Icons.close),
-                            onPressed: _clearQuery,
-                          ),
-                  ),
-                  enabled: !_busy,
-                  onChanged: _editQuery,
-                  onSubmitted: (_) => _search(),
-                ),
-              ),
-              if (widget.captureCard != null || cardScannerSupported) ...[
-                const SizedBox(width: 4),
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: IconButton(
-                    key: const ValueKey('deck-card-scan'),
-                    tooltip: 'Fotografar carta',
-                    onPressed: _busy || _scanBusy ? null : _scanCard,
-                    icon: const Icon(Icons.photo_camera_outlined),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          if (_suggesting || _suggestions.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _suggestionPanel(context),
-          ],
-          const SizedBox(height: 8),
-          FilledButton(
-            onPressed: _busy ? null : _search,
-            child: const Text('Pesquisar'),
-          ),
-          if (widget.multiple && _selected.isNotEmpty) ...[
-            Text('${_selected.length} cartas selecionadas'),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 112),
-              child: SingleChildScrollView(
-                child: Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final entry in _selected.entries)
-                      InputChip(
-                        label: Text(entry.value.name),
-                        onDeleted: _busy
-                            ? null
-                            : () => setState(() => _selected.remove(entry.key)),
-                      ),
-                  ],
+  bool _expanded = false;
+  final _drawerScroll = ScrollController();
+
+  void _zoom(MesaCardArt card) {
+    showDialog<void>(
+      context: context,
+      builder: (dialog) => Dialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: InteractiveViewer(
+                maxScale: 4,
+                child: AspectRatio(
+                  aspectRatio: 63 / 88,
+                  child: _deckArtPreview(card, null),
                 ),
               ),
             ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Fechar'),
+            ),
           ],
-          if (_busy) const LinearProgressIndicator(),
-          if (_error != null) Text(_error!),
-          if (_searched && !_busy && _error == null && _cards.isEmpty)
-            const Text('Nenhuma carta encontrada.'),
-          if (_cards.isNotEmpty)
-            SizedBox(
-              height: 230,
-              child: Material(
-                type: MaterialType.transparency,
-                clipBehavior: Clip.hardEdge,
+        ),
+      ),
+    );
+  }
+
+  Widget _result(int index) {
+    final card = _cards[index];
+    final selected = _selected[deckCatalogKey(card)]?.source == card.source;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              color: selected ? colors.primary : colors.outlineVariant,
+            ),
+          ),
+          tileColor: selected
+              ? colors.primaryContainer.withValues(alpha: .25)
+              : null,
+          onTap: _busy
+              ? null
+              : () {
+                  if (widget.multiple) {
+                    _toggle(card);
+                  } else if (widget.confirmOnSelect && widget.preview != null) {
+                    _confirmCandidate(card);
+                  } else {
+                    Navigator.pop(context, card);
+                  }
+                },
+          title: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.preview != null) ...[
+                Semantics(
+                  button: true,
+                  label: 'Ampliar ${card.name}',
+                  child: InkWell(
+                    key: ValueKey('deck-search-preview-$index'),
+                    onTap: () => _zoom(card),
+                    child: SizedBox(
+                      width: 80,
+                      height: 112,
+                      child: widget.preview!(card),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            card.name,
+                            style: theme.textTheme.titleSmall,
+                          ),
+                        ),
+                        if (widget.multiple)
+                          Checkbox(
+                            value: selected,
+                            onChanged: _busy ? null : (_) => _toggle(card),
+                          ),
+                      ],
+                    ),
+                    for (final line in [card.editionName, card.typeLine])
+                      if (line != null)
+                        Text(line, style: theme.textTheme.bodySmall),
+                    Wrap(
+                      children: [
+                        IconButton(
+                          key: ValueKey('deck-search-art-$index'),
+                          tooltip: 'Outras artes: ${card.name}',
+                          icon: const Icon(Icons.image_outlined),
+                          onPressed: _busy
+                              ? null
+                              : () => _pickArtFor(index, card),
+                        ),
+                        if (widget.openLiga != null)
+                          IconButton(
+                            tooltip: 'Ver na LigaMagic: ${card.name}',
+                            icon: const Icon(Icons.local_offer_outlined),
+                            onPressed: () => widget.openLiga!(card),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _drawer(double height) {
+    final entries = _selected.entries.toList();
+    final count = entries.length;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextButton(
+          key: const Key('deck-selection-drawer'),
+          onPressed: () {
+            _focus.unfocus();
+            setState(() => _expanded = !_expanded);
+          },
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  count == 1
+                      ? '1 carta selecionada'
+                      : '$count cartas selecionadas',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Icon(_expanded ? Icons.expand_more : Icons.expand_less),
+            ],
+          ),
+        ),
+        if (_expanded && height >= 250)
+          SizedBox(
+            height: (height * .4 - 56).clamp(0.0, count * 64.0).toDouble(),
+            child: Scrollbar(
+              controller: _drawerScroll,
+              child: ListView.builder(
+                key: const Key('deck-selection-list'),
+                controller: _drawerScroll,
+                itemCount: count,
+                itemBuilder: (_, index) {
+                  final entry = entries[index];
+                  final card = entry.value;
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: widget.preview == null
+                        ? null
+                        : SizedBox(
+                            width: 36,
+                            height: 50,
+                            child: widget.preview!(card),
+                          ),
+                    title: Text(
+                      card.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: IconButton(
+                      tooltip: 'Remover ${card.name}',
+                      icon: const Icon(Icons.close),
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                              _selected.remove(entry.key);
+                              if (_selected.isEmpty) _expanded = false;
+                            }),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 532, maxHeight: 680),
+      child: LayoutBuilder(
+        builder: (context, bounds) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
                 child: Scrollbar(
                   controller: _resultsScroll,
-                  thumbVisibility: _cards.length > 3,
                   child: ListView(
                     controller: _resultsScroll,
-                    padding: EdgeInsets.only(right: _cards.length > 3 ? 8 : 0),
+                    shrinkWrap: _selected.isEmpty && _cards.isEmpty,
+                    padding: EdgeInsets.zero,
                     children: [
-                      for (var index = 0; index < _cards.length; index++)
-                        Builder(
-                          builder: (context) {
-                            final card = _cards[index];
-                            return ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                              leading: widget.multiple
-                                  ? Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Checkbox(
-                                          value:
-                                              _selected[deckCatalogKey(card)]
-                                                  ?.source ==
-                                              card.source,
-                                          onChanged: _busy
-                                              ? null
-                                              : (_) => _toggle(card),
+                      Text(
+                        widget.multiple
+                            ? 'Buscar e selecionar cartas'
+                            : 'Buscar carta',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _query,
+                              focusNode: _focus,
+                              maxLength: 80,
+                              textInputAction: TextInputAction.search,
+                              decoration: InputDecoration(
+                                labelText: 'Nome da carta',
+                                counterText: '',
+                                prefixIcon: const Icon(Icons.search),
+                                suffixIcon: _query.text.isEmpty || _busy
+                                    ? null
+                                    : IconButton(
+                                        key: const ValueKey(
+                                          'deck-card-search-clear',
                                         ),
-                                        if (widget.preview != null) ...[
-                                          const SizedBox(width: 2),
-                                          SizedBox(
-                                            width: 38,
-                                            height: 54,
-                                            child: widget.preview!(card),
-                                          ),
-                                        ],
-                                      ],
-                                    )
-                                  : widget.preview == null
-                                  ? null
-                                  : SizedBox(
-                                      width: 44,
-                                      height: 60,
-                                      child: widget.preview!(card),
-                                    ),
-                              title: Text(card.name),
-                              subtitle: Text(
-                                [
-                                  if (card.editionName != null)
-                                    card.editionName!,
-                                  if (card.typeLine != null) card.typeLine!,
-                                ].join(' · '),
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    key: ValueKey('deck-search-art-$index'),
-                                    tooltip: 'Outras artes: ${card.name}',
-                                    icon: const Icon(Icons.image_outlined),
-                                    onPressed: _busy
-                                        ? null
-                                        : () => _pickArtFor(index, card),
-                                  ),
-                                  if (widget.openLiga != null)
-                                    IconButton(
-                                      tooltip: 'Ver na LigaMagic: ${card.name}',
-                                      icon: const Icon(
-                                        Icons.local_offer_outlined,
+                                        tooltip: 'Limpar nome',
+                                        icon: const Icon(Icons.close),
+                                        onPressed: _clearQuery,
                                       ),
-                                      onPressed: () => widget.openLiga!(card),
-                                    ),
-                                ],
                               ),
-                              onTap: _busy
-                                  ? null
-                                  : () {
-                                      if (widget.multiple) {
-                                        _toggle(card);
-                                      } else if (widget.confirmOnSelect &&
-                                          widget.preview != null) {
-                                        _confirmCandidate(card);
-                                      } else {
-                                        Navigator.pop(context, card);
-                                      }
-                                    },
-                            );
-                          },
+                              enabled: !_busy,
+                              onChanged: _editQuery,
+                              onSubmitted: (_) => _search(),
+                            ),
+                          ),
+                          if (widget.captureCard != null ||
+                              cardScannerSupported) ...[
+                            const SizedBox(width: 4),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: IconButton(
+                                key: const ValueKey('deck-card-scan'),
+                                tooltip: 'Fotografar carta',
+                                onPressed: _busy || _scanBusy
+                                    ? null
+                                    : _scanCard,
+                                icon: const Icon(Icons.photo_camera_outlined),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (_suggesting || _suggestions.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        _suggestionPanel(context),
+                      ],
+                      const SizedBox(height: 8),
+                      Center(
+                        child: FilledButton(
+                          onPressed: _busy ? null : _search,
+                          child: const Text('Pesquisar'),
                         ),
+                      ),
+                      if (_busy) const LinearProgressIndicator(),
+                      if (_error != null) Text(_error!),
+                      if (_searched &&
+                          !_busy &&
+                          _error == null &&
+                          _cards.isEmpty)
+                        const Text('Nenhuma carta encontrada.'),
+                      for (var i = 0; i < _cards.length; i++) _result(i),
                     ],
                   ),
                 ),
               ),
-            ),
-        ],
+              if (widget.multiple && _selected.isNotEmpty)
+                _drawer(bounds.maxHeight),
+              OverflowBar(
+                spacing: 8,
+                alignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancelar'),
+                  ),
+                  if (widget.multiple)
+                    FilledButton(
+                      key: const Key('deck-add-selection-confirm'),
+                      onPressed: _selected.isEmpty || _busy
+                          ? null
+                          : () => Navigator.pop(
+                              context,
+                              List<MesaCardArt>.unmodifiable(_selected.values),
+                            ),
+                      child: Text('Adicionar ${_selected.length}'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancelar'),
-      ),
-      if (widget.multiple)
-        FilledButton(
-          key: const Key('deck-add-selection-confirm'),
-          onPressed: _selected.isEmpty || _busy
-              ? null
-              : () => Navigator.pop(
-                  context,
-                  List<MesaCardArt>.unmodifiable(_selected.values),
-                ),
-          child: Text('Adicionar ${_selected.length}'),
-        ),
-    ],
   );
 }
 
