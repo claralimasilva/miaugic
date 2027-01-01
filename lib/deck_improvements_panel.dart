@@ -1026,26 +1026,30 @@ class _ReplaceableCardsListState extends State<_ReplaceableCardsList> {
             ),
           ),
         Expanded(
-          child: Scrollbar(
-            controller: _scroll,
-            thumbVisibility: scrollable,
-            child: ListView.builder(
+          child: Material(
+            type: MaterialType.transparency,
+            clipBehavior: Clip.hardEdge,
+            child: Scrollbar(
               controller: _scroll,
-              padding: EdgeInsets.only(right: scrollable ? 8 : 0),
-              itemCount: widget.rows.length,
-              itemBuilder: (_, index) {
-                final row = widget.rows[index];
-                return ListTile(
-                  key: ValueKey('deck-replace-${row.id}'),
-                  leading: SizedBox(
-                    width: 44,
-                    child: widget.preview(row.displayedArt),
-                  ),
-                  title: Text(row.card.name),
-                  subtitle: Text('Retirar 1 de ${row.quantity} cópias'),
-                  onTap: () => widget.onSelect(row),
-                );
-              },
+              thumbVisibility: scrollable,
+              child: ListView.builder(
+                controller: _scroll,
+                padding: EdgeInsets.only(right: scrollable ? 8 : 0),
+                itemCount: widget.rows.length,
+                itemBuilder: (_, index) {
+                  final row = widget.rows[index];
+                  return ListTile(
+                    key: ValueKey('deck-replace-${row.id}'),
+                    leading: SizedBox(
+                      width: 44,
+                      child: widget.preview(row.displayedArt),
+                    ),
+                    title: Text(row.card.name),
+                    subtitle: Text('Retirar 1 de ${row.quantity} cópias'),
+                    onTap: () => widget.onSelect(row),
+                  );
+                },
+              ),
             ),
           ),
         ),
