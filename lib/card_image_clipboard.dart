@@ -94,6 +94,7 @@ void showMiaugicNotice(
       final theme = Theme.of(context);
       final colors = theme.colorScheme;
       final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+      final safeTop = MediaQuery.paddingOf(context).top;
       final safeBottom = MediaQuery.paddingOf(context).bottom;
       final message = Text(
         text,
@@ -106,7 +107,10 @@ void showMiaugicNotice(
         builder: (_) => Positioned(
           left: 16,
           right: 16,
-          bottom: (bottomInset > 0 ? bottomInset : safeBottom) + 16,
+          top: action == null ? null : safeTop + 12,
+          bottom: action == null
+              ? (bottomInset > 0 ? bottomInset : safeBottom) + 16
+              : null,
           child: IgnorePointer(
             ignoring: false,
             child: Center(
