@@ -1785,11 +1785,14 @@ void main() {
       'Artifact',
     );
     final reserveId = newDeckId();
+    final ownedId = main.cards
+        .singleWhere((row) => row.card.name == alpha.name)
+        .id;
     final deck = LocalDeck(
       id: main.id,
       name: main.name,
       revision: main.revision,
-      cards: main.cards,
+      cards: main.setOwned(ownedId, 1).cards,
       sideboard: [DeckCard(reserveId, reserve, 1)],
     );
     final alphaId = deck.cards
@@ -1886,6 +1889,13 @@ void main() {
     final z = find.byKey(ValueKey('deck-grid-card-$zetaId'));
     await reveal(a);
     expect(z, findsOneWidget);
+    final badge = find.byKey(ValueKey('deck-grid-owned-$alphaId'));
+    expect(badge, findsOneWidget);
+    expect(find.byKey(ValueKey('deck-grid-owned-$zetaId')), findsNothing);
+    expect(
+      find.descendant(of: badge, matching: find.byIcon(Icons.check)),
+      findsOneWidget,
+    );
     expect(tester.getTopLeft(a).dy, closeTo(tester.getTopLeft(z).dy, 1));
     expect(tester.getTopLeft(a).dx, lessThan(tester.getTopLeft(z).dx));
     await tester.tap(a);
@@ -1920,6 +1930,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(catalogCalls, 0);
 
+    await reveal(a);
+    expect(
+      find.descendant(of: badge, matching: find.byIcon(Icons.pie_chart)),
+      findsOneWidget,
+    );
     await reveal(find.text('Lista por nome'), delta: -160);
     await tester.tap(find.text('Lista por nome'));
     await tester.pumpAndSettle();

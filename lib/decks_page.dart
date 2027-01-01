@@ -3824,6 +3824,8 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     required bool reserve,
     required bool commander,
   }) {
+    final owned = row.owned ?? 0;
+    final ownership = owned == 0 ? '' : ', tenho $owned de ${row.quantity}';
     final selected = _selecting && _selectedRowIds.contains(row.id);
     final action = _busy
         ? null
@@ -3842,7 +3844,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     final textStyle = theme.textTheme.labelSmall;
     return Semantics(
       key: ValueKey('deck-grid-card-${row.id}'),
-      label: '${row.card.name}, ${row.quantity} cópias',
+      label: '${row.card.name}, ${row.quantity} cópias$ownership',
       selected: selected,
       button: true,
       enabled: action != null,
@@ -3913,6 +3915,29 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   ],
                 ),
               ),
+              if (owned > 0)
+                Positioned(
+                  top: 4,
+                  left: 4,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      key: ValueKey('deck-grid-owned-${row.id}'),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF18663B),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(3),
+                        child: Icon(
+                          owned >= row.quantity ? Icons.check : Icons.pie_chart,
+                          color: Colors.white,
+                          size: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               if (selected)
                 Positioned(
                   top: 4,
