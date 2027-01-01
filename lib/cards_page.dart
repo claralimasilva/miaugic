@@ -553,8 +553,8 @@ class _MiaugicCardsPageState extends State<MiaugicCardsPage> {
     return [card.editionName, code].nonNulls.join(' · ');
   }
 
-  Widget _previewImage(Uri uri, {required bool enlarged}) => Image.network(
-    uri.toString(),
+  Widget _previewImage(Uri uri, {required bool enlarged}) => ResilientCardImage(
+    url: uri.toString(),
     fit: enlarged ? BoxFit.contain : BoxFit.cover,
     excludeFromSemantics: true,
     frameBuilder: cardClipboardFrameBuilder,

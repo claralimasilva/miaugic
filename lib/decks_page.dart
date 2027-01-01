@@ -2513,6 +2513,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         },
       ),
     );
+    if (mounted) setState(() {});
   }
 
   Widget _rowMenu(LocalDeck deck, DeckCard row, {required bool reserve}) {
@@ -4128,9 +4129,12 @@ Widget _deckArtPreview(
   bool thumbnail = false,
 }) =>
     builder?.call(art) ??
-    Image.network(
-      ((thumbnail ? art.cardThumbnail : null) ?? art.cardPreview ?? art.image)
-          .toString(),
+    ResilientCardImage(
+      url:
+          ((thumbnail ? art.cardThumbnail : null) ??
+                  art.cardPreview ??
+                  art.image)
+              .toString(),
       fit: BoxFit.contain,
       gaplessPlayback: true,
       cacheWidth: thumbnail ? 144 : 360,
@@ -4591,8 +4595,8 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     // Thumbnails are independent, small, lazy previews. Never retain all
     // full-size frames or replace the currently decoded carousel image.
     if (widget.previewBuilder case final preview?) return preview(art);
-    return Image.network(
-      (art.cardPreview ?? art.image).toString(),
+    return ResilientCardImage(
+      url: (art.cardPreview ?? art.image).toString(),
       cacheWidth: 96,
       fit: BoxFit.contain,
       gaplessPlayback: true,
