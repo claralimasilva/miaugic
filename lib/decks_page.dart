@@ -4185,35 +4185,39 @@ class _DeckRemoveSelectionState extends State<_DeckRemoveSelection> {
               onChanged: (value) => setState(() => _oneCopy = value == true),
             ),
             Expanded(
-              child: ListView.builder(
-                itemCount: entries.length,
-                itemBuilder: (_, index) {
-                  final (row, reserve) = entries[index];
-                  final commander = widget.deck.commanderRowIds.contains(
-                    row.id,
-                  );
-                  return CheckboxListTile(
-                    key: ValueKey('deck-remove-row-${row.id}'),
-                    title: Text(row.card.name),
-                    subtitle: Text(
-                      '${commander
-                          ? 'Comandante protegido'
-                          : reserve
-                          ? 'Reserva'
-                          : 'Deck'} · ×${row.quantity}',
-                    ),
-                    value: _selected.contains(row.id),
-                    onChanged: commander
-                        ? null
-                        : (checked) => setState(() {
-                            if (checked == true) {
-                              _selected.add(row.id);
-                            } else {
-                              _selected.remove(row.id);
-                            }
-                          }),
-                  );
-                },
+              child: Material(
+                type: MaterialType.transparency,
+                clipBehavior: Clip.hardEdge,
+                child: ListView.builder(
+                  itemCount: entries.length,
+                  itemBuilder: (_, index) {
+                    final (row, reserve) = entries[index];
+                    final commander = widget.deck.commanderRowIds.contains(
+                      row.id,
+                    );
+                    return CheckboxListTile(
+                      key: ValueKey('deck-remove-row-${row.id}'),
+                      title: Text(row.card.name),
+                      subtitle: Text(
+                        '${commander
+                            ? 'Comandante protegido'
+                            : reserve
+                            ? 'Reserva'
+                            : 'Deck'} · ×${row.quantity}',
+                      ),
+                      value: _selected.contains(row.id),
+                      onChanged: commander
+                          ? null
+                          : (checked) => setState(() {
+                              if (checked == true) {
+                                _selected.add(row.id);
+                              } else {
+                                _selected.remove(row.id);
+                              }
+                            }),
+                    );
+                  },
+                ),
               ),
             ),
           ],
