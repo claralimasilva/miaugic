@@ -2147,6 +2147,87 @@ void main() {
     },
   );
 
+  testWidgets('ten selections keep the search viewport and footer usable', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final deck = LocalDeck.create('Busca');
+    await DeckLibrary.save([deck], expected: const []);
+    var calls = 0;
+    final search = MesaArtSearch(
+      get: (_, _) async {
+        final id = (++calls).toString().padLeft(12, '0');
+        return http.Response(
+          jsonEncode({
+            'object': 'list',
+            'data': [
+              {
+                'name': 'Carta $calls',
+                'artist': 'Artista',
+                'lang': 'en',
+                'type_line': 'Legendary Creature — Cat',
+                'oracle_text': 'Draw two cards.',
+                'oracle_id': 'ab000000-0000-0000-0000-$id',
+                'scryfall_uri': 'https://scryfall.com/card/abc/$calls/carta',
+                'image_uris': {'art_crop': cardJson()['image']},
+              },
+            ],
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MiaugicDecksPage(
+            search: search,
+            artPreviewBuilder: (_) => const ColoredBox(color: Colors.pink),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(deck.name));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Adicionar carta'));
+    await tester.pumpAndSettle();
+    final drawer = find.byKey(const Key('deck-selection-drawer'));
+    final list = find.byKey(const Key('deck-selection-list'));
+    final confirm = find.byKey(const Key('deck-add-selection-confirm'));
+    double? first;
+    for (var i = 1; i <= 10; i++) {
+      await tester.enterText(find.byType(TextField), 'Carta $i');
+      await tester.tap(find.text('Pesquisar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      first ??= tester.getTopLeft(drawer).dy;
+      expect(tester.getTopLeft(drawer).dy, first);
+      expect(list, findsNothing);
+      expect(confirm.hitTestable(), findsOneWidget);
+    }
+    expect(find.text('Adicionar 10'), findsOneWidget);
+    await tester.tap(drawer);
+    await tester.pumpAndSettle();
+    expect(list, findsOneWidget);
+    await tester.tap(find.byTooltip('Remover Carta 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Adicionar 9'), findsOneWidget);
+    await tester.drag(list, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Remover Carta 10').hitTestable(), findsOneWidget);
+    await tester.tap(drawer);
+    await tester.pumpAndSettle();
+    expect(list, findsNothing);
+    expect(confirm.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('create deck and choose a searched card at phone width', (
     tester,
   ) async {
