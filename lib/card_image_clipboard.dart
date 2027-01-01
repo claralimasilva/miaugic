@@ -271,6 +271,7 @@ class ResilientCardImage extends StatefulWidget {
     this.gaplessPlayback = true,
     this.excludeFromSemantics = true,
     this.frameBuilder,
+    this.retryEnabled = kReleaseMode,
     required this.errorBuilder,
   });
 
@@ -281,15 +282,17 @@ class ResilientCardImage extends StatefulWidget {
   final bool excludeFromSemantics;
   final ImageFrameBuilder? frameBuilder;
   final ImageErrorWidgetBuilder errorBuilder;
+  final bool retryEnabled;
 
   @override
   State<ResilientCardImage> createState() => _ResilientCardImageState();
 }
 
 class _ResilientCardImageState extends State<ResilientCardImage> {
+  static const _maxRetries = 2;
   int _attempt = 0;
-  bool _failed = false;
-  bool _evictScheduled = false;
+  int _generation = 0;
+  bool _failureHandled = false;
   Timer? _retryTimer;
 
   @override
@@ -298,39 +301,36 @@ class _ResilientCardImageState extends State<ResilientCardImage> {
     if (oldWidget.url != widget.url ||
         oldWidget.cacheWidth != widget.cacheWidth) {
       _retryTimer?.cancel();
+      _generation++;
       _attempt = 0;
-      _failed = false;
-      _evictScheduled = false;
-    } else if (_failed) {
-      _failed = false;
-      _evictScheduled = false;
-      _attempt++;
+      _failureHandled = false;
     }
   }
 
   void _onError() {
-    if (_evictScheduled) return;
-    _evictScheduled = true;
+    // The same error builder can run on every parent rebuild.
+    if (_failureHandled) return;
+    _failureHandled = true;
+    final generation = _generation;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _evictScheduled = false;
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       final provider = ResizeImage.resizeIfNeeded(
         widget.cacheWidth,
         null,
         NetworkImage(widget.url),
       );
-      provider.evict();
-      _failed = true;
-      if (kReleaseMode && _attempt < 2 && !(_retryTimer?.isActive ?? false)) {
-        final delay = Duration(milliseconds: 900 * (_attempt + 1));
-        _retryTimer = Timer(delay, () {
-          if (!mounted) return;
-          setState(() {
-            _failed = false;
-            _attempt++;
-          });
+      unawaited(provider.evict());
+      if (!widget.retryEnabled || _attempt >= _maxRetries) return;
+      final delay = Duration(milliseconds: 900 * (_attempt + 1));
+      _retryTimer = Timer(delay, () {
+        if (!mounted || generation != _generation || !widget.retryEnabled) {
+          return;
+        }
+        setState(() {
+          _failureHandled = false;
+          _attempt++;
         });
-      }
+      });
     });
   }
 
