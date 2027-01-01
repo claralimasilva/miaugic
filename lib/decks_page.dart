@@ -2517,6 +2517,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         },
       ),
     );
+    if (mounted) setState(() {});
   }
 
   Widget _rowMenu(LocalDeck deck, DeckCard row, {required bool reserve}) {
@@ -4132,9 +4133,12 @@ Widget _deckArtPreview(
   bool thumbnail = false,
 }) =>
     builder?.call(art) ??
-    Image.network(
-      ((thumbnail ? art.cardThumbnail : null) ?? art.cardPreview ?? art.image)
-          .toString(),
+    ResilientCardImage(
+      url:
+          ((thumbnail ? art.cardThumbnail : null) ??
+                  art.cardPreview ??
+                  art.image)
+              .toString(),
       fit: BoxFit.contain,
       gaplessPlayback: true,
       cacheWidth: thumbnail ? 144 : 360,
@@ -4595,8 +4599,8 @@ class _DeckArtDialogState extends State<_DeckArtDialog>
     // Thumbnails are independent, small, lazy previews. Never retain all
     // full-size frames or replace the currently decoded carousel image.
     if (widget.previewBuilder case final preview?) return preview(art);
-    return Image.network(
-      (art.cardPreview ?? art.image).toString(),
+    return ResilientCardImage(
+      url: (art.cardPreview ?? art.image).toString(),
       cacheWidth: 96,
       fit: BoxFit.contain,
       gaplessPlayback: true,
@@ -5205,7 +5209,7 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
       ),
     );
     if (!mounted || choice == null) return;
-    final picked = choice.alternate;
+    final picked = choice.art;
     if (picked == null) return;
     final key = deckCatalogKey(card);
     setState(() {
@@ -5213,9 +5217,9 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
       if (index < list.length && deckCatalogKey(list[index]) == key) {
         list[index] = picked;
         _cards = list;
-      }
-      if (widget.multiple) {
-        _selected[key] = picked;
+        if (widget.multiple && _selected[key]?.source == card.source) {
+          _selected[key] = picked;
+        }
       }
     });
   }

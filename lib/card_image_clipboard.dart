@@ -88,13 +88,19 @@ void showMiaugicNotice(
 
   final route = ModalRoute.of(context);
   final popupOpen = route is PopupRoute || route?.isCurrent == false;
-  if (popupOpen && action == null) {
+  if (popupOpen) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay != null) {
       final theme = Theme.of(context);
       final colors = theme.colorScheme;
       final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
       final safeBottom = MediaQuery.paddingOf(context).bottom;
+      final message = Text(
+        text,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: colors.onInverseSurface,
+        ),
+      );
       late final OverlayEntry entry;
       entry = OverlayEntry(
         builder: (_) => Positioned(
@@ -122,12 +128,28 @@ void showMiaugicNotice(
                         horizontal: 16,
                         vertical: 12,
                       ),
-                      child: Text(
-                        text,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: colors.onInverseSurface,
-                        ),
-                      ),
+                      child: action == null
+                          ? message
+                          : Row(
+                              children: [
+                                Expanded(child: message),
+                                TextButton(
+                                  onPressed: () {
+                                    if (!identical(_activePopupNotice, entry)) {
+                                      return;
+                                    }
+                                    _clearPopupNotice();
+                                    if (context.mounted) action.onPressed();
+                                  },
+                                  child: Text(
+                                    action.label,
+                                    style: TextStyle(
+                                      color: colors.inversePrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                     ),
                   ),
                 ),
@@ -138,7 +160,7 @@ void showMiaugicNotice(
       );
       _activePopupNotice = entry;
       overlay.insert(entry);
-      if (kReleaseMode) {
+      if (kReleaseMode || action != null) {
         _activePopupNoticeTimer = Timer(duration, () {
           if (identical(_activePopupNotice, entry)) {
             _clearPopupNotice();
@@ -233,4 +255,100 @@ class CardCopyFrame extends StatelessWidget {
       child: child,
     );
   }
+}
+
+/// Network image wrapper that prevents Flutter's ImageCache from staying
+/// poisoned with a failed ImageStreamCompleter after transient CDN errors.
+class ResilientCardImage extends StatefulWidget {
+  const ResilientCardImage({
+    super.key,
+    required this.url,
+    this.cacheWidth,
+    this.fit = BoxFit.contain,
+    this.gaplessPlayback = true,
+    this.excludeFromSemantics = true,
+    this.frameBuilder,
+    required this.errorBuilder,
+  });
+
+  final String url;
+  final int? cacheWidth;
+  final BoxFit fit;
+  final bool gaplessPlayback;
+  final bool excludeFromSemantics;
+  final ImageFrameBuilder? frameBuilder;
+  final ImageErrorWidgetBuilder errorBuilder;
+
+  @override
+  State<ResilientCardImage> createState() => _ResilientCardImageState();
+}
+
+class _ResilientCardImageState extends State<ResilientCardImage> {
+  int _attempt = 0;
+  bool _failed = false;
+  bool _evictScheduled = false;
+  Timer? _retryTimer;
+
+  @override
+  void didUpdateWidget(ResilientCardImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url ||
+        oldWidget.cacheWidth != widget.cacheWidth) {
+      _retryTimer?.cancel();
+      _attempt = 0;
+      _failed = false;
+      _evictScheduled = false;
+    } else if (_failed) {
+      _failed = false;
+      _evictScheduled = false;
+      _attempt++;
+    }
+  }
+
+  void _onError() {
+    if (_evictScheduled) return;
+    _evictScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _evictScheduled = false;
+      if (!mounted) return;
+      final provider = ResizeImage.resizeIfNeeded(
+        widget.cacheWidth,
+        null,
+        NetworkImage(widget.url),
+      );
+      provider.evict();
+      _failed = true;
+      if (kReleaseMode && _attempt < 2 && !(_retryTimer?.isActive ?? false)) {
+        final delay = Duration(milliseconds: 900 * (_attempt + 1));
+        _retryTimer = Timer(delay, () {
+          if (!mounted) return;
+          setState(() {
+            _failed = false;
+            _attempt++;
+          });
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Image.network(
+    widget.url,
+    key: ValueKey('${widget.url}:${widget.cacheWidth}:$_attempt'),
+    fit: widget.fit,
+    gaplessPlayback: widget.gaplessPlayback,
+    cacheWidth: widget.cacheWidth,
+    excludeFromSemantics: widget.excludeFromSemantics,
+    frameBuilder: widget.frameBuilder,
+    errorBuilder: (context, error, stackTrace) {
+      _onError();
+      return widget.errorBuilder(context, error, stackTrace);
+    },
+  );
 }
