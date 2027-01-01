@@ -223,7 +223,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
 
   void _message(String text) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+      showMiaugicNotice(context, text);
     }
   }
 
@@ -350,6 +350,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
         catalog: _catalog,
         preview: (art) => _deckArtPreview(art, widget.artPreviewBuilder),
         openLiga: widget.open == null ? null : _openLigaCard,
+        confirmOnSelect: true,
         captureCard: widget.captureCard,
       ),
     );
@@ -920,10 +921,13 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   }
 
   Future<void> _add(LocalDeck deck) async {
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
     final cards = await showDialog<List<MesaCardArt>>(
       context: context,
       builder: (_) => _DeckCardSearch(
         catalog: _catalog,
+        preview: (art) =>
+            _deckArtPreview(art, widget.artPreviewBuilder, thumbnail: true),
         openLiga: widget.open == null ? null : _openLigaCard,
         multiple: true,
         captureCard: widget.captureCard,
@@ -1064,12 +1068,15 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   );
 
   Future<void> _addConsidering(LocalDeck deck, {MesaCardArt? candidate}) async {
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
     final card =
         candidate ??
         await showDialog<MesaCardArt>(
           context: context,
           builder: (_) => _DeckCardSearch(
             catalog: _catalog,
+            preview: (art) =>
+                _deckArtPreview(art, widget.artPreviewBuilder, thumbnail: true),
             openLiga: widget.open == null ? null : _openLigaCard,
             captureCard: widget.captureCard,
           ),
@@ -1444,19 +1451,15 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     await _replace(next);
     // The save must have been confirmed, not just optimistic.
     if (!mounted || !_isCurrent(next) || !identical(_deck, next)) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            '$copies ${copies == 1 ? 'cópia removida' : 'cópias removidas'}.',
-          ),
-          action: SnackBarAction(
-            label: 'Desfazer',
-            onPressed: () => _undoRemoval(deck, next),
-          ),
-        ),
-      );
+    showMiaugicNotice(
+      context,
+      '$copies ${copies == 1 ? 'cópia removida' : 'cópias removidas'}.',
+      duration: const Duration(seconds: 4),
+      action: SnackBarAction(
+        label: 'Desfazer',
+        onPressed: () => _undoRemoval(deck, next),
+      ),
+    );
   }
 
   Future<void> _undoRemoval(LocalDeck before, LocalDeck after) async {
@@ -1497,17 +1500,15 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
     }
     final snapshot = DeckUndoSnapshot(before, after);
     setState(() => _lastCardUndo = snapshot);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: const Text('Alteração do deck salva.'),
-          action: SnackBarAction(
-            label: 'Desfazer',
-            onPressed: () => _undoCardsEdit(snapshot),
-          ),
-        ),
-      );
+    showMiaugicNotice(
+      context,
+      'Alteração do deck salva.',
+      duration: const Duration(seconds: 4),
+      action: SnackBarAction(
+        label: 'Desfazer',
+        onPressed: () => _undoCardsEdit(snapshot),
+      ),
+    );
   }
 
   bool _canUndoCards(LocalDeck deck) =>
@@ -1647,10 +1648,13 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
 
   Future<void> _replaceWithSearch(LocalDeck deck, DeckCard row) async {
     if (!_isCurrent(deck) || !_canRemove(deck, row)) return;
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
     final incoming = await showDialog<MesaCardArt>(
       context: context,
       builder: (_) => _DeckCardSearch(
         catalog: _catalog,
+        preview: (art) =>
+            _deckArtPreview(art, widget.artPreviewBuilder, thumbnail: true),
         openLiga: widget.open == null ? null : _openLigaCard,
         captureCard: widget.captureCard,
       ),
@@ -5169,6 +5173,7 @@ class _DeckCardSearch extends StatefulWidget {
     required this.catalog,
     this.openLiga,
     this.multiple = false,
+    this.confirmOnSelect = false,
     this.initialQuery = '',
     this.preview,
     this.captureCard,
@@ -5178,12 +5183,47 @@ class _DeckCardSearch extends StatefulWidget {
   final Widget Function(MesaCardArt)? preview;
   final Future<void> Function(MesaCardArt)? openLiga;
   final bool multiple;
+  final bool confirmOnSelect;
   final Future<List<String>?> Function()? captureCard;
   @override
   State<_DeckCardSearch> createState() => _DeckCardSearchState();
 }
 
 class _DeckCardSearchState extends State<_DeckCardSearch> {
+  Future<void> _pickArtFor(int index, MesaCardArt card) async {
+    if (_busy || index < 0 || index >= _cards.length) return;
+    if (card.oracleId == null) {
+      showMiaugicNotice(
+        context,
+        'Carta antiga sem identidade confirmada para buscar outras artes.',
+      );
+      return;
+    }
+    final choice = await showDialog<_DeckArtChoice>(
+      context: context,
+      builder: (_) => _DeckArtDialog(
+        row: DeckCard(newDeckId(), card, 1),
+        catalog: widget.catalog,
+        previewBuilder: widget.preview,
+        openLiga: widget.openLiga == null ? null : () => widget.openLiga!(card),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    final picked = choice.art;
+    if (picked == null) return;
+    final key = deckCatalogKey(card);
+    setState(() {
+      final list = [..._cards];
+      if (index < list.length && deckCatalogKey(list[index]) == key) {
+        list[index] = picked;
+        _cards = list;
+        if (widget.multiple && _selected[key]?.source == card.source) {
+          _selected[key] = picked;
+        }
+      }
+    });
+  }
+
   void _toggle(MesaCardArt card) {
     final key = deckCatalogKey(card);
     setState(() {
@@ -5539,58 +5579,100 @@ class _DeckCardSearchState extends State<_DeckCardSearch> {
           if (_cards.isNotEmpty)
             SizedBox(
               height: 230,
-              child: Scrollbar(
-                controller: _resultsScroll,
-                thumbVisibility: _cards.length > 3,
-                child: ListView(
+              child: Material(
+                type: MaterialType.transparency,
+                clipBehavior: Clip.hardEdge,
+                child: Scrollbar(
                   controller: _resultsScroll,
-                  padding: EdgeInsets.only(right: _cards.length > 3 ? 8 : 0),
-                  children: [
-                    for (final card in _cards)
-                      ListTile(
-                        leading: widget.multiple
-                            ? Checkbox(
-                                value:
-                                    _selected[deckCatalogKey(card)]?.source ==
-                                    card.source,
-                                onChanged: _busy ? null : (_) => _toggle(card),
-                              )
-                            : widget.preview == null
-                            ? null
-                            : SizedBox(
-                                width: 44,
-                                height: 60,
-                                child: widget.preview!(card),
+                  thumbVisibility: _cards.length > 3,
+                  child: ListView(
+                    controller: _resultsScroll,
+                    padding: EdgeInsets.only(right: _cards.length > 3 ? 8 : 0),
+                    children: [
+                      for (var index = 0; index < _cards.length; index++)
+                        Builder(
+                          builder: (context) {
+                            final card = _cards[index];
+                            return ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
                               ),
-                        title: Text(card.name),
-                        subtitle: Text(
-                          [
-                            if (card.editionName != null) card.editionName!,
-                            if (card.typeLine != null) card.typeLine!,
-                          ].join(' · '),
+                              leading: widget.multiple
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Checkbox(
+                                          value:
+                                              _selected[deckCatalogKey(card)]
+                                                  ?.source ==
+                                              card.source,
+                                          onChanged: _busy
+                                              ? null
+                                              : (_) => _toggle(card),
+                                        ),
+                                        if (widget.preview != null) ...[
+                                          const SizedBox(width: 2),
+                                          SizedBox(
+                                            width: 38,
+                                            height: 54,
+                                            child: widget.preview!(card),
+                                          ),
+                                        ],
+                                      ],
+                                    )
+                                  : widget.preview == null
+                                  ? null
+                                  : SizedBox(
+                                      width: 44,
+                                      height: 60,
+                                      child: widget.preview!(card),
+                                    ),
+                              title: Text(card.name),
+                              subtitle: Text(
+                                [
+                                  if (card.editionName != null)
+                                    card.editionName!,
+                                  if (card.typeLine != null) card.typeLine!,
+                                ].join(' · '),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    key: ValueKey('deck-search-art-$index'),
+                                    tooltip: 'Outras artes: ${card.name}',
+                                    icon: const Icon(Icons.image_outlined),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _pickArtFor(index, card),
+                                  ),
+                                  if (widget.openLiga != null)
+                                    IconButton(
+                                      tooltip: 'Ver na LigaMagic: ${card.name}',
+                                      icon: const Icon(
+                                        Icons.local_offer_outlined,
+                                      ),
+                                      onPressed: () => widget.openLiga!(card),
+                                    ),
+                                ],
+                              ),
+                              onTap: _busy
+                                  ? null
+                                  : () {
+                                      if (widget.multiple) {
+                                        _toggle(card);
+                                      } else if (widget.confirmOnSelect &&
+                                          widget.preview != null) {
+                                        _confirmCandidate(card);
+                                      } else {
+                                        Navigator.pop(context, card);
+                                      }
+                                    },
+                            );
+                          },
                         ),
-                        trailing: widget.openLiga == null
-                            ? null
-                            : IconButton(
-                                tooltip: 'Ver na LigaMagic: ${card.name}',
-                                icon: const Icon(Icons.local_offer_outlined),
-                                onPressed: () => widget.openLiga!(card),
-                              ),
-                        onTap: _busy
-                            ? null
-                            : () {
-                                if (widget.multiple) {
-                                  _toggle(card);
-                                } else {
-                                  if (widget.preview == null) {
-                                    Navigator.pop(context, card);
-                                  } else {
-                                    _confirmCandidate(card);
-                                  }
-                                }
-                              },
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -5731,6 +5813,7 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
         catalog: widget.search,
         initialQuery: review.rows[index].line.name,
         preview: widget.preview,
+        confirmOnSelect: true,
       ),
     );
     if (card == null ||

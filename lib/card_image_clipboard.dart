@@ -60,6 +60,140 @@ Widget cardClipboardFrameBuilder(
   child: child,
 );
 
+OverlayEntry? _activePopupNotice;
+Timer? _activePopupNoticeTimer;
+Timer? _activeSnackBarTimer;
+
+void _clearPopupNotice() {
+  _activePopupNoticeTimer?.cancel();
+  _activePopupNoticeTimer = null;
+  _activePopupNotice?.remove();
+  _activePopupNotice = null;
+}
+
+/// Shows a short-lived notice. When a popup/dialog is open above [context],
+/// renders on the root [Overlay] so the notice appears above the dialog scrim
+/// instead of trapped behind it; otherwise uses [ScaffoldMessenger] and
+/// enforces auto-dismiss even when Android accessibility flags are active.
+void showMiaugicNotice(
+  BuildContext context,
+  String text, {
+  SnackBarAction? action,
+  Duration duration = const Duration(seconds: 3),
+}) {
+  if (!context.mounted) return;
+  _clearPopupNotice();
+  _activeSnackBarTimer?.cancel();
+  _activeSnackBarTimer = null;
+
+  final route = ModalRoute.of(context);
+  final popupOpen = route is PopupRoute || route?.isCurrent == false;
+  if (popupOpen) {
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay != null) {
+      final theme = Theme.of(context);
+      final colors = theme.colorScheme;
+      final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+      final safeBottom = MediaQuery.paddingOf(context).bottom;
+      final message = Text(
+        text,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: colors.onInverseSurface,
+        ),
+      );
+      late final OverlayEntry entry;
+      entry = OverlayEntry(
+        builder: (_) => Positioned(
+          left: 16,
+          right: 16,
+          // Leave the dialog header and its bottom action row accessible.
+          bottom:
+              (bottomInset > 0 ? bottomInset : safeBottom) +
+              (action == null ? 16 : 112),
+          child: IgnorePointer(
+            ignoring: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Material(
+                  color: colors.inverseSurface,
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () {
+                      if (identical(_activePopupNotice, entry)) {
+                        _clearPopupNotice();
+                      }
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      child: action == null
+                          ? message
+                          : Row(
+                              children: [
+                                Expanded(child: message),
+                                TextButton(
+                                  onPressed: () {
+                                    if (!identical(_activePopupNotice, entry)) {
+                                      return;
+                                    }
+                                    _clearPopupNotice();
+                                    if (context.mounted) action.onPressed();
+                                  },
+                                  child: Text(
+                                    action.label,
+                                    style: TextStyle(
+                                      color: colors.inversePrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      _activePopupNotice = entry;
+      overlay.insert(entry);
+      if (kReleaseMode || action != null) {
+        _activePopupNoticeTimer = Timer(duration, () {
+          if (identical(_activePopupNotice, entry)) {
+            _clearPopupNotice();
+          }
+        });
+      }
+      return;
+    }
+  }
+
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger
+    ..clearSnackBars()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(text),
+        duration: duration,
+        dismissDirection: DismissDirection.horizontal,
+        action: action,
+      ),
+    );
+  if (kReleaseMode) {
+    _activeSnackBarTimer = Timer(duration, () {
+      _activeSnackBarTimer = null;
+      messenger.hideCurrentSnackBar();
+    });
+  }
+}
+
 Future<void> copyCardImage(BuildContext context, ui.Image? image) async {
   String message;
   if (image == null) {
@@ -75,8 +209,7 @@ Future<void> copyCardImage(BuildContext context, ui.Image? image) async {
     }
   }
   if (context.mounted) {
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(message)));
+    showMiaugicNotice(context, message);
   }
 }
 
