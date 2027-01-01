@@ -34,9 +34,18 @@ Set<String> _frontTypes(DeckCard row) {
 
 bool isDeckCommanderCandidate(DeckCard row) {
   final types = _frontTypes(row);
-  return !types.contains('token') &&
-      (types.contains('legendary') || types.contains('lendária')) &&
-      (types.contains('creature') || types.contains('criatura'));
+  if (types.contains('token')) return false;
+  final legendary = types.contains('legendary') || types.contains('lendária');
+  if (legendary && (types.contains('creature') || types.contains('criatura'))) {
+    return true;
+  }
+  if (!types.contains('planeswalker')) return false;
+  final oracle = row.card.oracleMetadata;
+  final front = oracle?.faces.firstOrNull ?? oracle?.text ?? '';
+  return RegExp(
+    r'\b(can be your commander|pode ser (?:o )?seu comandante)\b',
+    caseSensitive: false,
+  ).hasMatch(front);
 }
 
 Set<String> mainDeckSelectionIds(LocalDeck deck) => {

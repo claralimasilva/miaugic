@@ -1741,6 +1741,22 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  test('planeswalkers need explicit commander permission', () {
+    bool eligible(String text) {
+      final art = MesaCardArt.fromJson({
+        ...cardJson(),
+        'typeLine': 'Legendary Planeswalker — Test',
+        'oracleMetadata': {'oracle_text': text},
+      })!;
+      return isDeckCommanderCandidate(DeckCard(newDeckId(), art, 1));
+    }
+
+    expect(eligible('Test can be your commander.'), isTrue);
+    expect(eligible('Test pode ser seu comandante.'), isTrue);
+    expect(eligible('If you control your commander, draw a card.'), isFalse);
+    expect(eligible(''), isFalse);
+  });
+
   test('commander type and main deck selection exclude tokens', () {
     DeckCard row(String type) {
       final art = MesaCardArt.fromJson({...cardJson(), 'typeLine': type})!;
