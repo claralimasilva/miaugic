@@ -285,47 +285,51 @@ class _CommanderCatalogViewState extends State<CommanderCatalogView> {
           ),
           if (_isRulesSection) ...[
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ChoiceChip(
-                  key: const Key('commander-catalog-game-changers'),
-                  visualDensity: VisualDensity.compact,
-                  label: Text(
-                    _section == CommanderCatalogSection.gameChangers &&
-                            _totalCards != null
-                        ? 'Game Changers ($_totalCards)'
-                        : 'Game Changers',
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    key: const Key('commander-catalog-game-changers'),
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      _section == CommanderCatalogSection.gameChangers &&
+                              _totalCards != null
+                          ? 'Game Changers ($_totalCards)'
+                          : 'Game Changers',
+                    ),
+                    selected: _section == CommanderCatalogSection.gameChangers,
+                    onSelected: (_) {
+                      if (_section != CommanderCatalogSection.gameChangers) {
+                        setState(
+                          () => _section = CommanderCatalogSection.gameChangers,
+                        );
+                        unawaited(_load());
+                      }
+                    },
                   ),
-                  selected: _section == CommanderCatalogSection.gameChangers,
-                  onSelected: (_) {
-                    if (_section != CommanderCatalogSection.gameChangers) {
-                      setState(
-                        () => _section = CommanderCatalogSection.gameChangers,
-                      );
-                      unawaited(_load());
-                    }
-                  },
-                ),
-                ChoiceChip(
-                  key: const Key('commander-catalog-banned'),
-                  visualDensity: VisualDensity.compact,
-                  label: Text(
-                    _section == CommanderCatalogSection.banned &&
-                            _totalCards != null
-                        ? 'Banidas ($_totalCards)'
-                        : 'Banidas no Commander',
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    key: const Key('commander-catalog-banned'),
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      _section == CommanderCatalogSection.banned &&
+                              _totalCards != null
+                          ? 'Banidas ($_totalCards)'
+                          : 'Banidas no Commander',
+                    ),
+                    selected: _section == CommanderCatalogSection.banned,
+                    onSelected: (_) {
+                      if (_section != CommanderCatalogSection.banned) {
+                        setState(
+                          () => _section = CommanderCatalogSection.banned,
+                        );
+                        unawaited(_load());
+                      }
+                    },
                   ),
-                  selected: _section == CommanderCatalogSection.banned,
-                  onSelected: (_) {
-                    if (_section != CommanderCatalogSection.banned) {
-                      setState(() => _section = CommanderCatalogSection.banned);
-                      unawaited(_load());
-                    }
-                  },
-                ),
-              ],
+                ],
+              ),
             ),
           ],
           const SizedBox(height: 8),
@@ -379,15 +383,8 @@ class _CommanderCatalogViewState extends State<CommanderCatalogView> {
                   ),
                   const SizedBox(width: 6),
                 ],
-              ],
-            ),
-          ),
-          if (_section == CommanderCatalogSection.staples) ...[
-            const SizedBox(height: 4),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
+                if (_section == CommanderCatalogSection.staples) ...[
+                  const SizedBox(height: 20, child: VerticalDivider(width: 12)),
                   for (final (type, label) in _types) ...[
                     ChoiceChip(
                       visualDensity: VisualDensity.compact,
@@ -401,9 +398,9 @@ class _CommanderCatalogViewState extends State<CommanderCatalogView> {
                     const SizedBox(width: 6),
                   ],
                 ],
-              ),
+              ],
             ),
-          ],
+          ),
           const SizedBox(height: 6),
           if (_loading) const LinearProgressIndicator(),
           if (_error case final error?) ...[

@@ -3283,44 +3283,49 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
             ],
           ),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.icon(
-                onPressed: _busy ? null : _create,
-                icon: const Icon(Icons.add),
-                label: const Text('Novo deck'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() => _showBinder = true),
-                icon: const Icon(Icons.inventory_2_outlined),
-                label: const Text('Minha coleção'),
-              ),
-              OutlinedButton.icon(
-                key: const Key('decks-open-staples'),
-                onPressed: _busy
-                    ? null
-                    : () => setState(
-                        () => _catalogSection = CommanderCatalogSection.staples,
-                      ),
-                icon: const Icon(Icons.auto_awesome_outlined),
-                label: const Text('Staples'),
-              ),
-              OutlinedButton.icon(
-                key: const Key('decks-open-game-changers'),
-                onPressed: _busy
-                    ? null
-                    : () => setState(
-                        () => _catalogSection =
-                            CommanderCatalogSection.gameChangers,
-                      ),
-                icon: const Icon(Icons.gavel_outlined),
-                label: const Text('Game Changers e banidas'),
-              ),
-            ],
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                FilledButton.icon(
+                  onPressed: _busy ? null : _create,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Novo deck'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() => _showBinder = true),
+                  icon: const Icon(Icons.inventory_2_outlined),
+                  label: const Text('Minha coleção'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  key: const Key('decks-open-staples'),
+                  onPressed: _busy
+                      ? null
+                      : () => setState(
+                          () =>
+                              _catalogSection = CommanderCatalogSection.staples,
+                        ),
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: const Text('Staples'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  key: const Key('decks-open-game-changers'),
+                  onPressed: _busy
+                      ? null
+                      : () => setState(
+                          () => _catalogSection =
+                              CommanderCatalogSection.gameChangers,
+                        ),
+                  icon: const Icon(Icons.gavel_outlined),
+                  label: const Text('Game Changers e banidas'),
+                ),
+              ],
+            ),
           ),
           if (_decks.isEmpty)
             const Padding(
