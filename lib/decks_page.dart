@@ -11,6 +11,7 @@ import 'card_favorites.dart';
 import 'card_image_clipboard.dart';
 import 'card_functional_roles.dart';
 import 'card_scanner.dart';
+import 'commander_catalog_page.dart';
 import 'deck_analysis.dart';
 import 'deck_analysis_panel.dart';
 import 'deck_backup.dart';
@@ -98,6 +99,7 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
   List<LocalDeck> _decks = const [];
   List<BinderCard> _binder = const [];
   bool _showBinder = false;
+  CommanderCatalogSection? _catalogSection;
 
   DeckLibraryState get _library =>
       DeckLibraryState(decks: _decks, binder: _binder);
@@ -430,9 +432,12 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       });
       return true;
     }
-    if (!_showBinder && _selected == null) return false;
+    if (!_showBinder && _catalogSection == null && _selected == null) {
+      return false;
+    }
     setState(() {
       _showBinder = false;
+      _catalogSection = null;
       _selected = null;
       _selectedRowIds.clear();
     });
@@ -3296,6 +3301,38 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            key: const Key('deck-catalog-actions'),
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('decks-open-staples'),
+                  onPressed: _busy
+                      ? null
+                      : () => setState(
+                          () =>
+                              _catalogSection = CommanderCatalogSection.staples,
+                        ),
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: const Text('Staples'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  key: const Key('decks-open-game-changers'),
+                  onPressed: _busy
+                      ? null
+                      : () => setState(
+                          () => _catalogSection =
+                              CommanderCatalogSection.gameChangers,
+                        ),
+                  icon: const Icon(Icons.gavel_outlined),
+                  label: const Text('Game Changers e banidas'),
+                ),
+              ],
+            ),
+          ),
           if (_decks.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
@@ -3357,6 +3394,17 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_showBinder) return _binderPage();
+    if (_catalogSection case final section?) {
+      return CommanderCatalogView(
+        initialSection: section,
+        catalog: _catalog,
+        preview: (art) =>
+            _deckArtPreview(art, widget.artPreviewBuilder, thumbnail: true),
+        onBack: () => setState(() => _catalogSection = null),
+        onAddToDeck: useSearchedCard,
+        openLiga: widget.open == null ? null : _openLigaCard,
+      );
+    }
     if (deck == null) return _deckList();
     final commanders = deck.commanders;
     final rolesByRow = {

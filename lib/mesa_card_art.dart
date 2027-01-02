@@ -668,6 +668,8 @@ int? parseScryfallUsdCents(Object? value) {
   return int.parse(match.group(1)!) * 100 + int.parse(cents);
 }
 
+enum CommanderCatalogSection { staples, gameChangers, banned }
+
 class MesaArtSearch {
   MesaArtSearch({
     Future<http.Response> Function(Uri, Map<String, String>)? get,
@@ -684,6 +686,11 @@ class MesaArtSearch {
   final _cache = <String, ({DateTime at, List<MesaCardArt> cards})>{};
   final _printingsPageCache =
       <String, ({DateTime at, List<MesaCardArt> cards, bool hasMore})>{};
+  final _commanderCatalogCache =
+      <
+        String,
+        ({DateTime at, List<MesaCardArt> cards, bool hasMore, int? totalCards})
+      >{};
   Future<List<MesaCardArt>>? _pending;
   bool _improvementPending = false;
   final _improvementCache =
@@ -1043,6 +1050,167 @@ class MesaArtSearch {
       _printingsPageCache.remove(_printingsPageCache.keys.first);
     }
     return (cards: result, hasMore: hasMore);
+  }
+
+  static const _allowedColors = {'W', 'U', 'B', 'R', 'G', 'C'};
+  static const _allowedTypes = {
+    'creature',
+    'instant',
+    'sorcery',
+    'artifact',
+    'enchantment',
+    'planeswalker',
+    'land',
+  };
+
+  /// Queries Commander Staples (ordered by EDHREC popularity), Game Changers,
+  /// or Banned cards from the fixed Scryfall host with 20-minute caching.
+  Future<({List<MesaCardArt> cards, bool hasMore, int? totalCards})>
+  commanderCatalog(
+    CommanderCatalogSection section, {
+    int page = 1,
+    String? colorFilter,
+    String? typeFilter,
+    String? query,
+  }) async {
+    if (page < 1 || page > 20) {
+      return const (cards: <MesaCardArt>[], hasMore: false, totalCards: null);
+    }
+    if (_pending != null || _improvementPending) {
+      throw const MesaArtSearchProblem('Já há uma busca em andamento.');
+    }
+    final color = colorFilter != null && _allowedColors.contains(colorFilter)
+        ? colorFilter
+        : null;
+    final type = typeFilter != null && _allowedTypes.contains(typeFilter)
+        ? typeFilter
+        : null;
+    final cleanQuery = (query ?? '')
+        .trim()
+        .replaceAll(RegExp(r'[\x00-\x1f"\\:]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleanQuery.runes.length > 80) {
+      throw const MesaArtSearchProblem('Busca muito longa.');
+    }
+    final key =
+        '${section.name}:$page:${color ?? ''}:${type ?? ''}:${cleanQuery.toLowerCase()}';
+    final now = _now();
+    final cached = _commanderCatalogCache.remove(key);
+    if (cached != null &&
+        now.difference(cached.at).abs() < const Duration(minutes: 20)) {
+      _commanderCatalogCache[key] = cached;
+      return (
+        cards: cached.cards,
+        hasMore: cached.hasMore,
+        totalCards: cached.totalCards,
+      );
+    }
+    final waitUntil = _nextRequest;
+    final initialWait = waitUntil?.difference(_now()) ?? Duration.zero;
+    if (initialWait > const Duration(seconds: 2)) {
+      throw const MesaArtSearchProblem('Aguarde antes de buscar novamente.');
+    }
+    if (initialWait > Duration.zero) {
+      await _delay(initialWait);
+      if (_nextRequest != waitUntil &&
+          (_nextRequest?.isAfter(_now()) ?? false)) {
+        throw const MesaArtSearchProblem('Aguarde antes de buscar novamente.');
+      }
+    }
+    final baseQuery = switch (section) {
+      CommanderCatalogSection.staples => 'legal:commander game:paper',
+      CommanderCatalogSection.gameChangers => 'is:gamechanger game:paper',
+      CommanderCatalogSection.banned => 'banned:commander game:paper',
+    };
+    final parts = <String>[
+      baseQuery,
+      if (color != null) 'id:$color',
+      if (type != null) 't:$type',
+      if (cleanQuery.isNotEmpty) cleanQuery,
+    ];
+    final uri = Uri.https('api.scryfall.com', '/cards/search', {
+      'q': parts.join(' '),
+      'order': section == CommanderCatalogSection.banned ? 'name' : 'edhrec',
+      'page': '$page',
+    });
+    _nextRequest = _now().add(_searchInterval);
+    final response = await _get(uri, const {
+      'User-Agent': 'Miaugic/1.0 (https://github.com/claralimasilva/miaugic)',
+      'Accept': 'application/json;q=0.9,*/*;q=0.8',
+    }).timeout(const Duration(seconds: 12));
+    if (response.statusCode == 429) {
+      final wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 60;
+      _nextRequest = _now().add(Duration(seconds: math.max(60, wait)));
+      throw const MesaArtSearchProblem(
+        'Scryfall pediu uma pausa. Tente mais tarde.',
+      );
+    }
+    if (response.statusCode == 404) {
+      return const (cards: <MesaCardArt>[], hasMore: false, totalCards: 0);
+    }
+    if (response.statusCode != 200) {
+      throw const MesaArtSearchProblem(
+        'Não foi possível consultar o Scryfall.',
+      );
+    }
+    if (response.bodyBytes.length > 2 * 1024 * 1024) {
+      throw const MesaArtSearchProblem('Resposta do catálogo muito grande.');
+    }
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is! Map ||
+        decoded['object'] != 'list' ||
+        decoded['data'] is! List) {
+      throw const MesaArtSearchProblem('Resposta inválida do Scryfall.');
+    }
+    final hasMore = decoded['has_more'] == true && page < 20;
+    final totalCards = decoded['total_cards'] is int
+        ? decoded['total_cards'] as int
+        : null;
+    final rows = decoded['data'] as List;
+    final cards = <MesaCardArt>[];
+    final seen = <Uri>{};
+    for (final row in rows) {
+      if (row is! Map || row['scryfall_uri'] is! String) continue;
+      final uris = row['image_uris'];
+      final faces = row['card_faces'];
+      final face = faces is List && faces.isNotEmpty && faces.first is Map
+          ? faces.first as Map
+          : null;
+      final images = uris is Map
+          ? uris
+          : (face != null && face['image_uris'] is Map
+                ? face['image_uris'] as Map
+                : null);
+      if (images == null) continue;
+      final art = MesaCardArt.fromJson({
+        'name': row['printed_name'] ?? row['name'],
+        'artist': row['artist'] ?? '',
+        'image': images['art_crop'] ?? images['normal'] ?? images['small'],
+        'cardPreview': images['normal'] ?? images['large'],
+        'cardThumbnail': images['small'],
+        'source': row['scryfall_uri'],
+        'catalogName': row['name'],
+        'editionName': row['set_name'],
+        'oracleId': row['oracle_id'],
+        'typeLine': row['type_line'],
+        'analysisMetadata': row,
+        'oracleMetadata': row,
+        'tokenReferences': CardTokenReference.catalogJson(row),
+      });
+      if (art != null && seen.add(art.source)) cards.add(art);
+    }
+    final result = List<MesaCardArt>.unmodifiable(cards);
+    _commanderCatalogCache[key] = (
+      at: _now(),
+      cards: result,
+      hasMore: hasMore,
+      totalCards: totalCards,
+    );
+    if (_commanderCatalogCache.length > 16) {
+      _commanderCatalogCache.remove(_commanderCatalogCache.keys.first);
+    }
+    return (cards: result, hasMore: hasMore, totalCards: totalCards);
   }
 
   Future<List<MesaCardArt>> search(
