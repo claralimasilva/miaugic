@@ -2207,13 +2207,26 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     SizedBox(
-                      height: (MediaQuery.sizeOf(dialogContext).height * .36)
-                          .clamp(180.0, 320.0)
+                      height: (MediaQuery.sizeOf(dialogContext).height * .38)
+                          .clamp(200.0, 360.0)
                           .toDouble(),
                       child: Center(
-                        child: _deckArtPreview(
-                          row.displayedArt,
-                          widget.artPreviewBuilder,
+                        child: GestureDetector(
+                          onTap: () => showHighResCardViewer(
+                            dialogContext,
+                            name: row.card.name,
+                            url:
+                                (row.displayedArt.cardPreview ??
+                                        row.displayedArt.image)
+                                    .toString(),
+                            subtitle: meta.isEmpty ? null : meta,
+                          ),
+                          child: CardArtFrame(
+                            child: _deckArtPreview(
+                              row.displayedArt,
+                              widget.artPreviewBuilder,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -3962,20 +3975,23 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
                           child: LayoutBuilder(
                             builder: (context, bounds) => ClipRRect(
                               // Match the card's rounded corners at its actual
-                              // size; do not crop its printed border or artwork.
+                              // size and trim faint outer white corner pixels.
                               borderRadius: BorderRadius.circular(
-                                bounds.maxWidth * .045,
+                                bounds.maxWidth * .048,
                               ),
-                              child: CardLongPressInterceptor(
-                                onLongPress: (_, image) => _showCardActions(
-                                  deck,
-                                  row,
-                                  reserve: reserve,
-                                  image: image,
-                                ),
-                                child: _deckArtPreview(
-                                  row.displayedArt,
-                                  widget.artPreviewBuilder,
+                              child: Transform.scale(
+                                scale: 1.025,
+                                child: CardLongPressInterceptor(
+                                  onLongPress: (_, image) => _showCardActions(
+                                    deck,
+                                    row,
+                                    reserve: reserve,
+                                    image: image,
+                                  ),
+                                  child: _deckArtPreview(
+                                    row.displayedArt,
+                                    widget.artPreviewBuilder,
+                                  ),
                                 ),
                               ),
                             ),
@@ -6158,8 +6174,8 @@ class _DeckImportDialogState extends State<_DeckImportDialog> {
               minLines: 5,
               maxLines: 8,
               decoration: const InputDecoration(
-                labelText: 'Cole a lista de cartas',
-                hintText: 'Commander\n1 Nome (ABC) 123\nDeck\n4 Nome da carta\nSideboard\n1 Outra carta\nConsidering\n1 Carta em avaliação',
+                labelText: 'Cole a lista (Moxfield, MTGO ou Arena)',
+                hintText: 'Commander\n1 Nome (ABC) 123 *F*\nDeck\n4 Nome da carta\nSideboard\n1 Outra carta\nConsidering\n1 Carta em avaliação',
                 border: OutlineInputBorder(),
               ),
               onChanged: (_) => setState(() {
