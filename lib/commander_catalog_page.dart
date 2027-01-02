@@ -266,229 +266,276 @@ class _CommanderCatalogViewState extends State<CommanderCatalogView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              TextButton.icon(
-                onPressed: widget.onBack,
-                icon: const Icon(Icons.arrow_back),
-                label: const Text('Meus decks'),
-              ),
-            ],
-          ),
-          Text(title, style: theme.textTheme.headlineSmall),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.onSurfaceVariant,
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: widget.onBack,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('Meus decks'),
             ),
           ),
-          if (_isRulesSection) ...[
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  ChoiceChip(
-                    key: const Key('commander-catalog-game-changers'),
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                      _section == CommanderCatalogSection.gameChangers &&
-                              _totalCards != null
-                          ? 'Game Changers ($_totalCards)'
-                          : 'Game Changers',
-                    ),
-                    selected: _section == CommanderCatalogSection.gameChangers,
-                    onSelected: (_) {
-                      if (_section != CommanderCatalogSection.gameChangers) {
-                        setState(
-                          () => _section = CommanderCatalogSection.gameChangers,
-                        );
-                        unawaited(_load());
-                      }
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    key: const Key('commander-catalog-banned'),
-                    visualDensity: VisualDensity.compact,
-                    label: Text(
-                      _section == CommanderCatalogSection.banned &&
-                              _totalCards != null
-                          ? 'Banidas ($_totalCards)'
-                          : 'Banidas no Commander',
-                    ),
-                    selected: _section == CommanderCatalogSection.banned,
-                    onSelected: (_) {
-                      if (_section != CommanderCatalogSection.banned) {
-                        setState(
-                          () => _section = CommanderCatalogSection.banned,
-                        );
-                        unawaited(_load());
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: const Key('commander-catalog-search'),
-                  controller: _query,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    labelText: 'Filtrar por nome',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _query.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Limpar filtro',
-                            icon: const Icon(Icons.close),
-                            onPressed: () {
-                              _query.clear();
-                              unawaited(_load());
-                            },
-                          ),
-                  ),
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (_) => unawaited(_load()),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: _loading ? null : () => unawaited(_load()),
-                child: const Text('Buscar'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final (code, label) in _colors) ...[
-                  ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(label),
-                    selected: _colorFilter == code,
-                    onSelected: (_) {
-                      setState(() => _colorFilter = code);
-                      unawaited(_load());
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                if (_section == CommanderCatalogSection.staples) ...[
-                  const SizedBox(height: 20, child: VerticalDivider(width: 12)),
-                  for (final (type, label) in _types) ...[
-                    ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text(label),
-                      selected: _typeFilter == type,
-                      onSelected: (_) {
-                        setState(() => _typeFilter = type);
-                        unawaited(_load());
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          if (_loading) const LinearProgressIndicator(),
-          if (_error case final error?) ...[
-            const SizedBox(height: 8),
-            Text(error, style: TextStyle(color: colors.error)),
-            TextButton.icon(
-              onPressed: () => unawaited(_load()),
-              icon: const Icon(Icons.refresh),
-              label: const Text('Tentar novamente'),
-            ),
-          ],
-          if (!_loading && _error == null && _cards.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Text(
-                'Nenhuma carta encontrada para este filtro.',
-                textAlign: TextAlign.center,
-              ),
-            ),
           Expanded(
             child: Material(
               type: MaterialType.transparency,
               clipBehavior: Clip.hardEdge,
               child: Scrollbar(
                 controller: _scroll,
-                thumbVisibility: _cards.length > 6,
-                child: ListView.builder(
+                thumbVisibility: true,
+                child: CustomScrollView(
                   controller: _scroll,
-                  padding: EdgeInsets.only(right: _cards.length > 6 ? 8 : 0),
-                  itemCount: _cards.length + (_hasMore ? 1 : 0),
-                  itemBuilder: (context, index) {
-                    if (index == _cards.length) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Center(
-                          child: OutlinedButton.icon(
-                            key: const Key('commander-catalog-load-more'),
-                            onPressed: _loadingMore
-                                ? null
-                                : () => unawaited(_load(more: true)),
-                            icon: const Icon(Icons.expand_more),
-                            label: Text(
-                              _loadingMore ? 'Carregando…' : 'Ver mais',
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(title, style: theme.textTheme.headlineSmall),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
                             ),
-                          ),
+                            if (_isRulesSection) ...[
+                              const SizedBox(height: 8),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
+                                    ChoiceChip(
+                                      key: const Key(
+                                        'commander-catalog-game-changers',
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text(
+                                        _section ==
+                                                    CommanderCatalogSection
+                                                        .gameChangers &&
+                                                _totalCards != null
+                                            ? 'Game Changers ($_totalCards)'
+                                            : 'Game Changers',
+                                      ),
+                                      selected:
+                                          _section ==
+                                          CommanderCatalogSection.gameChangers,
+                                      onSelected: (_) {
+                                        if (_section !=
+                                            CommanderCatalogSection
+                                                .gameChangers) {
+                                          setState(
+                                            () => _section =
+                                                CommanderCatalogSection
+                                                    .gameChangers,
+                                          );
+                                          unawaited(_load());
+                                        }
+                                      },
+                                    ),
+                                    const SizedBox(width: 8),
+                                    ChoiceChip(
+                                      key: const Key(
+                                        'commander-catalog-banned',
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text(
+                                        _section ==
+                                                    CommanderCatalogSection
+                                                        .banned &&
+                                                _totalCards != null
+                                            ? 'Banidas ($_totalCards)'
+                                            : 'Banidas no Commander',
+                                      ),
+                                      selected:
+                                          _section ==
+                                          CommanderCatalogSection.banned,
+                                      onSelected: (_) {
+                                        if (_section !=
+                                            CommanderCatalogSection.banned) {
+                                          setState(
+                                            () => _section =
+                                                CommanderCatalogSection.banned,
+                                          );
+                                          unawaited(_load());
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    key: const Key('commander-catalog-search'),
+                                    controller: _query,
+                                    textInputAction: TextInputAction.search,
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      labelText: 'Filtrar por nome',
+                                      prefixIcon: const Icon(Icons.search),
+                                      suffixIcon: _query.text.isEmpty
+                                          ? null
+                                          : IconButton(
+                                              tooltip: 'Limpar filtro',
+                                              icon: const Icon(Icons.close),
+                                              onPressed: () {
+                                                _query.clear();
+                                                unawaited(_load());
+                                              },
+                                            ),
+                                    ),
+                                    onChanged: (_) => setState(() {}),
+                                    onSubmitted: (_) => unawaited(_load()),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton(
+                                  onPressed: _loading
+                                      ? null
+                                      : () => unawaited(_load()),
+                                  child: const Text('Buscar'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (final (code, label) in _colors) ...[
+                                    ChoiceChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text(label),
+                                      selected: _colorFilter == code,
+                                      onSelected: (_) {
+                                        setState(() => _colorFilter = code);
+                                        unawaited(_load());
+                                      },
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  if (_section ==
+                                      CommanderCatalogSection.staples) ...[
+                                    const SizedBox(
+                                      height: 20,
+                                      child: VerticalDivider(width: 12),
+                                    ),
+                                    for (final (type, label) in _types) ...[
+                                      ChoiceChip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: Text(label),
+                                        selected: _typeFilter == type,
+                                        onSelected: (_) {
+                                          setState(() => _typeFilter = type);
+                                          unawaited(_load());
+                                        },
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ],
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            if (_loading) const LinearProgressIndicator(),
+                            if (_error case final error?) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                error,
+                                style: TextStyle(color: colors.error),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => unawaited(_load()),
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('Tentar novamente'),
+                              ),
+                            ],
+                            if (!_loading && _error == null && _cards.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 24),
+                                child: Text(
+                                  'Nenhuma carta encontrada para este filtro.',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                          ],
                         ),
-                      );
-                    }
-                    final card = _cards[index];
-                    final banned = _section == CommanderCatalogSection.banned;
-                    final badge = switch (_section) {
-                      CommanderCatalogSection.staples => '#${index + 1}',
-                      CommanderCatalogSection.gameChangers => 'Game Changer',
-                      CommanderCatalogSection.banned => 'Banida',
-                    };
-                    return ListTile(
-                      key: ValueKey('commander-catalog-card-$index'),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      leading: SizedBox(
-                        width: 42,
-                        height: 58,
-                        child: widget.preview(card),
                       ),
-                      title: Text(
-                        card.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        [
-                          badge,
-                          if (card.editionName != null) card.editionName!,
-                          if (card.typeLine != null) card.typeLine!,
-                        ].join(' · '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: banned
-                          ? null
-                          : IconButton(
-                              tooltip: 'Adicionar ${card.name} a um deck',
-                              icon: const Icon(Icons.playlist_add),
-                              onPressed: () =>
-                                  unawaited(widget.onAddToDeck(card)),
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.only(right: 8),
+                      sliver: SliverList.builder(
+                        itemCount: _cards.length + (_hasMore ? 1 : 0),
+                        itemBuilder: (context, index) {
+                          if (index == _cards.length) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Center(
+                                child: OutlinedButton.icon(
+                                  key: const Key('commander-catalog-load-more'),
+                                  onPressed: _loadingMore
+                                      ? null
+                                      : () => unawaited(_load(more: true)),
+                                  icon: const Icon(Icons.expand_more),
+                                  label: Text(
+                                    _loadingMore ? 'Carregando…' : 'Ver mais',
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          final card = _cards[index];
+                          final banned =
+                              _section == CommanderCatalogSection.banned;
+                          final badge = switch (_section) {
+                            CommanderCatalogSection.staples => '#${index + 1}',
+                            CommanderCatalogSection.gameChangers =>
+                              'Game Changer',
+                            CommanderCatalogSection.banned => 'Banida',
+                          };
+                          return ListTile(
+                            key: ValueKey('commander-catalog-card-$index'),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
                             ),
-                      onTap: () => _showCardDialog(card),
-                    );
-                  },
+                            leading: SizedBox(
+                              width: 42,
+                              height: 58,
+                              child: widget.preview(card),
+                            ),
+                            title: Text(
+                              card.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              [
+                                badge,
+                                if (card.editionName != null) card.editionName!,
+                                if (card.typeLine != null) card.typeLine!,
+                              ].join(' · '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: banned
+                                ? null
+                                : IconButton(
+                                    tooltip: 'Adicionar ${card.name} a um deck',
+                                    icon: const Icon(Icons.playlist_add),
+                                    onPressed: () =>
+                                        unawaited(widget.onAddToDeck(card)),
+                                  ),
+                            onTap: () => _showCardDialog(card),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

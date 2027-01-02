@@ -820,7 +820,14 @@ void main() {
           .initialSection,
       CommanderCatalogSection.staples,
     );
-    await tester.tap(find.widgetWithText(TextButton, 'Meus decks'));
+    expect(tester.takeException(), isNull);
+    final emptyResult = find.text('Nenhuma carta encontrada para este filtro.');
+    await tester.ensureVisible(emptyResult);
+    await tester.pumpAndSettle();
+    expect(emptyResult.hitTestable(), findsOneWidget);
+    final back = find.widgetWithText(TextButton, 'Meus decks');
+    expect(back.hitTestable(), findsOneWidget);
+    await tester.tap(back);
     await tester.pumpAndSettle();
 
     await tester.drag(shortcuts, const Offset(-300, 0));
@@ -834,6 +841,11 @@ void main() {
           .initialSection,
       CommanderCatalogSection.gameChangers,
     );
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(emptyResult);
+    await tester.pumpAndSettle();
+    expect(emptyResult.hitTestable(), findsOneWidget);
+    expect(back.hitTestable(), findsOneWidget);
     expect(requests, [
       'legal:commander game:paper',
       'is:gamechanger game:paper',
