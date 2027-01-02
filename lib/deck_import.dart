@@ -139,10 +139,22 @@ class DeckImportList {
       final qty = int.parse(match.group(1)!);
       if (qty < 1 || qty > 999) throw error('Quantidade inválida.');
       var name = match.group(2)!.trim();
+      var inlineCommander = false;
+      // Strip common Moxfield export markers (*F*, *E*, *S*, *A*, *CMDR*).
+      final markerPattern = RegExp(
+        r'\s+\*(F|E|S|A|CMDR)\*$',
+        caseSensitive: false,
+      );
+      while (true) {
+        final marker = markerPattern.firstMatch(name);
+        if (marker == null) break;
+        if (marker.group(1)!.toUpperCase() == 'CMDR') inlineCommander = true;
+        name = name.substring(0, marker.start).trim();
+      }
       String? setCode;
       String? collector;
       final edition = RegExp(
-        r'^(.+?)\s+\(([A-Za-z0-9]{2,8})\)(?:\s+([A-Za-z0-9]+))?$',
+        r'^(.+?)\s+\(([A-Za-z0-9]{2,8})\)(?:\s+([A-Za-z0-9-]+)★?)?$',
       ).firstMatch(name);
       if (edition != null) {
         name = edition.group(1)!.trim();
@@ -160,7 +172,7 @@ class DeckImportList {
           name.startsWith('https:')) {
         throw error('Nome ou detalhes da carta não suportados.');
       }
-      final commander = section == 'commander';
+      final commander = section == 'commander' || inlineCommander;
       final sideboard = section == 'sideboard';
       final considering = section == 'considering';
       if (commander && (qty != 1 || ++commanderRows > 2)) {

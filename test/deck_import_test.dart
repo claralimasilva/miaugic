@@ -114,12 +114,38 @@ void main() {
       'Commander\n2 Carta 1',
       'Commander\n1 Carta 1\n1 Carta 2\n1 Carta 3',
       'Commander\n1 Carta 1\nDeck\n1 Carta 1',
-      '1 Carta 1 (ABC) 3 *F*',
       '1 Carta 1\nCompanion\n1 Carta 2',
       '1 Carta 1 (ABC) 3\n1 Carta 2 (ABC) 3',
     ]) {
       expect(() => DeckImportList.parse(input), throwsFormatException);
     }
+  });
+
+  test('Moxfield markers and hyphenated collector numbers parse cleanly', () {
+    final list = DeckImportList.parse(
+      '1 Sol Ring (CMM) 410 *F*\n'
+      '1 Rhystic Study (WOT) 25 *E*\n'
+      '1 Arcane Signet (PLST) C21-263 *S*\n'
+      '1 Command Tower (FIC) 365★\n'
+      '\n'
+      'SIDEBOARD:\n'
+      '1 Swords to Plowshares (CMM) 63\n'
+      '\n'
+      'COMMANDER:\n'
+      '1 Atraxa (2XM) 190 *F*\n',
+    );
+    expect(list.lines, hasLength(6));
+    expect(list.lines[0].name, 'Sol Ring');
+    expect(list.lines[0].identifier, {'set': 'cmm', 'collector_number': '410'});
+    expect(list.lines[1].name, 'Rhystic Study');
+    expect(list.lines[2].identifier, {
+      'set': 'plst',
+      'collector_number': 'C21-263',
+    });
+    expect(list.lines[3].identifier, {'set': 'fic', 'collector_number': '365'});
+    expect(list.lines[4].sideboard, isTrue);
+    expect(list.lines[5].commander, isTrue);
+    expect(list.lines[5].name, 'Atraxa');
   });
 
   test('Considering and Maybeboard import separate candidates', () {
