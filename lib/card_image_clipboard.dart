@@ -355,3 +355,138 @@ class _ResilientCardImageState extends State<ResilientCardImage> {
     },
   );
 }
+
+/// Frames a Magic card image at standard 63:88 aspect ratio, clipping white
+/// scan corners and trimming faint outer corner pixels.
+class CardArtFrame extends StatelessWidget {
+  const CardArtFrame({super.key, required this.child, this.trim = 1.025});
+
+  final Widget child;
+  final double trim;
+
+  @override
+  Widget build(BuildContext context) => AspectRatio(
+    aspectRatio: 63 / 88,
+    child: LayoutBuilder(
+      builder: (context, bounds) => ClipRRect(
+        borderRadius: BorderRadius.circular(bounds.maxWidth * 0.048),
+        child: Transform.scale(scale: trim, child: child),
+      ),
+    ),
+  );
+}
+
+/// Derives Scryfall's `large` (672x936) image URL from a `normal` or `small`
+/// Scryfall card image URL when possible; otherwise returns [url] unchanged.
+String highResScryfallUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host != 'cards.scryfall.io') return url;
+  final segments = [...uri.pathSegments];
+  if (segments.isNotEmpty &&
+      (segments.first == 'small' || segments.first == 'normal')) {
+    segments[0] = 'large';
+    return uri.replace(pathSegments: segments).toString();
+  }
+  return url;
+}
+
+/// Opens a fullscreen pinch-to-zoom viewer showing the card at high resolution.
+Future<void> showHighResCardViewer(
+  BuildContext context, {
+  required String name,
+  required String url,
+  String? subtitle,
+}) {
+  final highResUrl = highResScryfallUrl(url);
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black87,
+    builder: (dialogContext) {
+      final theme = Theme.of(dialogContext);
+      return Dialog.fullscreen(
+        backgroundColor: Colors.black87,
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 56, 16, 48),
+                  child: InteractiveViewer(
+                    minScale: 1,
+                    maxScale: 4,
+                    child: Center(
+                      child: CardArtFrame(
+                        child: ResilientCardImage(
+                          url: highResUrl,
+                          fit: BoxFit.contain,
+                          frameBuilder: cardClipboardFrameBuilder,
+                          errorBuilder: (_, _, _) => highResUrl == url
+                              ? const Icon(
+                                  Icons.broken_image_outlined,
+                                  color: Colors.white70,
+                                  size: 48,
+                                )
+                              : ResilientCardImage(
+                                  url: url,
+                                  fit: BoxFit.contain,
+                                  frameBuilder: cardClipboardFrameBuilder,
+                                  errorBuilder: (_, _, _) => const Icon(
+                                    Icons.broken_image_outlined,
+                                    color: Colors.white70,
+                                    size: 48,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 8,
+                left: 16,
+                right: 8,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Fechar',
+                      color: Colors.white,
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(dialogContext),
+                    ),
+                  ],
+                ),
+              ),
+              if (subtitle != null && subtitle.isNotEmpty)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: 12,
+                  child: Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: Colors.white70,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}

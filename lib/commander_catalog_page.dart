@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'card_image_clipboard.dart';
 import 'mesa_card_art.dart';
 
 class CommanderCatalogView extends StatefulWidget {
@@ -174,10 +175,41 @@ class _CommanderCatalogViewState extends State<CommanderCatalogView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(
-                  height: 260,
-                  child: Center(child: widget.preview(card)),
+                  height: (MediaQuery.sizeOf(dialogContext).height * .46)
+                      .clamp(260.0, 420.0)
+                      .toDouble(),
+                  child: Center(
+                    child: GestureDetector(
+                      onTap: () => showHighResCardViewer(
+                        dialogContext,
+                        name: card.name,
+                        url: (card.cardPreview ?? card.image).toString(),
+                        subtitle: [
+                          if (card.editionName case final edition?) edition,
+                          if (card.typeLine case final type?) type,
+                        ].join(' · '),
+                      ),
+                      child: CardArtFrame(
+                        child: ResilientCardImage(
+                          url: (card.cardPreview ?? card.image).toString(),
+                          fit: BoxFit.contain,
+                          frameBuilder: cardClipboardFrameBuilder,
+                          errorBuilder: (_, _, _) =>
+                              const Icon(Icons.broken_image_outlined),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
+                Text(
+                  'Toque na carta para ampliar em alta resolução',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
                 if (banned)
                   Text(
                     'Banida no formato Commander',
@@ -503,10 +535,25 @@ class _CommanderCatalogViewState extends State<CommanderCatalogView> {
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 4,
                             ),
-                            leading: SizedBox(
-                              width: 42,
-                              height: 58,
-                              child: widget.preview(card),
+                            leading: GestureDetector(
+                              onTap: () => showHighResCardViewer(
+                                context,
+                                name: card.name,
+                                url: (card.cardPreview ?? card.image)
+                                    .toString(),
+                                subtitle: [
+                                  if (card.editionName case final edition?)
+                                    edition,
+                                  if (card.typeLine case final type?) type,
+                                ].join(' · '),
+                              ),
+                              child: SizedBox(
+                                width: 60,
+                                height: 84,
+                                child: CardArtFrame(
+                                  child: widget.preview(card),
+                                ),
+                              ),
                             ),
                             title: Text(
                               card.name,
