@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { bestQuoteFromReef, makeHandler, quoteFromReef } from "./handler.mjs";
 import { createReefCache } from "../_shared/reef_cache.mjs";
+const testBearer=(sub,client_id)=>"Bearer eyJhbGciOiJFUzI1NiJ9."+Buffer.from(JSON.stringify({sub,...(client_id?{client_id}:{})})).toString("base64url")+".fixture-signature";
 const query = { name: "Lightning Bolt", edition: "M10", collectorNumber: "146", finish: "foil" };
 // Synthetic values in the shape observed in the public Lightning Bolt demo.
 const sample = { ok: true, data: {
@@ -43,7 +44,7 @@ test("auth, upstream isolation, cache, rate budget", async () => {
     return Response.json(sample);
   });
   const input = (body, authorized = true) => new Request("https://fixture.supabase.co/functions/v1/miaugic-ligamagic-price", {
-    method:"POST", headers: authorized ? {Authorization:"Bearer " + "T".repeat(40)} : {}, body:JSON.stringify(body),
+    method:"POST", headers: authorized ? {Authorization:testBearer(uid)} : {}, body:JSON.stringify(body),
   });
   assert.equal((await handle(input(query, false))).status, 401);
   const reply = await handle(input(query));
@@ -89,7 +90,7 @@ const reply = (body, status = 200) => Response.json(body, { status });
 const input = (finish = "foil", extra = {}, allowed = true) => new Request(
   "https://fixture.supabase.co/functions/v1/miaugic-ligamagic-price", {
     method: "POST",
-    headers: { Authorization: "Bearer " + (allowed ? "T" : "D").repeat(40) },
+    headers: { Authorization: testBearer(allowed ? uid : "88888888-8888-4888-8888-888888888888") },
     body: JSON.stringify({ mode: "cheapest_edition", name: "Lightning Bolt", finish, ...extra }),
   },
 );
@@ -127,7 +128,7 @@ function fakeTransport(onQuote) {
   const http = async (url, params) => {
     calls++;
     if (url.endsWith("/auth/v1/user")) {
-      return reply({ id: params.headers.Authorization === "Bearer " + "T".repeat(40)
+      return reply({ id: params.headers.Authorization === testBearer(uid)
         ? uid : "88888888-8888-4888-8888-888888888888" });
     }
     assert.equal(params.headers.Authorization, undefined);
@@ -188,7 +189,7 @@ test("pilot access verifies the account before touching durable storage or ReefA
   assert.equal(transport.calls(), 0);
   assert.equal((await optIn(input("foil", {}, false))).status, 403);
   const request = () => new Request("https://fixture.supabase.co/prices", {
-    method: "POST", headers: { Authorization: "Bearer " + "T".repeat(40) },
+    method: "POST", headers: { Authorization: testBearer(uid) },
     body: JSON.stringify({ mode: "pilot_access" }),
   });
   assert.deepEqual(await (await optIn(request())).json(), { available: true });
@@ -283,4 +284,10 @@ test("one successful guide response after 12 simulated seconds fits the new dead
   assert.equal(result.status, 200);
   assert.equal((await result.json()).prices.foil.priceCents, 300);
   assert.equal(upstreamCalls, 1);
+});
+
+test("dedicated Viagens OAuth is denied before pricing or quota", async()=>{
+  let upstream=0; const handle=makeHandler({enabled:true,key:"fixture-only",supabase:"https://fixture.supabase.co",anon:"fixture",allow:uid,budget:1},async(url)=>{if(url.endsWith("/auth/v1/user"))return Response.json({id:uid});upstream++;throw Error("unexpected provider");});
+  const req=new Request("https://fixture.supabase.co/functions/v1/miaugic-ligamagic-price",{method:"POST",headers:{Authorization:testBearer(uid,"3bee197a-a755-40b8-aee8-c755012e040e")},body:JSON.stringify(query)});
+  assert.equal((await handle(req)).status,403);assert.equal(upstream,0);
 });

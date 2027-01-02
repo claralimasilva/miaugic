@@ -1,3 +1,15 @@
+// Call only after Supabase Auth has verified this exact bearer and returned its user.
+// Prevent the dedicated Viagens OAuth token from using this unrelated service.
+function outsideViagensOAuth(authorization,verifiedId) {
+  try {
+    if(typeof authorization!=="string"||!authorization.startsWith("Bearer "))return false;
+    const p=authorization.slice(7).split(".");
+    if(p.length!==3||!p[1]||!/^[A-Za-z0-9_-]+$/.test(p[1]))return false;
+    const b=p[1].replace(/-/g,"+").replace(/_/g,"/");
+    const claims=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b.padEnd(Math.ceil(b.length/4)*4,"=")),c=>c.charCodeAt(0))));
+    return claims.sub===verifiedId && claims.client_id!=="3bee197a-a755-40b8-aee8-c755012e040e";
+  }catch{return false;}
+}
 const upstream = "https://api.reefapi.com/ligamagic/v1/card";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -235,6 +247,7 @@ export function makeHandler(config, http = fetch, now = Date.now) {
       if (!identity.ok) return respond(401, { error: "unauthorized" });
       user = (await readJson(identity, 32768)).id;
       if (typeof user !== "string" || !allow.has(user.toLowerCase())) return respond(403, { error: "forbidden" });
+      if (!outsideViagensOAuth(auth,user)) return respond(403,{error:"forbidden"});
       user = user.toLowerCase();
     } catch {
       return respond(503, { error: "pricing_unavailable" });
