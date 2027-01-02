@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:miaugic/commander_catalog_page.dart';
 import 'package:miaugic/deck_library.dart';
 import 'package:miaugic/deck_improvements.dart';
 import 'package:miaugic/decks_page.dart';
@@ -392,7 +393,11 @@ void main() {
           120,
           scrollable: find.descendant(
             of: find.byType(ReorderableListView),
-            matching: find.byType(Scrollable),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Scrollable &&
+                  widget.axisDirection == AxisDirection.down,
+            ),
           ),
         );
         await tester.pumpAndSettle();
@@ -542,7 +547,11 @@ void main() {
       160,
       scrollable: find.descendant(
         of: find.byKey(PageStorageKey<String>('deck-list-${deck.id}')),
-        matching: find.byType(Scrollable),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -621,7 +630,11 @@ void main() {
           160,
           scrollable: find.descendant(
             of: find.byKey(PageStorageKey<String>('deck-list-${deck.id}')),
-            matching: find.byType(Scrollable),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Scrollable &&
+                  widget.axisDirection == AxisDirection.down,
+            ),
           ),
         );
         await tester.pumpAndSettle();
@@ -759,6 +772,75 @@ void main() {
     );
   }
 
+  testWidgets('catalog shortcuts remain reachable on narrow deck list', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final requests = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: miaugicTheme(Brightness.dark),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.5)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: MiaugicDecksPage(
+            search: MesaArtSearch(
+              get: (uri, _) async {
+                requests.add(uri.queryParameters['q']!);
+                return http.Response(
+                  '{"object":"list","data":[],"has_more":false}',
+                  200,
+                );
+              },
+              delay: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final staples = find.byKey(const Key('decks-open-staples'));
+    final gameChangers = find.byKey(const Key('decks-open-game-changers'));
+    final shortcuts = find.byKey(const Key('deck-catalog-actions'));
+    expect(staples.hitTestable(), findsOneWidget);
+    await tester.tap(staples);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CommanderCatalogView>(find.byType(CommanderCatalogView))
+          .initialSection,
+      CommanderCatalogSection.staples,
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Meus decks'));
+    await tester.pumpAndSettle();
+
+    await tester.drag(shortcuts, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(gameChangers.hitTestable(), findsOneWidget);
+    await tester.tap(gameChangers);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CommanderCatalogView>(find.byType(CommanderCatalogView))
+          .initialSection,
+      CommanderCatalogSection.gameChangers,
+    );
+    expect(requests, [
+      'legal:commander game:paper',
+      'is:gamechanger game:paper',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('empty library disables backup export in library menu', (
     tester,
   ) async {
@@ -849,7 +931,11 @@ void main() {
           expect(find.text('Adicionar carta'), findsOneWidget);
           final deckScroll = find.descendant(
             of: find.byKey(PageStorageKey<String>('deck-list-${deck.id}')),
-            matching: find.byType(Scrollable),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Scrollable &&
+                  widget.axisDirection == AxisDirection.down,
+            ),
           );
           final analysis = find.byKey(const Key('deck-analysis-open'));
           final improvements = find.byKey(const Key('deck-improvements-open'));

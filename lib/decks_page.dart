@@ -3283,24 +3283,30 @@ class MiaugicDecksPageState extends State<MiaugicDecksPage> {
             ],
           ),
           const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: _busy ? null : _create,
+                icon: const Icon(Icons.add),
+                label: const Text('Novo deck'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => _showBinder = true),
+                icon: const Icon(Icons.inventory_2_outlined),
+                label: const Text('Minha coleção'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           SingleChildScrollView(
+            key: const Key('deck-catalog-actions'),
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                FilledButton.icon(
-                  onPressed: _busy ? null : _create,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Novo deck'),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() => _showBinder = true),
-                  icon: const Icon(Icons.inventory_2_outlined),
-                  label: const Text('Minha coleção'),
-                ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   key: const Key('decks-open-staples'),
                   onPressed: _busy
